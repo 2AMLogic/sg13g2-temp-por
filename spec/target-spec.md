@@ -37,7 +37,7 @@ together.
 | Supply (`VDD`, `sg13_lv` / `sg13_hv` option settled in DR-0001) | 1.2 V nominal (monitored from 0 V to 1.32 V) | Dual 1.2 V / 3.3 V rail supervisor |
 | Rising trip threshold (`V_POR,rise`) | 0.92 V – 1.06 V across all PVT corners and ramp rates (`10 µs` to `100 ms`) | — |
 | Hysteresis (`V_POR,rise - V_POR,fall`) | ≥ 50 mV (glitch-free across slow ramps, zero false chatter) | ≥ 80 mV |
-| Minimum reset hold / glitch rejection | Rejects ≤ 1 µs brown-out dips; guaranteed valid `RST_N = 0` down to `VDD = 0.4 V` | — |
+| Minimum reset hold / glitch rejection | After release, rejects rectangular dips with bottom ≥ 0.60 V and width ≤ 1 µs (both edges ≤ 100 ns, 10–90 %). Asserted `RST_N` is valid down to `VDD = 0.4 V` | — |
 | Temperature sensor range & accuracy (1-point trim) | `-40 °C` to `125 °C`, `±3.0 °C` (3σ mismatch + corners) | `±1.5 °C` |
 | Quiescent current (`tt`, 25 °C, 1.2 V) | ≤ 10 µA combined | ≤ 4 µA |
 | Area | ≤ 0.04 mm² | ≤ 0.02 mm² |
@@ -56,13 +56,15 @@ tagged, so a reviewer can tell a carried decision from a new proposal:
 | **[P]** | Proposed by DR-0001: a number or condition that existed nowhere before and needs the EE key's ruling. All of them are listed in DR-0001 §9. |
 | **[TBD-n]** | Deliberately unset; open item *n* in §7 owns it. |
 
-**Statistical basis.** Each row carries one of:
+**Statistical basis.** The row detail uses these verification criteria:
 
-- **[3σ]** — process corners plus local mismatch, Monte Carlo, N ≥ 300 draws
-  per binding point (N ≥ 100 for transient benches), reported as mean ± 3σ.
-  Passes when mean ± 3σ is inside the bound at every binding point.
-- **[CWC]** — corner worst case: the worst single point of the deterministic
-  81-point grid, mismatch not modelled.
+- **[3σ]** — scalar metrics use the worst lower and upper mean ± 3σ limits
+  found across the grid (§4). A deterministic extremum alone cannot identify
+  the corner with the largest mismatch spread.
+- **[CWC]** — the worst single point of the deterministic 81-point grid.
+- **[Transient]** — every required waveform must pass the applicable P1–P4
+  checks on every draw at every grid point (§3). A failed startup or a
+  spurious reset is a failure even when the scalar statistics pass.
 
 A **binding corner** is where a row's hard edge is expected to be set. It is
 a prediction from the topology's generic behaviour until a `sim/` record
@@ -88,7 +90,7 @@ targets, and they do not appear in the `README.md` table.
 | `clock` | Clocking | **Zero external clock** | Every row holds with nothing but the five pins connected. Any internal clock is generated on die. |
 | `corner-grid` | PVT grid for every recorded claim | **9 process corners × 3 temperatures × 3 supplies = 81 points** | Defined in §4. [DR-1] |
 | `vdd-source` | External component model, supply | Ideal voltage source, 0 Ω source impedance, no external decoupling capacitor | [P]. If a design needs an external capacitor to meet a row, that is a spec change through a decision record. |
-| `rst-load` | External load model, `RST_N` | Push-pull output loaded with **10 pF to `VSS` in parallel with 100 kΩ to `VDD`** | [P]. The resistor is the weakest pull-up an integrator is likely to add; it loads exactly the asserted state that row 4 requires down to 0.4 V. |
+| `rst-load` | External load model, `RST_N` | Push-pull output loaded with **10 pF to `VSS` in parallel with 100 kΩ to `VDD`** | [P]. The pull-up loads the low-side driver. The push-pull output must also release high with the 10 pF load alone. |
 | `analog-load` | External load model, `PTAT` and `CTAT` | Buffered outputs, each loaded with **10 pF to `VSS` in parallel with 10 MΩ to `VSS`** | [P]. No DC load beyond the 10 MΩ. |
 
 ## 2. Rows
@@ -117,88 +119,99 @@ rates (10 µs to 100 ms).
 `RST_N` is released. It is measured without dependence on release delay:
 raise VDD from 0 V at ramp rate *r* to a hold level *L*, hold *L*, and record
 whether `RST_N` deasserts within `t_rel,max` (row 4). `V_POR,rise`(*r*) is
-the lowest *L* that releases, found by bisection to 5 mV. [P]
+the lowest *L* that releases, found by bisection to 5 mV. For release-delay
+measurements, refine the threshold bracket and transient time step until
+the crossing-time uncertainty resolves the 1 µs and 1 ms limits. At
+12 V/s, even a 5 mV bracket spans 417 µs. Record an inconclusive timing
+measurement if the bracket straddles a pass boundary. [P]
 
 | Quantity | Min | Max | Basis | Predicted binding corner |
 |---|---|---|---|---|
 | `V_POR,rise`, every PVT point, every ramp rate of §3 | **0.92 V** | **1.06 V** | [3σ] | Max at `ss` / −40 °C (slowest reference start-up); min at `ff` / +125 °C |
 
-- **No early release.** `RST_N` is asserted at every instant with
-  VDD < 0.92 V, on any waveform in the §3 envelope. This is the half of the
-  bound a fast ramp can violate.
-- **Guaranteed release.** On every §3 ramp, `RST_N` releases once and only
-  once, and it has released by the time VDD has been above 1.06 V for
-  `t_rel,max`.
-- **Integrator constraint.** Because release may occur at 0.92 V, the logic
-  that `RST_N` gates must be valid at VDD ≥ 0.92 V. If the integrating
-  design needs more, row 2 must be re-ratified, not silently violated. [P]
+- **Startup and re-release.** On power-up, and after an assertion, reset
+  starts low and must never release below 0.92 V. Timing begins at the
+  upward crossing of the sample's `V_POR,rise`. Release after 1 µs to 1 ms
+  continuously at or above that level (row 4d). Falling below it before release restarts the
+  timer. Holding at or above 1.06 V for 1 ms must produce one release.
+- **Already released.** Crossing 0.92 V or the sample's rising trip on the
+  way down does not itself change the output. The released state persists
+  above the *falling* trip. At or below that trip, apply row 4. All pin-level requirements start at VDD = 0.4 V.
+- **Protected logic.** On release the receiver must operate from 0.92 V and
+  finish any required startup within the minimum 1 µs hold, or provide its
+  own sequencing. Its falling-rail requirement is given in row 3. [P]
 
 ### Row 3 — `por-hysteresis`
 
 **Target:** `V_hys` = `V_POR,rise` − `V_POR,fall` ≥ 50 mV, glitch-free across
 slow ramps, zero false chatter. **Stretch:** ≥ 80 mV.
 
-**Definition.** `V_POR,fall` is the highest steady VDD level below which
-`RST_N` is asserted: from the corner supply, lower VDD quasi-statically to a
-hold level *L*, hold, and record whether `RST_N` asserts within
-`t_assert,max` (row 4). `V_hys` is the difference of the two thresholds taken
-**at the same PVT point on the same die** (the same Monte Carlo sample), so
-comparator offset largely cancels in it.
+**Definition.** From the released state, sweep VDD downward quasi-statically
+and record the falling threshold at the comparator decision ahead of the
+deglitch timer. Record the loaded pin assertion separately (row 4b). Pair
+this measurement with the quasi-static rising threshold on the **same die,
+at the same PVT point** to calculate `V_hys`. Use the sample's falling trip
+for the overdrive and dwell measurements in §3.
 
 | Quantity | Min | Max | Basis | Predicted binding corner |
 |---|---|---|---|---|
 | `V_hys` | **50 mV** (stretch 80 mV) | **150 mV** [P] | [3σ] | Min at `ff` / +125 °C; max at `ss` / −40 °C |
 | `V_POR,fall` — derived, not independently specified | **0.77 V** | **1.01 V** | [3σ] | Constructed: max = 1.06 − 0.05, min = 0.92 − 0.15 |
 
-- **Why the upper bound.** An unbounded "≥ 50 mV" drags the re-assert level
-  toward the logic's floor without saying so. 150 mV is proposed as the
-  largest hysteresis that keeps `V_POR,fall` at or above 0.77 V. A hysteresis
-  cap of the same kind is standard on commercial supervisors (TPS3840:
-  75 – 125 mV specified band for thresholds up to 3.0 V). [P]
-- **Chatter.** On the quasi-static ramp in either direction, `RST_N` makes
-  exactly one transition. It does not re-assert while VDD stays above
-  `V_POR,fall`, including anywhere inside the hysteresis band.
-- **Brown-out consequence to record.** `V_POR,fall` is at most 1.01 V, so
-  this macro does not protect the core logic from a dip that stays above
-  `V_POR,fall`. It guarantees reset only for dips that cross below it, per
-  row 4.
+- **Hysteresis cap.** 150 mV limits the lowest falling trip to 0.77 V.
+  The near-rail TPS3839A09 has 54 mV typical hysteresis at a 0.9 V falling
+  threshold. The TPS3840's 1.6–3.0 V options specify 75–125 mV. This
+  design's proposed cap is 25 mV above that maximum. [P]
+- **Chatter.** A monotonic sweep from 0 V to the corner supply and back to
+  0.4 V with a hold at each endpoint must produce one release and one
+  reassertion. A released part with trips at 0.95 V and 0.85 V stays
+  released at 0.90 V.
+- **Falling-rail integration requirement [P].** Protected logic must keep
+  operating, or independently inhibit unsafe operations, for as long as
+  reset can be released. That includes the hysteresis band, rejected pulses
+  down to 0.60 V and the assertion latency. At the lowest falling trip,
+  guaranteed deep-fault timing starts at 0.77 − 0.05 = 0.72 V. For a
+  sustained linear fall of magnitude `r` V/s, the rail can reach
+  `0.72 V − r × 3 µs` before reset is valid low. For a fast step it can
+  already be at the dip bottom throughout that delay. Check the receiver's
+  voltage/time tolerance over the actual waveform, including the unspecified
+  dip region in row 4. Below 0.4 V the receiver needs its own safe power-down
+  behavior. A core qualified only to 0.92 V needs separate protection.
 
 ### Row 4 — `por-reset-hold`
 
-**Target:** rejects ≤ 1 µs brown-out dips; guaranteed valid `RST_N = 0` down
-to VDD = 0.4 V.
+**Target:** a released macro rejects rectangular dips to 0.60 V or higher
+with a bottom hold of at most 1 µs. An asserted output is valid down to 0.4 V.
 
-The cell states two guarantees. A brown-out **dip** is a rectangular
-excursion of VDD from the corner supply down to a depth `V_dip` and back,
-with 10 %–90 % edges of 100 ns or less, of width `t_dip` measured at the
-bottom. [P]
+Use the §1 reset load. Valid low is `RST_N ≤ 0.20 V`. Score a released high
+at `RST_N ≥ 0.5 × VDD(t)` (strictly above 0.20 V where the two levels
+coincide). For transition counting use the half-rail crossing in the valid
+supply range. Verify the released high also with the pull-up removed. [P]
 
-| ID | Guarantee | Condition | Passes when | Basis |
-|---|---|---|---|---|
-| 4a `por-glitch-reject` | **Rejects ≤ 1 µs dips** | `t_dip` ≤ 1 µs and `V_dip` ≥ 0.6 V [P] | `RST_N` never asserts: it stays at or above 0.5 · VDD(*t*) throughout the dip and for 10 µs after recovery | [3σ] on the filter's R and C; every PVT point |
-| 4b `por-brownout-reassert` | **Deep dips re-assert** | `V_dip` ≤ `V_POR,fall` − 50 mV and `t_dip` ≥ 3 µs [P] | `RST_N` asserts (≤ 0.2 V into the `rst-load` of §1) before VDD recovers, and stays asserted until the release condition of row 2 is met again | [3σ] on the filter's R and C; every PVT point |
-| 4c `por-rst-valid` | **Valid `RST_N = 0` to 0.4 V** | VDD at or above 0.4 V and below `V_POR,fall`, after `t_assert,max` = 3 µs [P] | `RST_N` ≤ 0.2 V into the `rst-load` of §1 (a sink current of about 2 – 11 µA) | [CWC] |
-| 4d `por-reset-hold-min` | **Minimum reset hold** | Any §3 waveform | `RST_N` is asserted for the whole time VDD is below `V_POR,rise`, and the delay from crossing `V_POR,rise` to release is 1 µs ≤ `t_rel` ≤ 1 ms [P] | [CWC] |
+| ID | Prior state | Supply stimulus | Required response |
+|---|---|---|---|
+| 4a `por-glitch-reject` | Released | Rectangular dip with bottom ≥ 0.60 V, bottom hold ≤ 1 µs, both edges ≤ 100 ns (10–90 %) | Stay high throughout the dip and for 10 µs at the recovered corner supply. |
+| 4b `por-brownout-reassert` | Released, dip qualifying | VDD continuously ≤ the sample's `V_POR,fall` − 50 mV for 3 µs | Reach valid low within 3 µs of entering that overdrive, when the rail stays at or above 0.4 V. Latch the assertion and apply 4d on recovery. |
+| 4c `por-rst-valid` | In reset at startup or following reassertion | VDD ≥ 0.4 V during the asserted state | Hold valid low into 10 pF and 100 kΩ to VDD. At 0.4 V and 0.20 V output the pull-up supplies 2 µA. |
+| 4d `por-reset-hold-min` | Startup or reasserted | VDD rises through the sample's `V_POR,rise` and remains there or higher | Begin one release after at least 1 µs, reaching high within 1 ms of crossing. Hold low until release. |
 
-- **Why a depth floor on 4a.** "Rejects ≤ 1 µs dips" at any depth cannot
-  pass on any topology powered from the dipped rail: a dip to 0.1 V removes
-  the output stage's supply, and no filter recovers it. `gf180-temp-por`
-  learned this by recording a 0-of-81 result against an any-depth reading
-  (its DR-014 and DR-017). 0.6 V is proposed as the floor because it is
-  below every possible `V_POR,fall` (0.77 V minimum), so the filter, not the
-  hysteresis band, is what rejects the dip. [P]
-- **The gap is deliberate.** Dips between 1 µs and 3 µs wide, or into the
-  50 mV above `V_POR,fall`, are unspecified: either behaviour is acceptable.
-  A commercial supervisor draws the same line (STM809: a transient 100 mV
-  below threshold and 20 µs or shorter does not cause a reset pulse).
-- **Below 0.4 V** `RST_N` is unspecified. TPS3840's open-drain variant
-  guarantees a controlled output from 0.3 V at 200 nA; TPS3839 from 0.6 V at
-  1 µA. 0.4 V at 2 – 11 µA sits between them.
-- **Why bound `t_rel`.** The lower bound gives the release path the same
-  1 µs glitch rejection as the assertion path, so a 1 µs upward excursion
-  through `V_POR,rise` does not release. The upper bound makes row 2's
-  measurement and the "once" criterion decidable and gives an integrator a
-  bounded start-up time. [P]
+**Priority and boundaries [P].** Below 0.4 V the pin is unspecified. On an
+upward return through 0.4 V, including after a 0.30 V dip, apply startup
+rules 4c–4d. Otherwise, a released output holds its state at or above the falling
+trip. Below that trip, apply 4a to the specified fast-return pulse and 4b
+to a sustained deep fault. Count only continuous time at the 4b overdrive
+and restart its timer if VDD rises above that level before qualification.
+Between the guarantees, either retaining high or asserting once is allowed.
+Examples include a 2 µs deep pulse and a long shallow excursion within
+50 mV below the falling trip.
+An actual assertion always latches and follows 4c–4d. Score 4a–4d on each
+applicable [Transient] waveform (§3) and evaluate the timing statistics in §4.
+
+**Integration.** The 0.60 V immunity floor is below even the lowest 0.77 V
+falling trip, so the test exercises the filter. The 1 µs minimum release
+hold accommodates logic ready within 1 µs of the rising trip. A receiver
+needing a longer oscillator, clock or memory startup delay must extend
+reset locally. See DR-0001 §7a for vendor timing, overdrive and sink loads.
 
 ### Row 5 — `temp-accuracy`
 
@@ -214,7 +227,7 @@ published nominal slope. The indicated temperature is
 | Quantity | Bound | Basis | Predicted binding corner |
 |---|---|---|---|
 | `E(T)`, T from −40 °C to +125 °C, 1-point trimmed | **±3.0 °C** (stretch ±1.5 °C) | [3σ] | The temperature extremes, at both rail extremes |
-| Trim | **1 point, at 27 °C, on the PTAT gain** [DR-1] | — | — |
+| Trim | **1 point, at 27 °C and 1.20 V, on the PTAT gain** [DR-1] | — | — |
 | Trim range | ≥ ±10 % of `S_P` [P] | — | Must cover the untrimmed 3σ spread once measured |
 | Trim quantisation error | ≤ 0.25 °C, half-LSB at 300 K [P] | — | Inside the ±3.0 °C budget, not additional to it |
 | `S_P` | ≥ 1.0 mV/K [P], and `V_PTAT` within the headroom below at every corner | [CWC] | — |
@@ -223,12 +236,16 @@ published nominal slope. The indicated temperature is
 - **27 °C** is the PDK's reference temperature (`TNOM` of the device models
   and `T0` of every published temperature coefficient), so the trim point
   coincides with the models' nominal.
-- **No second trim.** The trim corrects gain only; no curvature or
-  second-temperature trim is in the target. With a through-origin transfer a
-  constant error in the PTAT loop (a residual offset, a junction mismatch)
-  is a pure gain error, which the single gain trim removes. What the trim
-  cannot remove is the temperature dependence of that error, and that is
-  what this row's 3σ evidence has to measure.
+- **One calibration per die [P].** At 27 °C (`T₀ = 300.15 K`) and 1.20 V,
+  select the available PTAT gain code that minimizes the absolute error.
+  Freeze that code and that die's device mismatch draws for the entire
+  temperature and supply sweep, including both extremes. Report code
+  saturation, quantisation and the signed errors at each endpoint.
+- **Residual offset.** For an actual transfer `V(T) = S·T + b`, ideal
+  one-point gain calibration indicates `T₀·V(T)/V(T₀)`. The remaining
+  error is `b·(T₀ − T)/(S·T₀ + b)`. At 1 mV/K and +1 mV offset it is
+  +0.222 °C at −40 °C and −0.325 °C at +125 °C. Include the residual,
+  curvature, supply dependence and finite code steps in the ±3 °C budget.
 - **`CTAT` is a companion output, not a second thermometer.** It is the
   sensing junction's forward voltage at the published bias current, buffered.
   Its transfer is published by the design and characterised, but this row
@@ -238,7 +255,7 @@ published nominal slope. The indicated temperature is
   mismatch model for the sensing junction (§5). Until a decision record
   ratifies one, the 3σ verdict for this row cannot be evidenced and the row
   is conditional in the same way the gf180 sibling's statistical rows were
-  before their mismatch data existed. The bound itself is not in doubt.
+  before their mismatch data existed. The ±3 °C design target remains in force.
 - **Architecture requirement carried from the siblings.** Both
   `gf180-temp-por` and `sky130-temp-por` measured a static-amplifier ΔVBE
   core at 5 – 25 times their ±3 °C-class budgets, dominated by amplifier
@@ -251,22 +268,22 @@ published nominal slope. The indicated temperature is
 
 | Quantity | Condition | Bound | Basis |
 |---|---|---|---|
-| `Iq`, quoted point | `tt`, 25 °C, 1.20 V, `RST_N` released, sensor enabled, internal clocks running, loads per §1, measured ≥ 1 ms after release | **≤ 10 µA** (stretch ≤ 4 µA) | Nominal, as the draft row is quoted |
-| `Iq`, corner worst case [P] | Same, at every one of the 81 PVT points | **≤ 10 µA** | [CWC]; predicted binding corner `ff` / +125 °C / 1.32 V |
+| `Iq`, quoted point | `tt`, 25 °C, 1.20 V, reset released, both functions enabled and §1 loads connected | **≤ 10 µA** (stretch ≤ 4 µA) | Nominal design target |
+| `Iq`, corner extension [P] | Same operating state at every one of the 81 PVT points | **Proposed ≤ 10 µA** | Record [CWC] pending [TBD-3] |
 
-- **Combined** means the total current into `VDD` for the whole macro: POR
-  supervisor and temperature sensor together. The two are not budgeted
-  separately in this table; a split is a design decision.
-- **Why propose the corner-worst-case half.** A bound at one nominal point
-  does not stop a design that passes at 9.9 µA nominal from drawing several
-  times that at a fast, hot corner. The `sg13g2-opamp` spec binds Iq
-  corner-worst-case, as does `gf180-temp-por`, and commercial parts quote a
-  maximum over temperature. The EE key may strike it and leave the
-  nominal-only reading. [P]
-- **Context.** The quoted point is consistent with commercial analog-output
-  sensors (TMP235: 9 µA typical; MCP9700: 6 µA typical; LM19: 4.5 µA
-  typical) and far above nano-power supervisors (TPS3840: 0.3 µA; TPS3839:
-  0.15 µA), so the stretch is reachable for the supervisor share.
+Measure total current into the macro's VDD pin, including bias, buffers,
+clock generation and switching. Begin after the rail and outputs settle and
+at least 1 ms after release. Integrate over an integer number of complete
+chop/auto-zero/DEM sequences with the same start and end phase. Divide the
+charge by elapsed time. Double the number of whole sequences until
+successive averages agree within 1 % [P]. Report the periods, window and
+mean, and confirm the internal clock is running. Use that measurement at
+nominal and at every corner. The corner ceiling remains a proposal until
+the nominal and corner totals are recorded and reviewed.
+
+For context, TMP235 draws 9 µA typical as a sensor alone, and TPS3839 draws
+0.15 µA typical as a supervisor alone on its supported rail. DR-0001 §7a
+compares these single-function currents with the combined target.
 
 ### Row 7 — `area`
 
@@ -277,7 +294,7 @@ published nominal slope. The indicated temperature is
   guard rings, decoupling and trim straps included. This is the number that
   goes into the `README.md` status block when a layout exists.
 - **Risk class: aggressive.** The nearest public evidence is the
-  functionally equivalent `gf180-temp-por`, whose post-compaction footprint
+  cross-process `gf180-temp-por` layout, whose post-compaction footprint
   measured 0.575 mm² against its own 0.05 mm² budget. SG13G2's 0.13 µm gate
   pitch helps the MOS parts, but a block of this kind is sized by its
   resistors, capacitors and junction arrays, whose densities (260 Ω/sq poly,
@@ -344,35 +361,58 @@ supply the same rate is kept and the ramp ends at that supply.
 | `W-slow` | 100 ms | 12 V/s | Required by `CLAUDE.md`; rows 2, 3, 4 |
 | `W-10ms` | 10 ms | 120 V/s | Rate ladder; rows 2, 4 |
 | `W-1ms` | 1 ms | 1.2 V/ms | Rate ladder; rows 2, 4 |
-| `W-100us` | 100 µs | 12 V/µs | Rate ladder; rows 2, 4 |
+| `W-100us` | 100 µs | 0.012 V/µs | Rate ladder; rows 2, 4 |
 | `W-fast` | 10 µs | 0.12 V/µs | Required by `CLAUDE.md`; rows 2, 3, 4 |
 
-**Brown-out dips** start from the steady corner supply, fall to `V_dip` with
-a 100 ns edge, hold for `t_dip`, and recover along `W-slow` or `W-fast`.
+For each generated ramp, measure ΔV/Δt between its 10 % and 90 % crossings
+on each uninterrupted linear segment of the stimulus trace. Check agreement
+with the declared rate to the trace's time resolution. Record the measured
+slope, endpoints and duration. Run the quasi-static downward sweep of row 3
+at 12 V/s to 0.4 V and hold for 2 ms.
 
-| Axis | Values | Used for |
-|---|---|---|
-| `V_dip` | 0.6 V, `V_POR,fall` − 50 mV, 0.3 V | Row 4 |
-| `t_dip` | 1 µs, 3 µs, 100 µs | Row 4 |
+**Brown-out tests.** Start each dip released at the steady corner supply.
+Use linear edges. Record both edge times, bottom hold, total continuous
+time below the sample's falling trip, and continuous time at or below its
+4b overdrive level. Keep applying P1–P4 through recovery and a 2 ms hold.
 
-**Pass criteria** over every point of §4's grid, and over the mismatch
-samples below:
+| Waveform | Falling edge and bottom | Return to corner supply | Expected result |
+|---|---|---|---|
+| Rectangular immunity (4a) | 100 ns falling edge (10–90 %), 1 µs bottom hold at 0.60 V | 100 ns rising edge (10–90 %) | Stay high. Include the 1.20 V starting rail and repeat at each corner supply. |
+| Rectangular fault (4b) | Same edge, 3 µs and 100 µs holds at the sample's falling trip − 50 mV and at 0.60 V | Same fast rising edge | Valid low by the 4b deadline, then one timed release under 4d. |
+| Ramp recovery | Same falling edge to 0.60 V, the falling trip − 50 mV, or 0.30 V. At each bottom hold for 1, 3 and 100 µs. | Return at 12 V/s and, separately, 0.12 V/µs | Apply 4b to measured overdrive dwell. If it qualifies, reassert and then release under 4d. If VDD drops below 0.4 V, restart under 4c–4d. Otherwise apply the row 4 boundaries. |
+| Valid-low load (4c) | At cold start, pause at 0.4 V for 100 µs. Separately, from released, step to 0.4 V with the same fast falling edge and hold for 100 µs. | Resume the startup ramp or recover at 12 V/s | Check 4c at startup and by the 4b deadline on the dip, then verify one release. |
 
-- **P1 — asserted low.** `RST_N` is at or below 0.5 · VDD(*t*) whenever
-  VDD(*t*) < 0.92 V, and meets row 4c whenever VDD(*t*) ≥ 0.4 V.
-- **P2 — one release.** Each power-up produces exactly one `RST_N` release,
-  inside the `t_rel` window of row 4, and no assertion after it while VDD
-  stays above `V_POR,fall`. "Zero false chatter" means no `RST_N` pulse
-  narrower than 1 µs at any time. [P]
-- **P3 — row 4** holds for every dip.
-- **P4 — sensor start-up.** At 1 ms after VDD reaches the corner supply,
-  every internal bias current is within ±5 % of its DC operating-point value
-  at that PVT point and sample, and both analog outputs are inside row 5's
-  headroom window. No sample may rest in a zero-current state. [P]
+For example, with a 0.77 V falling trip, the slow return from 0.60 V takes
+10 ms to reach the 0.72 V deep-fault boundary and 14.2 ms to reach the
+falling trip. Even a 1 µs bottom hold qualifies for 4b on that return. The
+rectangular pulse with the same bottom hold must stay released.
 
-**Mismatch samples for transient rows.** Monte Carlo over the mismatch
-models of §5 at the binding points named in §4, N ≥ 100 per binding point,
-every sample passing P1–P4. [P]
+**Per-waveform checks.** Run every §3 waveform at each of the 81 PVT points,
+from discharged initial conditions for each independent startup, without
+forcing the active bias solution. Run first with nominal local devices,
+then with N ≥ 100 mismatch draws **per point**, using the libraries and
+seeds in §4. Apply all applicable checks
+on **each draw**, including the intermediate ramps and brown-out recoveries.
+Save the point, seed and waveform for each failure. [P]
+
+- **P1 — valid low.** While startup or reasserted, check row 4c from 0.4 V
+  until the permitted release edge. During a qualifying dip check its
+  3 µs deadline. Mask observations below 0.4 V.
+- **P2 — releases and chatter.** Check the number and timing of transitions
+  from the prior state. One timed release is required per startup or
+  latched assertion upon sustained recovery. A release below 0.92 V fails.
+  A rejected dip permits zero transitions. An excursion in the unspecified
+  region permits at most one
+  assertion followed by the timed release. Any extra transition fails.
+- **P3 — dip response.** Score the loaded pin against rows 4a–4d using the
+  actual edges, depth and dwell. In particular a slow return is a separate
+  stimulus from 4a.
+- **P4 — bias startup and recovery.** At 1 ms after reaching the corner
+  supply on startup or recovery, require each bias current within ±5 % of
+  its intended active operating-point value for that die and both analog
+  pins within row 5 headroom. Check reference startup at −40 °C and report
+  reference bias and junction voltage at +125 °C against the model window
+  (DR-0001 §3b). A zero-current solution fails. [P]
 
 ## 4. PVT and statistical corner matrix
 
@@ -404,21 +444,33 @@ typical MOS, so each axis is exercised on its own.
 
 | Axis | Values | Applies to |
 |---|---|---|
-| Temperature | −40, 27, 125 °C | Every row; 25 °C added for row 6's quoted point |
-| Supply, steady state | 1.08, 1.20, 1.32 V | Every row |
+| Temperature | −40, 27, 125 °C | Electrical rows, with 25 °C added for row 6's quoted point |
+| Supply, steady state | 1.08, 1.20, 1.32 V | Electrical rows |
 | Supply, ramp | §3 waveforms, from 0 V | Rows 2, 3, 4, and P4 |
 | Supply, dip | §3 dip grid | Row 4 |
 
-The full steady-state grid is **81 points**, and every row is swept over it.
+The electrical grid has **81 points**. Rows 7–8 use the same signed-off layout.
 
-**Mismatch.** Rows with basis [3σ] additionally run Monte Carlo with the
-PDK's `<corner>_mismatch` library sections and `mm_ok = 1` on every
-instance, N ≥ 300 draws per binding point (N ≥ 100 for the transient rows,
-per §3), a committed seed, and a mismatch-off negative control showing
-exactly zero spread. The binding set is five points: the deterministic
-grid's minimum and maximum for the row, and `tt` at −40, 27 and +125 °C on
-1.20 V. A row passes when mean ± 3σ is inside its bound at every binding
-point. [DR-1]
+**Scalar mismatch statistics [P].** At every grid point use the PDK's
+`<corner>_mismatch` sections and enable `mm_ok = 1` on devices that support
+it. For rows 2, 3 and 5 collect N ≥ 300 draws **per point**, including each
+specified ramp rate for the rising trip. Keep die identities paired across
+measurements (rows 3 and 5). Commit the seeds and a mismatch-off control
+showing zero spread. For each metric report the points that minimize
+`mean − 3σ` and maximize `mean + 3σ`, with their means, spreads and bounds.
+These are the measured binding points. Selecting on deterministic extrema
+and nominal-process temperatures alone can miss a larger spread elsewhere.
+A scalar pass needs both statistical extremes inside the bound, with the
+sensing-junction contribution included for row 5 (§5).
+
+For the row 4 filter, use N ≥ 100 transient draws per grid point to measure
+two timing margins. At the 0.60 V floor, vary rectangular bottom width to
+find the rejection limit on each die (lower 3σ limit ≥ 1 µs). On a sustained
+fault 50 mV below that die's falling trip, measure time from entering the
+overdrive to valid low (upper 3σ limit ≤ 3 µs). Include modeled R and C
+mismatch alongside active-device mismatch. Report binding points from these
+statistical limits as above. Every individual startup/dip trace in the §3
+test matrix must also pass P1–P4.
 
 ## 5. Mismatch coverage and known model gaps
 
@@ -432,7 +484,17 @@ about the evidence, not about the silicon.
 | `rppd` | Sheet resistance 1.5 %·µm plus width and length terms; the process spec's matching coefficient (15 nm) is the same number | Usable, with a known deviation: at this release the draw is `gauss(1, 1, s)`, whose mean is 1, so a `_mismatch` section raises R slightly even with the spread off. Fixed upstream after the pinned release | Records from a `_mismatch` section cite the deviation; plain sections are unaffected |
 | `cap_cmim` | Area law, 1 %·µm | Usable | Filter timing rows |
 | `npn13G2` | One term, `agauss(1, 0.1, s)`, on the VBIC area: a 10 % 1σ spread of every current with no emitter-multiplicity scaling | Not a Pelgrom model | A Monte Carlo verdict that depends on it is pessimistic and does not scale with area; it must say so |
-| `pnpMPA` | **None** — the mismatch deck carries the nominal subcircuit unchanged | Gap | The sensing junction's mismatch term is in no PDK model: [TBD-1] |
+| `pnpMPA` | **None** — the mismatch deck carries the nominal subcircuit unchanged | Gap | The PDK supplies no local sensing-pair mismatch term: [TBD-1] |
+
+**Closing the PNP gap.** Independently bound local pair mismatch using
+SG13G2 matched-device data, or a separately reviewed conservative bound
+with a documented basis for this geometry, bias and temperature range.
+State the differential ΔVBE spread and its correlation across temperature.
+Propagate it through the same fixed-code trim and report its contribution
+at both temperature extremes and supply limits. Include this term in the
+row 5 statistical limits or add its justified worst-case envelope to them.
+Global HBT process corners and a zero spread from the nominal PNP deck
+cannot establish this bound. Keep the row 5 verdict open until [TBD-1].
 
 **Known deviation, process and temperature.** Against one measured die of
 the 1.2 V MOS devices, 18 of 24 model-versus-silicon shifts over temperature
@@ -467,8 +529,8 @@ sensing-device decision.
 |---|---|---|
 | [TBD-1] | A mismatch model for the sensing junction, `pnpMPA` | A decision record that ratifies one on stated grounds. Until then row 5's 3σ verdict is conditional. |
 | [TBD-2] | The `utilization` floor of row 8 | This block's first `economy-review` verdict. |
-| [TBD-3] | Whether row 6 binds corner-worst-case | The EE key's ruling on the proposed half. |
-| [TBD-4] | The minimum VDD of the logic that `RST_N` gates | The integrator. Row 2's constraint (≤ 0.92 V) and row 3's brown-out consequence are judged against it. |
+| [TBD-3] | Whether row 6 binds corner-worst-case | Source-linked nominal and full-grid current measurements followed by EE review. |
+| [TBD-4] | Receiver-specific compatibility | The macro-side voltage/time envelope is specified in rows 2–4. Each integrator must check its receiver against it, including the time to valid low. |
 | [TBD-5] | Row 5's trim range | The measured untrimmed 3σ spread; the proposed ±10 % is a floor until then. |
 
 ## 8. Where the numbers come from

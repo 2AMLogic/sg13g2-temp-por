@@ -55,7 +55,7 @@ using IHP SG13G2, not just this repo.
 | Supply (`VDD`, `sg13_lv` / `sg13_hv` option settled in DR-0001) | 1.2 V nominal (monitored from 0 V to 1.32 V) | Dual 1.2 V / 3.3 V rail supervisor |
 | Rising trip threshold (`V_POR,rise`) | 0.92 V – 1.06 V across all PVT corners and ramp rates (`10 µs` to `100 ms`) | — |
 | Hysteresis (`V_POR,rise - V_POR,fall`) | ≥ 50 mV (glitch-free across slow ramps, zero false chatter) | ≥ 80 mV |
-| Minimum reset hold / glitch rejection | Rejects ≤ 1 µs brown-out dips; guaranteed valid `RST_N = 0` down to `VDD = 0.4 V` | — |
+| Minimum reset hold / glitch rejection | After release, rejects rectangular dips with bottom ≥ 0.60 V and width ≤ 1 µs (both edges ≤ 100 ns, 10–90 %). Asserted `RST_N` is valid down to `VDD = 0.4 V` | — |
 | Temperature sensor range & accuracy (1-point trim) | `-40 °C` to `125 °C`, `±3.0 °C` (3σ mismatch + corners) | `±1.5 °C` |
 | Quiescent current (`tt`, 25 °C, 1.2 V) | ≤ 10 µA combined | ≤ 4 µA |
 | Area | ≤ 0.04 mm² | ≤ 0.02 mm² |

@@ -28,7 +28,8 @@ Three rules governed the pass:
   the record says so instead of manufacturing a citation.
 - **No bound is relaxed.** The draft's numbers are the operator's targets.
   Where the evidence says a number is hard, the record keeps the number and
-  says how hard.
+  says how hard. The proposed 0.60 V depth floor makes the short-pulse
+  envelope explicit for ratification.
 - **Nothing is simulated at block level.** No schematic exists. The one
   simulation run for this record is a single-device model probe, reproduced
   in §8 so a reader can re-derive it, and no bound rests on it alone.
@@ -63,11 +64,12 @@ run on the core rail (`sg13g2-comparator`, `sg13g2-opamp`) both specify it as
   voltage reference. A power-on-reset must work from 0 V on the rail it
   supervises, and the rail here is the core rail.
 
-**Consequence for the threshold window.** The release threshold band,
-0.92 – 1.06 V, sits just under the rail's own −10 % point (1.08 V). The
-window keeps a 20 mV margin to that point at its top and releases no earlier
-than 0.92 V, so the gated logic must be valid from 0.92 V ([TBD-4] in the
-spec).
+**Consequence for the threshold window.** The 0.92–1.06 V release band
+leaves 20 mV at its upper end before the 1.08 V minimum operating supply.
+Protected logic must start at 0.92 V. After release it must also tolerate
+the falling-rail envelope in spec row 3, including an ignored 0.60 V pulse
+and a deep dip during the 3 µs assertion delay. The integrator must provide
+independent protection if its receiver cannot tolerate that envelope.
 
 ## 3. Decision 2 — two junction devices, one per job
 
@@ -137,10 +139,13 @@ weak inversion needs on the order of 0.2 V, an engineering estimate this
 record does not verify. The lower-voltage device is therefore the reference
 junction.
 
-The trade is deliberate: the POR reference accepts the one-temperature
-`npn13G2` model because its requirement (± 7 %, §7) is far looser than a
-thermometer's, and its crude mismatch term is flagged wherever a Monte Carlo
-verdict depends on it.
+Reference feasibility remains open at both extremes. A later block bench
+must start the reference from a discharged rail at −40 °C, including the
+slow ramp, and record its operating current, VBE and trip behavior at
++125 °C. Where VBE falls below the card's 0.65 V validity floor, a passing
+simulation is an extrapolation. Closing that gap needs independent device
+data at the actual bias or a validated in-range design. Link the sized
+netlist, bench and results in the evidence record (T1 tracker #4).
 
 ## 4. Decision 3 — architecture
 
@@ -170,11 +175,12 @@ static design on SG13G2's 3.9 mV·µm LV NMOS mismatch would start from the
 same place. Requiring offset cancellation here is how this specification
 inherits that result.
 
-**Trim.** One point, at 27 °C, on the PTAT gain. 27 °C is the PDK's
-reference temperature. With a through-origin transfer a constant offset is a
-pure gain error, which one gain trim removes; what it cannot remove is the
-offset's temperature dependence, which row 5's Monte Carlo has to measure.
-That is also why no second trim is opened.
+**Trim.** Calibrate PTAT gain once at 27 °C and 1.20 V on each die. Carry
+the selected finite code and mismatch realization over the full temperature
+and rail sweep. A proportional gain error cancels under ideal gain trim.
+For `V = S·T + b` the residual in kelvins is `b·(T₀ − T)/(S·T₀ + b)`.
+With a +1 mV offset at 1 mV/K, row 5 must budget +0.222 °C at −40 °C and
+−0.325 °C at +125 °C before adding curvature, supply and code errors.
 
 **Cost.** The sibling's estimate for a chopper is 0.3 – 0.5 µA for a
 current-starved ring at about 100 kHz plus about 0.03 µA of switch drive — an
@@ -190,19 +196,20 @@ push-pull active-low `RST_N`.
   external clock from `VDD = 0 V` upward", and row 4c requires a valid output
   at 0.4 V. A sampled or regenerative comparator needs a clock and a supply
   neither requirement permits.
-- **Bandgap-class reference, not a threshold detector.** §7 shows the ± 7 %
-  window is two to five times looser than trimmed commercial supervisors and
-  tighter than an untrimmed academic POR at 3σ. An inverter-threshold
-  detector does not reach that class.
-- **The deglitch stage holds its last valid state** while VDD is below the
-  reference's own operating level. Without that, a short deep dip (row 4a)
-  produces an undefined reference and an undefined output; with it, the
-  output rides through. `gf180-temp-por` measured the same mechanism (its
-  release latch improved rail-glitch immunity by more than 1 V of rail floor).
-- **Push-pull output.** Row 4c's valid-low guarantee down to 0.4 V must hold
-  without an external resistor, and the load model must be defined for the
-  row to be testable. An open-drain output would make the guarantee depend on
-  an external pull-down.
+- **Reference accuracy.** The design must control the rising trip across
+  process, supply and temperature. The TPS3899 comparison in §7a gives a
+  near-1 V release range based on specified falling-trip and hysteresis
+  limits. A bandgap-class reference is the design choice for this target.
+- **Deglitch behavior.** After release the latch must ride through a fast
+  return from 0.60 V, even if the reference loses regulation. On sustained
+  deep undervoltage a low-voltage assertion path must override the latch by
+  the 3 µs deadline. On recovery from below 0.4 V it starts asserted.
+  Spec rows 4a–4d define when the latch can release again.
+- **Push-pull output.** An active-low open-drain NMOS sinks current against
+  a pull-up when asserted. When released, it relies on the pull-up to charge
+  the load. The macro must drive a released high with only 10 pF attached,
+  which calls for an active pull-up on die. The separate 100 kΩ test pull-up
+  loads the low-side driver, sourcing 2 µA at VDD = 0.4 V and VOL = 0.2 V.
 
 **Alternatives considered.** *Sampled comparator with an internal
 oscillator* (as TPS3839 does for 150 nA): rejected — it cannot give a defined
@@ -279,17 +286,25 @@ Paths are relative to `IHP-Open-PDK` at `5cccb161`.
 
 | Bound | Closest public data | Reading |
 |---|---|---|
-| `V_POR,rise` 0.92 – 1.06 V (± 7.1 % about 0.99 V) | TPS3839A09: 0.874 / 0.9 / 0.914 V (−2.9 / +1.6 %), −40 to 85 °C. TPS3840: ± 1.5 % max, −40 to 125 °C. TPS3808: ± 1.5 % for thresholds to 3.3 V. Fath and Pretl 2025: `VT,POR` 0.73 V, ± 22.9 mV at 1σ (± 3.1 %) | Looser than trimmed commercial parts by 2 – 5×; tighter than the untrimmed academic result at 3σ (± 9.4 %). It demands a bandgap-class reference (§4b) and no more |
-| Hysteresis ≥ 50 mV, stretch ≥ 80 mV, cap 150 mV | TPS3839A09: 54 mV typical at 0.9 V; TPS383xG12: 11 mV at 1.1 V. TPS3840: 75 – 125 mV band for 1.6 – 3.0 V. TPS3808: 1 – 2.5 % of threshold | The target equals the closest commercial low-threshold part; the stretch equals TPS3840's minimum; the cap is inside its band |
-| `RST_N` valid to 0.4 V | TPS3840 open-drain: 0.3 V (0.2 V, 200 nA). TPS3839: 0.6 V (1 µA). TPS3808, TPS3700: 0.8 V (15 µA). STM809: 1.0 V | Between the two best commercial numbers, at a larger sink current than TPS3840's |
-| Reject ≤ 1 µs, re-assert ≥ 3 µs | STM809: 100 mV below threshold for ≤ 20 µs causes no pulse. TPS3840: 10 µs at 5 % overdrive. Fath and Pretl: brown-out events as short as 3.4 µs detected | The rejection bound is 10 – 20× tighter than commercial pulse-immunity figures; the re-assert bound matches the academic result |
-| ± 3.0 °C (3σ), −40 to +125 °C, 1-point trim | Analog-output parts: TMP235A2 −2 / +2 °C max (9 µA typical); MCP9700A −2 / +4 °C max (6 µA); LM19 ± 3.5 °C max at the extremes (4.5 µA); LM35A ± 1 °C (56 µA, wafer-trimmed). Digital smart sensors: ± 0.1 °C (3σ), Pertijs, Makinwa and Huijsing 2005; ± 0.25 °C (3σ), Aita et al. 2013 | Mid-range for analog-output parts, at their current. Reachable only with offset cancellation (§4a) |
-| Iq ≤ 10 µA combined | TMP235 9 µA typ / 14.5 max; MCP9700 6 / 12; LM19 4.5 / 7 – 10; TPS3840 0.3 / 0.7; TPS3839 0.15 / 0.5; TPS3808 2.4 / 5 | The whole budget is one commercial sensor's typical current. It works if the supervisor takes the nano-power class |
-| Area ≤ 0.04 mm² | Fath and Pretl: POR alone 0.003 mm² in 180 nm. `gf180-temp-por`: 0.575 mm² measured for the same two functions | Aggressive (spec row 7) |
+| Rising trip, 0.92–1.06 V | TPS3899DL09 senses a nominal 0.90 V falling threshold (±2.5 %) with 3–7 % hysteresis. Its derived rising bounds are 0.90 × 0.975 × 1.03 to 0.90 × 1.025 × 1.07, about 0.904–0.987 V over −40 to +125 °C. | The SG13G2 rising window is wider (140 mV vs about 83 mV). The TPS3899 senses a separate input. TPS3839A09's 0.874/0.900/0.914 V data are **falling** trip limits over −40 to +85 °C. |
+| Hysteresis, 50–150 mV (stretch minimum 80 mV) | TPS3839A09 gives 54 mV typical at 0.9 V. TPS3840 specifies 75–125 mV for its 1.6–3.0 V options. | The near-1 V part motivates the 50 mV floor. The proposed cap is 25 mV above TI's 125 mV maximum. Its basis is the macro's 0.77 V minimum falling trip and the receiver constraint in spec row 3. |
+| Valid low at VDD = 0.4 V | TPS3840PL push-pull controls VOL to 0.2 V from 0.3 V at 200 nA. TPS3840DL open-drain specifies 0.95 V at 5.6 µA. TPS3839 specifies valid reset from 0.6 V at 1 µA. | Our 100 kΩ test pull-up supplies 2 µA at the 0.4 V / 0.2 V boundary. The sink loads and rail slew conditions differ. |
+| Short-dip immunity | TPS3840 lists 10 µs **typical** at 5 % overdrive. STM809 gives a **typical** 20 µs example at 100 mV below threshold. | At a common depth a longer rejected pulse gives more immunity. Our ≤1 µs fast-return target extends to 0.60 V, 170–410 mV below the allowed falling trips. The vendor examples do not establish immunity at those depths. |
+| Fault detection and release hold | TPS3899 with CTS open specifies detection within 50 µs at 10 % overdrive. TPS3839 holds reset 120–350 ms on power-up. | Our ≤3 µs target favors fast detection at ≥50 mV overdrive. The 1 µs minimum post-trip hold suits a receiver ready in 1 µs. Longer startup loads need their own delay. |
+| Temperature error, ±3.0 °C after one trim over −40 to +125 °C | TMP235A2 specifies ±2 °C **maximum** over −40 to +150 °C. Digital sensors report ±0.1 °C (Pertijs et al.) and ±0.25 °C (Aita et al.) at 3σ (§7b). | Our limit uses the worst trimmed mean ± 3σ across corners. A vendor maximum and a statistical interval express different guarantees. SG13G2 junction mismatch remains open. |
+| Combined Iq ≤ 10 µA at nominal | TMP235 sensor alone draws 9 µA typical at 2.3 V and 25 °C (14.5 µA max over −40 to +125 °C). TPS3839 supervisor alone draws 0.15 µA typical and 0.5 µA max. | These separate functions on their supported rails put the combined nominal budget in context. The full-corner ceiling is proposed pending measured totals. |
+| Pad-excluded area ≤ 0.04 mm² | Fath and Pretl report 0.003 mm² for a POR alone in 180 nm. GF180 records 0.575 mm² for both functions (§7c). | The GF180 layout is a cross-process reference. No cited vendor datasheet gives the combined pad-excluded area. Row 7 is an aggressive design target pending SG13G2 layout. |
 
-Sources: TI datasheets for TPS3840, TPS3839 (`SBVS193D`), TPS3808, TPS3700,
-TMP235, TMP300, LM19, LM35 (`ti.com/lit/ds/symlink/<part>.pdf`); ST
-`STM809`; Microchip MCP9700/9700A (`DS20001942G`); all fetched 2026-12-15.
+Fath and Pretl report a 0.73 V POR trip with 22.9 mV spread at 1σ and
+detection of a 3.4 µs brown-out in their preprint (§7b). These figures do
+not specify a guaranteed pulse width at the overdrive used here.
+
+The threshold, timing and load comparisons use the electrical characteristics
+and timing tables in [TPS3899 §§5.5–5.6](https://www.ti.com/lit/ds/symlink/tps3899.pdf),
+[TPS3839 §§7.5–7.6](https://www.ti.com/lit/ds/symlink/tps3839.pdf) and
+[TPS3840 §§6.5–6.6](https://www.ti.com/lit/ds/symlink/tps3840.pdf). The
+pulse example comes from [STM809, negative-going VCC transients](https://www.st.com/resource/en/datasheet/stm809.pdf).
+For sensor accuracy and current see [TMP235 §6.5](https://www.ti.com/lit/ds/symlink/tmp235.pdf).
 
 ### 7b. Literature, and what was and was not read
 
@@ -377,24 +392,36 @@ a 10 µA budget allows.
 
 ## 9. Values proposed by this record
 
-Everything in this list is tagged `[P]` in the spec. None is carried from the
-draft table; each needs the EE key's ruling. Nothing in the draft table was
-changed or relaxed.
+The table identifies the conditions and bounds submitted for EE and market
+review alongside the draft targets. In particular, the 0.60 V floor qualifies
+the depth of the public 1 µs immunity target.
 
 | Spec | Proposed | Basis |
 |---|---|---|
-| Row 1 loads | Supply: ideal source, no external capacitor. `RST_N`: 10 pF ∥ 100 kΩ to VDD. Analog: 10 pF ∥ 10 MΩ | The weakest reasonable integrator loads; defined so rows 4b – 4c are testable |
-| Row 2 | Threshold measured by hold-level bisection to 5 mV; no release below 0.92 V; gated logic valid from 0.92 V | Removes release-delay dependence from the threshold; the 20 mV margin to 1.08 V |
-| Row 3 | Hysteresis cap 150 mV; `V_POR,fall` 0.77 – 1.01 V derived | Keeps the re-assert level above 0.77 V; inside TPS3840's band |
-| Row 4 | Dip definition (100 ns edges). 4a depth floor 0.6 V. 4b `t_dip` ≥ 3 µs, 50 mV below `V_POR,fall`. 4c `t_assert,max` 3 µs, 0.2 V. 4d `t_rel` 1 µs – 1 ms | Sibling DR-014/DR-017; Fath and Pretl's 3.4 µs; TPS3840 and TPS3839 validity levels |
-| Row 5 | PTAT is the thermometer, through-origin transfer. Trim range ≥ ± 10 % of `S_P`. Quantisation ≤ 0.25 °C. `S_P` ≥ 1 mV/K. Headroom 0.10 V | A gain-only trim removes a constant offset; headroom fits `CTAT` at −40 °C under 0.98 V |
-| Row 6 | Corner-worst-case half: ≤ 10 µA at all 81 points | `sg13g2-opamp` and `gf180-temp-por` convention; commercial maxima over temperature |
-| Row 8 | `dead_margins_um` ≤ 15 µm, largest empty region ≤ 0.30; utilization floor deferred; stretch ≥ 0.35 | The AREA-EFF convention's worked values and analog typical range |
-| §3 | Ramp ladder of five decades; dip grid; pass criteria P1 – P4; P4's ± 5 % and 1 ms; transient mismatch N ≥ 100 | `CLAUDE.md`'s three waveforms; `gf180-temp-por`'s benches |
-| §4 | Nine-corner pairing; five Monte Carlo binding points; N ≥ 300 | `gf180-temp-por`'s grid shape; SG13G2 siblings' Monte Carlo size |
-| §3a, §3b | `pnpMPA` senses, `npn13G2` references | §3 evidence |
+| §1 loads | Ideal supply, no external capacitor. Reset loaded by 10 pF to ground and 100 kΩ to VDD. Repeat released-high test with capacitor alone. Analog outputs each see 10 pF and 10 MΩ to ground. | Defines the assertion load and verifies active high drive. |
+| Row 2 | Rising trip by hold-level bisection to 5 mV. Startup/re-release only after the rising crossing. | Separates the threshold from release delay. Rising margin to 1.08 V is 20 mV. |
+| Row 3 | Cap hysteresis at 150 mV. Derived falling range 0.77–1.01 V. Require the receiver to tolerate the actual falling rail until valid low. | 150 mV exceeds the TPS3840 maximum of 125 mV. At the lowest falling trip, deep-fault qualification begins at 0.72 V. |
+| Row 4 | Reject fast-return dips with bottom ≥ 0.60 V, hold ≤ 1 µs, both 10–90 % edges ≤ 100 ns. Assert within 3 µs of continuous 50 mV overdrive. Valid low ≤ 0.20 V from 0.4 V in the asserted state. Hold 1 µs–1 ms after the rising crossing before release. | Different prior states and measured dwell give distinct requirements for a short pulse, sustained fault and subsequent recovery. |
+| Row 5 | Through-origin nominal PTAT transfer. Choose one code at 27 °C, 1.20 V per die. Trim range ≥ ±10 %, quantisation ≤ 0.25 °C, slope ≥ 1 mV/K, headroom 0.10 V. | The error budget retains additive offset after gain trim, including both temperature extremes (§4a). |
+| Row 6 | Average settled current over complete clock sequences with 1 % convergence. Record nominal and all 81 points. Corner extension ≤ 10 µA remains proposed. | A single sample depends on clock phase. Only the nominal ceiling is a binding target. |
+| Row 8 | Dead margin ≤ 15 µm, largest empty fraction ≤ 0.30, utilization floor deferred, stretch ≥ 0.35. | AREA-EFF worked values and analog typical range. |
+| Spec §3 | Five rates span four decades, including 0.012 V/µs at 100 µs. Check generated slopes. Fast-return and ramp-recovery dips record dwell below trip and at overdrive. P1–P4 on N ≥ 100 draws per waveform at **each of 81 points**. P4 bias tolerance ±5 % at 1 ms. | `CLAUDE.md` requires mismatch startup across the full PVT grid. |
+| Spec §§4–5 | For scalar trip, hysteresis and temperature statistics, N ≥ 300 per point over the full grid. Check filter timing limits with N ≥ 100 per point. Select binding points from the measured lower and upper 3σ limits. Independently bound PNP mismatch for temperature error. | A nominal extremum need not maximize mismatch spread. A missing PNP mismatch model cannot establish the error budget. |
+| §§3a–3b | `pnpMPA` senses, `npn13G2` references. | Device evidence in §3. |
 
 ## 10. Consequences, and what this record does not settle
+
+**Why set design targets before block measurements?** SKY130 DR-003 ratified
+only operating temperature and supply while holding its performance rows for
+local characterization. SG13G2 issue #1 asks for acceptance bounds and test
+conditions before the schematic, simulation and layout work tracked in #4.
+The eight rows therefore set the criteria those implementations must meet.
+The only committed Iq ceiling is at nominal, the PNP contribution holds open
+the accuracy verdict, and the utilization floor awaits the first layout.
+The first physical record must link the same GDS and netlist revisions to
+DRC, LVS, the pad-excluded bbox and the economy report. These targets carry
+no claim of achieved electrical performance, area or T1 status.
+[SKY130 DR-003](https://github.com/2AMLogic/sky130-temp-por/blob/7fd8748a7a96c070dfb5435dd008f1125053e85c/spec/decision-records/DR-003-ratify-target-spec-recommendation.md) · [SG13G2 issue #1](https://github.com/2AMLogic/sg13g2-temp-por/issues/1) · [T1 evidence tracker #4](https://github.com/2AMLogic/sg13g2-temp-por/issues/4)
 
 **Consequences.**
 
@@ -416,8 +443,8 @@ changed or relaxed.
 - [TBD-1] a mismatch model for `pnpMPA`. Row 5's 3σ verdict is conditional
   until a record ratifies one.
 - [TBD-2] the utilization floor of row 8.
-- [TBD-3] whether row 6 binds corner-worst-case.
-- [TBD-4] the gated logic's minimum supply, an integrator input.
+- [TBD-3] the proposed corner-current ceiling, pending measured totals and review.
+- [TBD-4] receiver qualification against the voltage/time envelope in spec rows 2–4.
 - [TBD-5] the trim range, pending the measured untrimmed spread.
 - The trim mechanism, the Iq split between supervisor and sensor, the
   internal clock frequency, and the divider ratio are design decisions.
