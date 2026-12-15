@@ -30,8 +30,8 @@ Design stage: spec
      — describing what this repo has produced and recorded evidence for, never
      what it is aiming at. One token; not a range, not a hedge, not prose. -->
 
-**Just opened, specification phase.** Nothing is designed yet, nothing has been
-taped out, and nothing has been measured.
+**Specification phase.** The target specification is ratified; nothing is
+designed yet, nothing has been taped out, and nothing has been measured.
 
 **Not being built yet:**
 - **Multi-channel remote diode scanner or SPI register bank.** Delivers the clean-reset POR/brown-out supervisor and core temperature-sensing output/trip macro first.
@@ -48,7 +48,7 @@ result. Where the agents hit friction with the open-source tooling — most ofte
 filed as a public issue against the tool itself, so the fix benefits everyone
 using IHP SG13G2, not just this repo.
 
-## Target specification (DRAFT — engineering to ratify, see issue #1)
+## Target specification (RATIFIED 2026-12-15, see DR-0001)
 
 | Parameter | Target | Stretch |
 |---|---|---|
@@ -61,12 +61,15 @@ using IHP SG13G2, not just this repo.
 | Area | ≤ 0.04 mm² | ≤ 0.02 mm² |
 | Area efficiency (`AREA-EFF`) | `bbox_tightness` = 1.0, `dead_margins_um` ≤ 15 µm on every edge, largest empty region ≤ 30 % of the bbox; `utilization` floor set from this block's first `economy-review` | `utilization` ≥ 0.35 with an `economy-review` pass |
 
-Issue #1 takes this target spec through review. A separate EE reviewer and a
-separate market reviewer, neither the author of the PR or of the design, read centrally pinned
-instructions and record their reviews against the PR's current head; the
-operator then ratifies, and the `2am/ratification` status turns green. The
-review instructions are not stored in this repo, and a new push to the PR
-starts the reviews over.
+This target spec is ratified through
+[`DR-0001`](spec/decision-records/DR-0001-target-spec.md), on the pull request
+of issue #1; [`spec/target-spec.md`](spec/target-spec.md) holds each row's
+definition, test condition, load model and corner matrix. A separate EE
+reviewer and a separate market reviewer, neither the author of the PR or of
+the design, read centrally pinned instructions and record their reviews
+against the PR's current head; the operator then ratifies, and the
+`2am/ratification` status turns green. The review instructions are not stored
+in this repo, and a new push to the PR starts the reviews over.
 
 ## Repo layout
 

@@ -1,9 +1,9 @@
 # DR-0001: Target specification — rail, junction devices, architecture, and the evidence behind each bound
 
-- **Status**: proposed — set to `RATIFIED` in the ratifying pull request's
-  head before review is requested, per `CLAUDE.md`. The ratification act is
-  the EE and market review recorded on that pull request against that head,
-  the operator's ratification, and the merge commit.
+- **Status**: RATIFIED — set in this pull request's head before review was
+  requested, per `CLAUDE.md`. The ratification act is the EE and market
+  review recorded on that head, the operator's ratification, and the merge
+  commit; this line states the status that merges with them.
 - **Date**: 2026-12-15
 - **Decided by**: Builder agent, issue #1
 - **Changes**: [`spec/target-spec.md`](../target-spec.md) (new) and the
@@ -91,9 +91,9 @@ different property of its junction.
 
 For a temperature sensor the junction's voltage **is** the signal, so the
 device whose temperature behaviour was measured over the range is the right
-one. The probe in §8 confirms the second half of the argument: at +125 °C
-every `npn13G2` operating point a 10 µA budget allows falls below the card's
-own stated validity window (0.44 – 0.61 V against a 0.65 V floor).
+one. The probe in §8 adds the decisive number: at +125 °C every `npn13G2`
+operating point a 10 µA budget allows falls below the card's own stated
+validity window (0.44 – 0.61 V against a 0.65 V floor).
 
 **Costs, stated rather than hidden.** `pnpMPA` has a forward current gain of
 1.10 (`bf = 1.10·sgp_mpa_bf`), so in diode connection its base current is
@@ -113,10 +113,11 @@ model**, which is the gap [TBD-1] registers.
 - *Subthreshold-MOS PTAT/CTAT core.* Rejected. The PTAT quantity would be a
   gate-voltage difference of `n·(kT/q)·ln N`, and the process specification's
   subthreshold slope (82 mV/decade target, 76 – 88 limits) puts `n` at 1.38
-  with a ± 7 % process spread of its own. The only published MOS mismatch
-  coefficient (`delvto` 3.9 mV·µm) gives, for a pair of 100 µm² devices, a
-  1σ difference error of 0.55 mV, 0.75 % of a 74 mV signal, before the loop's
-  amplifier is counted. The public PDK audit also records that the LV MOS
+  with a ± 7 % process spread of its own. The PDK's only MOS mismatch term
+  (`delvto` 3.9 mV·µm in `sg13g2_moslv_mismatch.lib`; the process
+  specification defines the coefficient but publishes no value) gives, for a
+  pair of 100 µm² devices, a 1σ difference error of 0.55 mV, 0.75 % of a
+  74 mV signal, before the loop's amplifier is counted. The public PDK audit also records that the LV MOS
   model's threshold at 398 K drops 11 – 18 mV more than silicon's on the one
   measured die — directly in the signal path of a threshold-based
   thermometer. All-CMOS precision sensors exist in the literature (Souri and
@@ -171,8 +172,9 @@ inherits that result.
 
 **Trim.** One point, at 27 °C, on the PTAT gain. 27 °C is the PDK's
 reference temperature. With a through-origin transfer a constant offset is a
-pure gain error, which one gain trim removes; that is why the row does not
-carry the siblings' curvature penalty and why no second trim is opened.
+pure gain error, which one gain trim removes; what it cannot remove is the
+offset's temperature dependence, which row 5's Monte Carlo has to measure.
+That is also why no second trim is opened.
 
 **Cost.** The sibling's estimate for a chopper is 0.3 – 0.5 µA for a
 current-starved ring at about 100 kHz plus about 0.03 µA of switch drive — an
@@ -189,9 +191,9 @@ push-pull active-low `RST_N`.
   at 0.4 V. A sampled or regenerative comparator needs a clock and a supply
   neither requirement permits.
 - **Bandgap-class reference, not a threshold detector.** §7 shows the ± 7 %
-  window is about three to five times looser than trimmed commercial
-  supervisors and comparable to an untrimmed academic POR at 3σ. An
-  inverter-threshold detector does not reach that class.
+  window is two to five times looser than trimmed commercial supervisors and
+  tighter than an untrimmed academic POR at 3σ. An inverter-threshold
+  detector does not reach that class.
 - **The deglitch stage holds its last valid state** while VDD is below the
   reference's own operating level. Without that, a short deep dip (row 4a)
   produces an undefined reference and an undefined output; with it, the
@@ -277,7 +279,7 @@ Paths are relative to `IHP-Open-PDK` at `5cccb161`.
 
 | Bound | Closest public data | Reading |
 |---|---|---|
-| `V_POR,rise` 0.92 – 1.06 V (± 7.1 % about 0.99 V) | TPS3839A09: 0.874 / 0.9 / 0.914 V (−2.9 / +1.6 %), −40 to 85 °C. TPS3840: ± 1.5 % max, −40 to 125 °C. TPS3808: ± 1.5 % for thresholds to 3.3 V. Fath and Pretl 2025: `VT,POR` 0.73 V, ± 22.9 mV at 1σ (± 3.1 %) | Looser than trimmed commercial parts by 3 – 5×; tighter than the untrimmed academic result at 3σ (± 9.4 %). It demands a bandgap-class reference (§4b) and no more |
+| `V_POR,rise` 0.92 – 1.06 V (± 7.1 % about 0.99 V) | TPS3839A09: 0.874 / 0.9 / 0.914 V (−2.9 / +1.6 %), −40 to 85 °C. TPS3840: ± 1.5 % max, −40 to 125 °C. TPS3808: ± 1.5 % for thresholds to 3.3 V. Fath and Pretl 2025: `VT,POR` 0.73 V, ± 22.9 mV at 1σ (± 3.1 %) | Looser than trimmed commercial parts by 2 – 5×; tighter than the untrimmed academic result at 3σ (± 9.4 %). It demands a bandgap-class reference (§4b) and no more |
 | Hysteresis ≥ 50 mV, stretch ≥ 80 mV, cap 150 mV | TPS3839A09: 54 mV typical at 0.9 V; TPS383xG12: 11 mV at 1.1 V. TPS3840: 75 – 125 mV band for 1.6 – 3.0 V. TPS3808: 1 – 2.5 % of threshold | The target equals the closest commercial low-threshold part; the stretch equals TPS3840's minimum; the cap is inside its band |
 | `RST_N` valid to 0.4 V | TPS3840 open-drain: 0.3 V (0.2 V, 200 nA). TPS3839: 0.6 V (1 µA). TPS3808, TPS3700: 0.8 V (15 µA). STM809: 1.0 V | Between the two best commercial numbers, at a larger sink current than TPS3840's |
 | Reject ≤ 1 µs, re-assert ≥ 3 µs | STM809: 100 mV below threshold for ≤ 20 µs causes no pulse. TPS3840: 10 µs at 5 % overdrive. Fath and Pretl: brown-out events as short as 3.4 µs detected | The rejection bound is 10 – 20× tighter than commercial pulse-immunity figures; the re-assert bound matches the academic result |
@@ -332,13 +334,13 @@ EE key should weigh it accordingly.
 ## 8. Evidence (X) — the exploratory device probe
 
 One ngspice run per temperature, `ngspice-47`, `.lib cornerHBT.lib hbt_typ`
-at the pinned commit, three operating points per device. It is not an
+at the pinned commit, with `.temp` at −40, 27 and 125 °C. It is not an
 evidence record: it has no record id, no harness, and no append-only trail,
 and the device-characterisation work of the design issues supersedes it. It
 is reproduced here so that every number in §3 can be re-derived from the
 model cards.
 
-Deck, the temperature and `.temp` line changed per run:
+Deck, unchanged across the three runs apart from `.temp`:
 
 ```spice
 .lib <pdk>/ihp-sg13g2/libs.tech/ngspice/models/cornerHBT.lib hbt_typ
@@ -386,7 +388,7 @@ changed or relaxed.
 | Row 3 | Hysteresis cap 150 mV; `V_POR,fall` 0.77 – 1.01 V derived | Keeps the re-assert level above 0.77 V; inside TPS3840's band |
 | Row 4 | Dip definition (100 ns edges). 4a depth floor 0.6 V. 4b `t_dip` ≥ 3 µs, 50 mV below `V_POR,fall`. 4c `t_assert,max` 3 µs, 0.2 V. 4d `t_rel` 1 µs – 1 ms | Sibling DR-014/DR-017; Fath and Pretl's 3.4 µs; TPS3840 and TPS3839 validity levels |
 | Row 5 | PTAT is the thermometer, through-origin transfer. Trim range ≥ ± 10 % of `S_P`. Quantisation ≤ 0.25 °C. `S_P` ≥ 1 mV/K. Headroom 0.10 V | A gain-only trim removes a constant offset; headroom fits `CTAT` at −40 °C under 0.98 V |
-| Row 6 | Corner-worst-case half: ≤ 10 µA at all 81 points | Fleet convention and commercial maxima |
+| Row 6 | Corner-worst-case half: ≤ 10 µA at all 81 points | `sg13g2-opamp` and `gf180-temp-por` convention; commercial maxima over temperature |
 | Row 8 | `dead_margins_um` ≤ 15 µm, largest empty region ≤ 0.30; utilization floor deferred; stretch ≥ 0.35 | The AREA-EFF convention's worked values and analog typical range |
 | §3 | Ramp ladder of five decades; dip grid; pass criteria P1 – P4; P4's ± 5 % and 1 ms; transient mismatch N ≥ 100 | `CLAUDE.md`'s three waveforms; `gf180-temp-por`'s benches |
 | §4 | Nine-corner pairing; five Monte Carlo binding points; N ≥ 300 | `gf180-temp-por`'s grid shape; SG13G2 siblings' Monte Carlo size |

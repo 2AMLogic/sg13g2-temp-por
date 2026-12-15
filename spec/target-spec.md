@@ -1,8 +1,8 @@
 # Target specification — sg13g2-temp-por
 
-- **Status**: proposed — to be ratified by
-  [DR-0001](decision-records/DR-0001-target-spec.md) on the pull request that
-  carries both files. Ratified **as binding targets**:
+- **Status**: RATIFIED — by
+  [DR-0001](decision-records/DR-0001-target-spec.md), on the pull request
+  that carries both files. Ratified **as binding targets**:
   no row is ratified as *met*. No schematic, testbench or layout exists as of
   this file, so no row has evidence of compliance yet; that is the work of
   the later verification issues, which measure against this table.
@@ -59,8 +59,8 @@ tagged, so a reviewer can tell a carried decision from a new proposal:
 **Statistical basis.** Each row carries one of:
 
 - **[3σ]** — process corners plus local mismatch, Monte Carlo, N ≥ 300 draws
-  per binding point, reported as mean ± 3σ. Passes when mean ± 3σ is inside
-  the bound at every binding point.
+  per binding point (N ≥ 100 for transient benches), reported as mean ± 3σ.
+  Passes when mean ± 3σ is inside the bound at every binding point.
 - **[CWC]** — corner worst case: the worst single point of the deterministic
   81-point grid, mismatch not modelled.
 
@@ -223,10 +223,12 @@ published nominal slope. The indicated temperature is
 - **27 °C** is the PDK's reference temperature (`TNOM` of the device models
   and `T0` of every published temperature coefficient), so the trim point
   coincides with the models' nominal.
-- **No second trim.** The trim corrects gain only. No curvature or
-  second-temperature trim is in the target; with a through-origin PTAT
-  transfer the curvature error is small, which is why this row does not
-  carry the sibling repos' CTAT-referred curvature penalty.
+- **No second trim.** The trim corrects gain only; no curvature or
+  second-temperature trim is in the target. With a through-origin transfer a
+  constant error in the PTAT loop (a residual offset, a junction mismatch)
+  is a pure gain error, which the single gain trim removes. What the trim
+  cannot remove is the temperature dependence of that error, and that is
+  what this row's 3σ evidence has to measure.
 - **`CTAT` is a companion output, not a second thermometer.** It is the
   sensing junction's forward voltage at the published bias current, buffered.
   Its transfer is published by the design and characterised, but this row
@@ -257,9 +259,10 @@ published nominal slope. The indicated temperature is
   separately in this table; a split is a design decision.
 - **Why propose the corner-worst-case half.** A bound at one nominal point
   does not stop a design that passes at 9.9 µA nominal from drawing several
-  times that at a fast, hot corner. Every sibling spec on this PDK binds Iq
-  corner-worst-case, and commercial parts quote a maximum over temperature.
-  The EE key may strike it and leave the nominal-only reading. [P]
+  times that at a fast, hot corner. The `sg13g2-opamp` spec binds Iq
+  corner-worst-case, as does `gf180-temp-por`, and commercial parts quote a
+  maximum over temperature. The EE key may strike it and leave the
+  nominal-only reading. [P]
 - **Context.** The quoted point is consistent with commercial analog-output
   sensors (TMP235: 9 µA typical; MCP9700: 6 µA typical; LM19: 4.5 µA
   typical) and far above nano-power supervisors (TPS3840: 0.3 µA; TPS3839:
@@ -275,10 +278,11 @@ published nominal slope. The indicated temperature is
   goes into the `README.md` status block when a layout exists.
 - **Risk class: aggressive.** The nearest public evidence is the
   functionally equivalent `gf180-temp-por`, whose post-compaction footprint
-  measured 0.575 mm² against its own 0.05 mm² budget. SG13G2's finer gate
-  pitch and its 260 Ω/sq poly resistor and 1.5 fF/µm² MIM allow a denser
-  design than that 0.18 µm result, but a first layout at 0.04 mm² would be
-  about 14 times smaller than that sibling's. The bound is kept unchanged
+  measured 0.575 mm² against its own 0.05 mm² budget. SG13G2's 0.13 µm gate
+  pitch helps the MOS parts, but a block of this kind is sized by its
+  resistors, capacitors and junction arrays, whose densities (260 Ω/sq poly,
+  1.5 fF/µm² MIM) do not scale with lithography. A layout at 0.04 mm² would
+  be about 14 times smaller than that sibling's. The bound is kept unchanged
   from the draft. A measured miss will be recorded as `not met`, not
   absorbed.
 
@@ -332,7 +336,8 @@ depends on them.
 followed by a 2 ms hold. A constant-rate stimulus is required so that the
 supply axis and the rate axis are not confounded, a lesson the gf180 sibling
 recorded after its first threshold records turned out to depend on the ramp
-duration.
+duration. Rates are quoted for the 1.2 V nominal rail; at another corner
+supply the same rate is kept and the ramp ends at that supply.
 
 | ID | Ramp time | Rate | Used for |
 |---|---|---|---|
@@ -408,11 +413,12 @@ The full steady-state grid is **81 points**, and every row is swept over it.
 
 **Mismatch.** Rows with basis [3σ] additionally run Monte Carlo with the
 PDK's `<corner>_mismatch` library sections and `mm_ok = 1` on every
-instance, N ≥ 300 draws per binding point, a committed seed, and a
-mismatch-off negative control showing exactly zero spread. The binding set
-is five points: the deterministic grid's minimum and maximum for the row,
-and `tt` at −40, 27 and +125 °C on 1.20 V. A row passes when mean ± 3σ is
-inside its bound at every binding point. [DR-1]
+instance, N ≥ 300 draws per binding point (N ≥ 100 for the transient rows,
+per §3), a committed seed, and a mismatch-off negative control showing
+exactly zero spread. The binding set is five points: the deterministic
+grid's minimum and maximum for the row, and `tt` at −40, 27 and +125 °C on
+1.20 V. A row passes when mean ± 3σ is inside its bound at every binding
+point. [DR-1]
 
 ## 5. Mismatch coverage and known model gaps
 
