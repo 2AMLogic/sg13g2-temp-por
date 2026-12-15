@@ -1,0 +1,47 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  merge_group:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  # Only a superseded PR run is cancelled. Every push to main / merge_group entry
+  # is distinct work, so a started run there is never cancelled (ci-principles rule 2).
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    name: checks (headless, stdlib only)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Python syntax (compile every .py under sim/, plus verification/ and views/ as they land)
+        run: |
+          for d in sim verification views; do
+            [ -d "$d" ] || continue
+            python3 -m compileall -q "$d"
+          done
+
+      - name: Unit tests (unittest discover under each */tests as it lands; fails if none exist)
+        run: |
+          found=0
+          for d in sim verification views; do
+            [ -d "$d/tests" ] || continue
+            found=1
+            python3 -m unittest discover -s "$d/tests" -t "$d/tests"
+          done
+          [ "$found" = 1 ] || { echo "no */tests directory found: nothing was tested" >&2; exit 1; }
+
+      - name: Repo hygiene (JSON syntax, unfilled FILL placeholders, README status fence)
+        run: python3 sim/tools/repo_hygiene.py
