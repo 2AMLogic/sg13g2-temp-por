@@ -8,7 +8,9 @@ on:
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  # Only a superseded PR run is cancelled. Every push to main / merge_group entry
+  # is distinct work, so a started run there is never cancelled (ci-principles rule 2).
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
