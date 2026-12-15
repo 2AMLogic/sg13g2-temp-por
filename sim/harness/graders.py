@@ -33,16 +33,17 @@ No limit is hardcoded here. Every threshold comes from a :class:`Limits`
 loaded from a config file (:func:`load_limits`, ``sim/limits.json``), so the
 ratified bounds drop in without touching a grader.
 
-Verdicts, in precedence order (a higher one always wins):
+Verdicts, in precedence order (a higher one always wins, in one grade and
+when grades are aggregated with :func:`worst`):
 
 ``ERROR``       the waveform cannot be graded at all -- a required signal is
                 missing, the data is non-finite, too short, or time is not
                 strictly increasing (:class:`WaveformError`).
+``FAIL``        a resolved failure; ``codes`` name it.
 ``UNRESOLVED``  no failure was detected but the evidence cannot support a
                 pass: the sample gap across the grading window exceeds the
                 grader's resolution limit, or the stimulus does not contain
                 what the grader needs (no dip, no released baseline).
-``FAIL``        a resolved failure; ``codes`` name it.
 ``PASS``        none of the above.
 
 A detected failure stays ``FAIL`` even when the resolution check also
@@ -134,8 +135,10 @@ class Waveform:
         return max(gaps) if gaps else 0.0
 
     def sample_gap_at(self, when: float) -> float:
-        """Gap between the two samples bracketing ``when`` (clamped to the
-        ends) -- the resolution a crossing at ``when`` was interpolated at."""
+        """Gap of the sample interval ``(t[k-1], t[k]]`` containing ``when``
+        (clamped to the first/last interval) -- the interval a crossing at
+        ``when`` was interpolated on. A crossing exactly on a sample belongs
+        to the interval that ends there, as :func:`crossings` reports it."""
         t = self.time
         if when <= t[0]:
             return t[1] - t[0]
@@ -144,7 +147,7 @@ class Waveform:
         lo, hi = 0, len(t) - 1
         while hi - lo > 1:
             mid = (lo + hi) // 2
-            if t[mid] <= when:
+            if t[mid] < when:
                 lo = mid
             else:
                 hi = mid
@@ -881,21 +884,25 @@ def grade_brownout(w: Waveform, lim: Limits) -> Grade:
         g.detail = str(exc)
         return g
     rst = sig["rst_n"]
-    rises, falls = schmitt(t, rst, lv["il"], lv["ih"], init_high=False)
+    rst_starts_released = rst[0] >= lv["ih"]
+    rises, falls = schmitt(t, rst, lv["il"], lv["ih"], init_high=rst_starts_released)
     v_recover = lim.brownout_recover_frac * max(vdd)
-    baseline = crossings(t, vdd, v_recover, "rise")
-    baseline_t = baseline[0] if baseline else 0.0
+    if vdd[0] >= v_recover:
+        baseline_t = t[0]  # already recovered: the first dip is a dip, not the ramp
+    else:
+        baseline = crossings(t, vdd, v_recover, "rise")
+        baseline_t = baseline[0] if baseline else 0.0
     dips = episodes_below(t, vdd, v_recover, t_from=baseline_t)
 
     codes: list[str] = []
     issues: list[str] = []
     if not dips:
         issues.append(f"no supply dip below {v_recover:.4g} V after the baseline")
-    first_release = rises[0] if rises else None
+    first_release = t[0] if rst_starts_released else (rises[0] if rises else None)
     if first_release is None:
         issues.append("RST_N never releases (no viable baseline)")
         dips = []
-    elif dips and first_release >= dips[0]["t_start"]:
+    elif dips and first_release >= dips[0]["t_start"] and not rst_starts_released:
         issues.append("RST_N was not released before the first dip (no viable baseline)")
         dips = []
     rows: list[dict] = []
@@ -933,7 +940,8 @@ def grade_brownout(w: Waveform, lim: Limits) -> Grade:
             codes.append(f"{tag}:reassert_chatter")
         if asserts:
             invalid, _ = _invalid_low_samples(
-                t, vdd, rst, rises + falls, lim.reset_floor_settle_s, asserts[0], t_end, lim
+                t, vdd, rst, rises + falls, lim.reset_floor_settle_s, asserts[0],
+                releases[0] if releases else window_end, lim,
             )
             row["n_invalid_low"] = invalid
             if invalid:

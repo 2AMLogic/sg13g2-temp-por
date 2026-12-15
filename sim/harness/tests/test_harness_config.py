@@ -194,8 +194,9 @@ class PdkResolutionTests(unittest.TestCase):
                     self.write_config(**{key: value[key]})
                 with self.assertRaisesRegex(PdkConfigError, message):
                     pdk_mod.find_pdk(self.sim)
-        (self.sim / "pdk.json").write_text(json.dumps({"_comment": ["x"], **REPO_CONFIG}))
-        pdk_mod.find_pdk(self.sim)
+        (self.sim / "pdk.json").write_text(json.dumps(
+            {**REPO_CONFIG, "_comment": ["x"], "search_roots": [str(self.pdk_root)]}))
+        self.assertEqual(pdk_mod.find_pdk(self.sim).path, self.variant)
 
     def test_local_override_and_missing_required_key(self):
         self.write_config(search_roots=[str(self.pdk_root)])
@@ -286,7 +287,9 @@ class ComposeDeckTests(unittest.TestCase):
         analyses = next(i for i, line in enumerate(lines) if line.strip() == "tran 1n 1u")
         wr = next(i for i, line in enumerate(lines) if line.strip().startswith("wrdata "))
         self.assertGreater(wr, analyses)
-        self.assertEqual(lines[wr], f"  wrdata {wave} v(vdd) v(por_raw) v(rst_n)")
+        # the basename only: ngspice runs in the work directory, and `wrdata`
+        # would split an absolute path through a directory with a space
+        self.assertEqual(lines[wr], "  wrdata p_wave.txt v(vdd) v(por_raw) v(rst_n)")
         self.assertIn("set wr_singlescale", lines)
         self.assertIn("set wr_vecnames", lines)
         self.assertLess(lines.index("set wr_vecnames"), analyses)
@@ -323,6 +326,38 @@ class ComposeDeckTests(unittest.TestCase):
         self.assertEqual(result.wave, "bcs_27c_1.20v_wave.txt")
         self.assertEqual(result.as_dict()["waveform"], "bcs_27c_1.20v_wave.txt")
         self.assertIn("wrdata", (Path(self.tmp.name) / "work" / "bcs_27c_1.20v.spice").read_text())
+
+
+    def test_waveform_in_a_directory_with_a_space_is_named_by_basename(self):
+        tb = hand_built({"vdd": "v(vdd)"})
+        deck = runner.compose_deck(tb, self.pdk, self.point,
+                                   wave_path=Path(self.tmp.name) / "with space" / "p_wave.txt")
+        self.assertIn("  wrdata p_wave.txt v(vdd)", deck.splitlines())
+        for bad in ("a b.txt", 'q".txt'):
+            with self.subTest(name=bad):
+                with self.assertRaisesRegex(ValueError, "no whitespace or quotes"):
+                    runner.compose_deck(tb, self.pdk, self.point, wave_path=self.path / bad)
+
+    def test_run_point_retry_never_accepts_a_previous_runs_waveform(self):
+        import subprocess
+
+        tb = hand_built({"vdd": "v(vdd)"})
+        work = Path(self.tmp.name) / "work"
+        wave = work / "bcs_27c_1.20v_wave.txt"
+        done = subprocess.CompletedProcess([], 0, stdout="m_m1 = 1.2\n", stderr="")
+
+        def writes(*args, **kwargs):
+            wave.write_text("time vdd\n0 1.2\n1e-6 1.2\n")
+            return done
+
+        with mock.patch.object(runner.subprocess, "run", side_effect=writes):
+            first = runner.run_point(tb, self.pdk, self.point, work)
+        self.assertEqual((first.status, first.has_waveform), ("ok", True))
+        with mock.patch.object(runner.subprocess, "run", return_value=done):
+            retry = runner.run_point(tb, self.pdk, self.point, work)
+        self.assertEqual(retry.status, "failed")
+        self.assertFalse(retry.has_waveform)
+        self.assertIn("was not written", retry.message)
 
 
 class ManifestWaveformTests(unittest.TestCase):

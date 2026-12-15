@@ -129,7 +129,12 @@ def compose_deck(
     ``extra_subckts`` -- see the module docstring's EXTENSION POINT.
 
     ``wave_path`` -- where the deck's ``wrdata`` writes the testbench's
-    ``waveform`` vectors (see :attr:`testbench.Testbench.waveform`). A
+    ``waveform`` vectors (see :attr:`testbench.Testbench.waveform`). The deck
+    names only its basename (``wrdata`` splits its argument on whitespace, so
+    an absolute path through a directory with a space cannot be written), so
+    the simulator must run with ``wave_path``'s directory as its working
+    directory, as :func:`run_point` does; a basename with whitespace or a
+    quote is a :class:`ValueError`. A
     waveform testbench composed without one is a :class:`ValueError`, never
     a deck that silently omits its waveform.
 
@@ -204,9 +209,12 @@ def compose_deck(
         lines.append(f"pre_osdi {absolute_path(module)}")
     lines += [f"  {analysis}" for analysis in tb.analyses]
     if tb.waveform:
-        lines.append(
-            f"  wrdata {absolute_path(wave_path)} " + " ".join(tb.waveform.values())
-        )
+        wave_name = Path(wave_path).name
+        if not wave_name or any(c.isspace() or c in "\"'" for c in wave_name):
+            raise ValueError(
+                f"waveform file name {wave_name!r} must be non-empty with no whitespace or quotes"
+            )
+        lines.append(f"  wrdata {wave_name} " + " ".join(tb.waveform.values()))
     for name, expr in tb.measure.items():
         lines.append(f"  let m_{name} = {expr}")
     for name in tb.measure:
@@ -328,6 +336,10 @@ def run_point(
     # A waveform testbench writes its wrdata into scratch first; a recorded
     # run (log_dir apart from workdir) then keeps it beside the deck and log.
     wave_path = (workdir / f"{point.corner_id}_wave.txt") if tb.waveform else None
+    if wave_path is not None:
+        # A retry in the same workdir must not inherit the last run's file:
+        # existence afterwards has to mean this invocation wrote it.
+        wave_path.unlink(missing_ok=True)
     deck_text = compose_deck(
         tb, pdk, point, num_threads=num_threads, extra_subckts=extra_subckts,
         wave_path=wave_path,

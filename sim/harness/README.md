@@ -365,10 +365,11 @@ the sibling canaries' bench definitions retargeted to 1.2 V:
 | `grade_brownout` | `vdd`, `rst_n` | per dip: `missed_assertion`, `late_assertion`, `spurious_assertion`, `reassert_chatter`, `invalid_low_in_dip`, `no_recovery`, `pulse_too_short`; `not_released_at_end` |
 | `grade_temperature` | `(T_C, V)` points | `nonpositive_gain`, `error_exceeds_limit` |
 
-Verdicts, highest first: `ERROR` (unreadable waveform) > `UNRESOLVED` (no
-failure detected, but the evidence cannot support a pass: a sample gap over
-the grader's `max_sample_gap_s`, no dip, no released baseline, a transfer
-curve that does not span `-40..125 C`) > `FAIL` > `PASS`. A detected failure
+Verdicts, highest first: `ERROR` (unreadable waveform) > `FAIL` (a detected
+failure) > `UNRESOLVED` (no failure detected, but the evidence cannot support
+a pass: a sample gap over the grader's `max_sample_gap_s`, no dip, no
+released baseline, a transfer curve that does not span `-40..125 C`) >
+`PASS`. This is also the order `worst()` uses to aggregate grades. A detected failure
 stays `FAIL` even when the resolution check also trips.
 
 **Smoke run.** `python3 -m harness.cli smoke` runs `sim/smoke-por-slow`

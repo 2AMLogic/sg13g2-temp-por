@@ -11,6 +11,7 @@ No simulator and no PDK are needed; every waveform here is built by
 
 from __future__ import annotations
 
+import dataclasses
 import math
 import sys
 import tempfile
@@ -61,6 +62,9 @@ class WaveformTests(unittest.TestCase):
         self.assertAlmostEqual(w.sample_gap_at(1.05), 0.1)
         self.assertAlmostEqual(w.sample_gap_at(0.0), 1.0)
         self.assertAlmostEqual(w.sample_gap_at(9.0), 3.8)
+        # a point exactly on a sample belongs to the interval that ends there
+        self.assertAlmostEqual(w.sample_gap_at(1.0), 1.0)
+        self.assertAlmostEqual(w.sample_gap_at(1.1), 0.1)
 
     def test_load_wrdata_round_trip(self):
         text = wrdata_text(["v(vdd)", "v(rst_n)"], [[0.0, 0.0, 0.0], [1e-6, 1.2, 0.3]])
@@ -222,6 +226,20 @@ class ThresholdGraderTests(unittest.TestCase):
         self.assertEqual(g.verdict, "FAIL")
         self.assertIn("hysteresis_below_min", g.codes)
         self.assertIn("vpor_fall_above_max", g.codes)  # 0.97 is above the fall window
+
+    def test_crossing_on_a_sample_uses_the_interval_that_produced_it(self):
+        lim = dataclasses.replace(self.lim, thresholds_max_sample_gap_s=100e-6)
+        mid = self.lim.por_mid_frac * 1.2
+        # por_raw crosses its mid level exactly at the sample ending a 1 ms
+        # interval; the next interval is 1 us, which must not stand in for it
+        w = G.waveform([0.0, 1e-3, 1.001e-3, 2e-3], vdd=[0.0, 1.0, 1.2, 1.2],
+                       por_raw=[0.0, mid, 1.2, 1.2])
+        g = G.grade_thresholds(w, lim, expect_fall=False)
+        self.assertEqual(g.verdict, "UNRESOLVED", g.codes)
+        self.assertFalse([c for c in g.codes if "gap" not in c])
+        fine = G.waveform([0.0, 1e-6, 2e-6, 3e-6], vdd=[0.0, 1.0, 1.2, 1.2],
+                          por_raw=[0.0, mid, 1.2, 1.2])
+        self.assertEqual(G.grade_thresholds(fine, lim, expect_fall=False).verdict, "PASS")
 
     def test_no_release_no_assert(self):
         w = triangle_waveform(vrise=5.0)  # never reaches the threshold
@@ -393,6 +411,41 @@ class BrownoutGraderTests(unittest.TestCase):
         self.assertLess(second["t_reassert_s"], self.lim.brownout_assert_max_s)
         self.assertGreaterEqual(second["pulse_s"], self.lim.brownout_pulse_min_s)
 
+    def test_first_dip_from_a_released_start_is_graded(self):
+        dt = 1e-7
+        n = 1500
+        t = [i * dt for i in range(n)]
+        vdd = [1.2] * n
+        for start, width in ((10e-6, 55e-6), (100e-6, 0.5e-6)):
+            for i, ti in enumerate(t):
+                if start <= ti < start + width:
+                    vdd[i] = 0.6
+        w = G.waveform(t, vdd=vdd, rst_n=list(vdd), por_raw=list(vdd))  # RST_N follows VDD
+        g = G.grade_brownout(w, self.lim)
+        self.assertEqual(g.verdict, "FAIL", g.codes)
+        self.assertEqual(g.measurements["n_dips"], 2)
+        self.assertEqual(g.measurements["n_qualifying"], 1)
+        self.assertIn("dip1:missed_assertion", g.codes)
+
+    def test_reset_level_is_checked_through_the_release_after_vdd_recovers(self):
+        base = brownout_waveform()
+        t, vdd, rst = base.time, base.signal("vdd"), list(base.signal("rst_n"))
+        v_recover = self.lim.brownout_recover_frac * max(vdd)
+        t_rec = next(ti for ti, v in zip(t, vdd) if ti > 200e-6 and v >= v_recover)
+        v_ih, v_il, _ = self.lim.rst_n_levels(max(vdd))
+        rises = G.schmitt(t, rst, v_il, v_ih)[0]
+        t_rel = next(r for r in rises if r > t_rec)
+        window = [i for i, ti in enumerate(t)
+                  if t_rec + 0.5e-6 <= ti <= t_rec + 4.5e-6
+                  and ti < t_rel - self.lim.reset_floor_settle_s]
+        self.assertGreater(len(window), 50)  # the planted bump is real
+        for i in window:
+            rst[i] = 0.19  # above the valid-low ceiling, below the assert level
+        bad = G.waveform(t, vdd=vdd, por_raw=base.signal("por_raw"), rst_n=rst)
+        g = G.grade_brownout(bad, self.lim)
+        self.assertEqual(g.verdict, "FAIL")
+        self.assertIn("dip2:invalid_low_in_dip", g.codes)
+
     def test_missed_assertion(self):
         w = brownout_waveform(glitch_s=200e-6)  # a deglitch longer than the long dip swallows it
         g = G.grade_brownout(w, self.lim)
@@ -544,7 +597,10 @@ class TemperatureGraderTests(unittest.TestCase):
 
 
 class VerdictLadderTests(unittest.TestCase):
-    def test_error_outranks_unresolved_outranks_fail_outranks_pass(self):
+    def test_error_outranks_fail_outranks_unresolved_outranks_pass(self):
+        self.assertEqual(G.worst(["PASS", "UNRESOLVED", "FAIL"]), "FAIL")
+        self.assertEqual(G.worst(["UNRESOLVED", "FAIL", "ERROR"]), "ERROR")
+        self.assertEqual(G.worst(["PASS", "UNRESOLVED"]), "UNRESOLVED")
         self.assertEqual(G._verdict([], []), "PASS")
         self.assertEqual(G._verdict([], ["coarse"]), "UNRESOLVED")
         self.assertEqual(G._verdict(["bad"], ["coarse"]), "FAIL")
