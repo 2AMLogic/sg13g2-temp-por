@@ -59,6 +59,7 @@ using IHP SG13G2, not just this repo.
 | Temperature sensor range & accuracy (1-point trim) | `-40 °C` to `125 °C`, `±3.0 °C` (3σ mismatch + corners) | `±1.5 °C` |
 | Quiescent current (`tt`, 25 °C, 1.2 V) | ≤ 10 µA combined | ≤ 4 µA |
 | Area | ≤ 0.04 mm² | ≤ 0.02 mm² |
+| Area efficiency (`AREA-EFF`) | `bbox_tightness` = 1.0, `dead_margins_um` ≤ 15 µm on every edge, largest empty region ≤ 30 % of the bbox; `utilization` floor set from this block's first `economy-review` | `utilization` ≥ 0.35 with an `economy-review` pass |
 
 Issue #1 takes this target spec through review. A separate EE reviewer and a
 separate market reviewer, neither the author of the PR or of the design, read centrally pinned
