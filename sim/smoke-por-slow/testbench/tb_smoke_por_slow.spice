@@ -1,0 +1,5 @@
+* smoke-por-slow: 0 -> 1.2 V -> 0 triangle at 12 V/s (100 ms ramps) into the
+* ideal POR (sim/decks/ideal_por_ptat.spice, injected by sim/harness/smoke.py).
+Xdut vdd 0 por_raw rst_n ptat tset ideal_temp_por
+Vvdd  vdd 0 pwl(0 0 100m 1.2 101m 1.2 201m 0 210m 0)
+Vtset tset 0 dc 27

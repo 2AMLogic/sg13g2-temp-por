@@ -1,0 +1,6 @@
+* smoke-temp-transfer: DC sweep of the sensed temperature (on the tset pin)
+* from -40 C to 125 C with the ideal PTAT (sim/decks/ideal_por_ptat.spice,
+* injected by sim/harness/smoke.py) on a steady 1.2 V rail.
+Xdut vdd 0 por_raw rst_n ptat tset ideal_temp_por
+Vvdd  vdd 0 dc 1.2
+Vtset tset 0 dc 0

@@ -1,0 +1,61 @@
+{
+  "_status": [
+    "PLACEHOLDER LIMITS -- NOT A RATIFIED SPECIFICATION.",
+    "Every bound below is a placeholder chosen so the ideal behavioral smoke deck",
+    "(sim/decks/ideal_por_ptat.spice: V_POR,rise = 1.00 V, V_POR,fall = 0.90 V, a 1 us",
+    "deglitch dwell, a 10 us release time constant, a PTAT of 4.3 mV/K with 1 uV/C^2",
+    "curvature) passes with margin, and so the planted negative controls in",
+    "sim/harness/tests fail. They are not the target spec's values: issue #1 owns the",
+    "ratified bounds and replaces these numbers when its decision record merges.",
+    "sim/harness/graders.py reads every limit from this file; none is hardcoded.",
+    "Sections: levels = RST_N / POR_RAW logic levels as fractions of the final supply;",
+    "thresholds = V_POR,rise / V_POR,fall / hysteresis bounds; chatter = false-chatter",
+    "count bound on RST_N; reset_floor = valid-low rule for RST_N and the supply it is",
+    "guaranteed down to (settle_s: how far from an RST_N edge a sample must sit before its",
+    "level is read); brownout = dip classification and RST_N response; temperature =",
+    "range, trim point and 1-point-trimmed error bound. Each *_max_sample_gap_s is the",
+    "largest sample gap a grader tolerates over the window it judges: beyond it a",
+    "waveform with no detected failure is UNRESOLVED, never PASS."
+  ],
+  "levels": {
+    "rst_n_vih_frac": 0.8,
+    "rst_n_vil_frac": 0.2,
+    "rst_n_runt_frac": 0.1,
+    "por_mid_frac": 0.5
+  },
+  "thresholds": {
+    "vpor_rise_min_v": 0.95,
+    "vpor_rise_max_v": 1.05,
+    "vpor_fall_min_v": 0.8,
+    "vpor_fall_max_v": 0.94,
+    "v_hys_min_v": 0.05,
+    "max_sample_gap_s": 1e-4
+  },
+  "chatter": {
+    "max_false_chatter": 0,
+    "max_sample_gap_s": 2e-7
+  },
+  "reset_floor": {
+    "vdd_min_v": 0.4,
+    "low_ratio_max": 0.1,
+    "low_abs_max_v": 0.3,
+    "settle_s": 1e-6,
+    "max_sample_gap_s": 1e-4
+  },
+  "brownout": {
+    "recover_frac": 0.98,
+    "dip_min_s": 2e-5,
+    "reject_max_s": 1e-6,
+    "assert_max_s": 5e-6,
+    "pulse_min_s": 3e-5,
+    "max_sample_gap_s": 2e-7
+  },
+  "temperature": {
+    "min_c": -40,
+    "max_c": 125,
+    "trim_c": 25,
+    "trim_tolerance_c": 5,
+    "max_abs_error_c": 3.0,
+    "max_gap_c": 30
+  }
+}

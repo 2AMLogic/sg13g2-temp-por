@@ -1,3 +1,26 @@
 # sim
 
-Testbenches and PVT corner results (ngspice). harness/ carries the generic sim-harness-core scaffold (see harness/README.md); testbenches and results are empty until there is something to simulate.
+Testbenches and PVT corner results (ngspice) for the IHP SG13G2
+temperature-sensor + POR block. Everything runs through `harness/` (the
+generic sim-harness-core, extended in place for this block -- see
+`harness/README.md`, section "SG13G2 layer").
+
+| Path | What |
+|---|---|
+| `harness/` | Deck composition, PVT grid, evidence records; `graders.py` (waveform graders), `smoke.py` (ideal-deck smoke run), `tests/` (hermetic unit tests) |
+| `pdk.json` | IHP-Open-PDK wiring: variant, per-family corner libraries, OSDI modules |
+| `toolchain.json` | Pins: PDK `0.3.0`, ngspice >= 46, Python 3.10 |
+| `limits.json` | Grader limits -- **placeholders** until issue #1's spec is ratified |
+| `decks/ideal_por_ptat.spice` | Ideal behavioral stand-in used by the smoke run only |
+| `smoke-*/` | The four smoke testbenches (slow ramp, fast ramp, brown-out dip-and-recover, PTAT transfer) |
+
+```
+python3 -m harness.cli list
+python3 -m harness.cli smoke                      # from sim/; SKIPs without a PDK or ngspice
+python3 -m unittest discover -s sim/harness/tests  # from the repo root; hermetic
+```
+
+Records (`<slug>/records/`), evidence bundles (`<slug>/corners/`) and
+netlist snapshots are append-only evidence; nothing under this tree has
+been recorded against the design yet. Scratch workspaces (`<slug>/_build/`,
+`<slug>/_selftest/`) are git-ignored and never evidence.

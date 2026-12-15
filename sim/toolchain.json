@@ -1,0 +1,11 @@
+{
+  "_comment": [
+    "Toolchain pins checked by sim/harness/toolchain.py before any simulator runs (issue #3).",
+    "pdk_version is the installed IHP-Open-PDK's .fetched-version (sim/pdk.json version_file).",
+    "ngspice_min_major is the floor for loading the PDK's OSDI v0.4 compact models: an older",
+    "ngspice rejects them ('NGSPICE only supports OSDI v0.3 but ... targets v0.4!')."
+  ],
+  "pdk_version": "0.3.0",
+  "ngspice_min_major": 46,
+  "python_min": "3.10"
+}

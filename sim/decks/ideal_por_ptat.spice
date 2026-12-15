@@ -1,0 +1,51 @@
+* ideal_temp_por -- behavioral temperature-sensor + power-on-reset stand-in.
+*
+* SMOKE DECK ONLY (sim/harness/smoke.py, issue #3). It stands in for the real
+* block so the waveform graders in sim/harness/graders.py can be exercised
+* end to end through ngspice with behaviour whose answers are known by
+* construction. It is not the design and no record may cite it as evidence
+* about the design.
+*
+* Every nonlinearity below is a smooth saturating function (tanh, 1 mV wide)
+* rather than a hard step: a discontinuous B-source leaves Newton's method
+* nothing to converge to across a switching instant and ngspice stops with
+* "timestep too small" at exactly the thresholds this deck exists to hit.
+*
+* Pins: vdd vss por_raw rst_n ptat tset
+*   por_raw  comparator decision (rail when released, 0 when asserted)
+*   rst_n    reset output: valid low while asserted, released ln(2)*tpulse
+*            after the deglitched decision rises (a minimum reset pulse)
+*   ptat     PTAT output; tset carries the sensed temperature in degrees C
+*
+* Parameters:
+*   vrise    supply at which the comparator releases            (V)
+*   vfall    supply at which it asserts again                   (V)
+*   thys     time constant of the hysteresis memory             (s)
+*   tglitch  deglitch dwell on the comparator decision          (s)
+*   tpulse   release time constant (one-shot)                   (s)
+*   kptat    PTAT gain                                           (V/K)
+*   curv     PTAT curvature about 25 C                           (V/C^2)
+*   vlo      RST_N low level as a fraction of VDD                (-)
+*   xm       transition width of every soft switch              (V)
+.subckt ideal_temp_por vdd vss por_raw rst_n ptat tset
++ vrise=1.0 vfall=0.9 thys=10n tglitch=1u tpulse=10u kptat=4.3m curv=1u vlo=0.02 xm=1m
+* --- Schmitt comparator on the supply -------------------------------------
+* ni swings 0 -> 1 as vdd passes vth (1 mV soft transition); h is that
+* decision low-pass filtered, and vth sits at vrise while h is low and at
+* vfall once h is high: the comparator releases at vrise and asserts at vfall.
+Bcmp  ni      vss  V = '0.5*(1 + tanh((v(vdd) - v(vth))/xm))'
+Rhy   ni      h    1k
+Chy   h       vss  {thys/1k}
+Bth   vth     vss  V = 'vfall + (vrise - vfall)*(1 - v(h))'
+Braw  por_raw vss  V = 'v(vdd)*0.5*(1 + tanh((v(h) - 0.5)/xm))'
+* --- Deglitch dwell: a decision shorter than ~tglitch never reaches pf -----
+Rgl   ni      d    1k
+Cgl   d       vss  {tglitch/1k}
+Bf    pf      vss  V = '0.5*(1 + tanh((v(d) - 0.5)/xm))'
+* --- Reset one-shot: RST_N asserts with pf and releases ln(2)*tpulse later --
+Rpu   pf      k    1k
+Cpu   k       vss  {tpulse/1k}
+Bout  rst_n   vss  V = 'v(vdd)*(vlo + (1 - vlo)*0.5*(1 + tanh((v(k) - 0.5)/xm))*v(pf))'
+* --- Ideal PTAT with curvature, temperature carried on tset (degrees C) ----
+Bptat ptat    vss  V = 'kptat*(v(tset) + 273.15) + curv*(v(tset) - 25)*(v(tset) - 25)'
+.ends ideal_temp_por
