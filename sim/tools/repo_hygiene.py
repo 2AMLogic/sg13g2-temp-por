@@ -19,10 +19,13 @@ directory and assert it is caught:
   opens with the two-field machine-readable fence every block in the catalog
   publishes, in one fixed form so a chip-level integrator can grep it rather
   than parse prose. ``Area (measured, post-layout):`` is ``not yet measured``
-  or a number with units -- never a target, a bound or an estimate -- and
-  ``Design stage:`` is exactly one token of the five-rung ladder ``spec |
-  schematic-sim | layout-DRC-LVS-clean | extracted-verified | silicon``:
-  never a range, a hedge, a tier-grant word or free prose.
+  or a number followed by one unit word (square units as in ``1.059 mm²``, a
+  superscript rather than ``mm^2`` or ``mm2``) -- never a target, a bound or
+  an estimate -- and ``Design stage:`` is exactly one token of the five-rung
+  ladder ``spec | schematic-sim | layout-DRC-LVS-clean | extracted-verified |
+  silicon``: never a range, a hedge, a tier-grant word or free prose. The
+  ``## Status`` heading is looked for outside fenced code blocks, so a README
+  may document the section with a fenced Markdown example.
 
 The FILL placeholder's bytes are assembled at run time (:data:`FILL_MARKER`)
 rather than written as one literal, so this module's own source never holds
@@ -67,6 +70,8 @@ DESIGN_STAGES = (
 
 _HEADING_RE = re.compile(r"^## (.+?)\s*$")
 _FENCE_RE = re.compile(r"^```")
+_FENCE_OPEN_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
+_FENCE_CLOSE_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})[ \t]*$")
 _HTML_COMMENT_RE = re.compile(r"<!--.*?-->", re.DOTALL)
 _AREA_MEASURED_RE = re.compile(r"^(\d+(?:\.\d+)?)\s*([^\d\s]+)$")
 
@@ -142,20 +147,54 @@ def check_json_files(root: Path) -> list[str]:
     return problems
 
 
+def _in_fence(lines: Sequence[str]) -> list[bool]:
+    """Per line, whether it lies inside a fenced code block, delimiters included.
+
+    A fence opens on a line of three or more backticks or tildes, optionally
+    followed by an info string, and closes on the next line of at least as many
+    of the same character and nothing else. One that never closes runs to the
+    end of the document, as it renders.
+    """
+    marks: list[bool] = []
+    fence: tuple[str, int] | None = None
+    for line in lines:
+        if fence is None:
+            match = _FENCE_OPEN_RE.match(line)
+            if match:
+                fence = (match.group(1)[0], len(match.group(1)))
+            marks.append(match is not None)
+            continue
+        marks.append(True)
+        match = _FENCE_CLOSE_RE.match(line)
+        if match and match.group(1)[0] == fence[0] and len(match.group(1)) >= fence[1]:
+            fence = None
+    return marks
+
+
 def _status_section(text: str) -> tuple[str | None, int]:
     """The ``## Status`` body (after its heading, up to the next ``##``) and
-    how many ``## Status`` headings the document carries."""
+    how many ``## Status`` headings the document carries.
+
+    Headings count and bound the section only outside fenced code blocks, so a
+    Markdown example that shows a ``##`` heading is neither taken for the
+    section nor allowed to end it.
+    """
     lines = text.splitlines()
+    outside = [not mark for mark in _in_fence(lines)]
     starts = [
         index
         for index, line in enumerate(lines)
-        if (match := _HEADING_RE.match(line)) and match.group(1) == "Status"
+        if outside[index] and (match := _HEADING_RE.match(line)) and match.group(1) == "Status"
     ]
     if len(starts) != 1:
         return None, len(starts)
     start = starts[0]
     end = next(
-        (index for index in range(start + 1, len(lines)) if _HEADING_RE.match(lines[index])),
+        (
+            index
+            for index in range(start + 1, len(lines))
+            if outside[index] and _HEADING_RE.match(lines[index])
+        ),
         len(lines),
     )
     return "\n".join(lines[start + 1 : end]), 1
@@ -170,9 +209,10 @@ def check_readme_status(text: str) -> list[str]:
 
     The section must be unique and open with a fenced code block holding
     exactly ``AREA_KEY`` then ``STAGE_KEY``, each with a conforming value, and
-    each key must begin exactly one rendered line of the section (HTML
-    comments excluded, since the scaffold's own explanation of the fields
-    restates them inside one).
+    each key must begin exactly one rendered line of the section. HTML
+    comments are not rendered (the scaffold's own explanation of the fields
+    restates them inside one), nor is anything inside a later fenced block (a
+    Markdown example quoting the fence).
     """
     problems: list[str] = []
     body, heading_count = _status_section(text)
@@ -205,7 +245,8 @@ def check_readme_status(text: str) -> list[str]:
     if area != AREA_UNMEASURED and not _is_area_measured(area):
         problems.append(
             f"{README} Status: '{AREA_KEY}' must be '{AREA_UNMEASURED}' or a number "
-            f"with units such as 1.059 mm², got {area!r}"
+            f"followed by a one-word unit, square units written with a superscript ² "
+            f"(1.059 mm², not mm^2 or mm2), got {area!r}"
         )
     stage = fields[1][len(STAGE_KEY) :].strip()
     if stage not in DESIGN_STAGES:
@@ -214,7 +255,9 @@ def check_readme_status(text: str) -> list[str]:
             f"{' | '.join(DESIGN_STAGES)}, got {stage!r}"
         )
 
-    rendered = _HTML_COMMENT_RE.sub("", body)
+    rest = lines[fence_end + 1 :]
+    prose = [line for line, mark in zip(rest, _in_fence(rest)) if not mark]
+    rendered = _HTML_COMMENT_RE.sub("", "\n".join(lines[: fence_end + 1] + prose))
     for key in (AREA_KEY, STAGE_KEY):
         count = sum(1 for line in rendered.splitlines() if line.startswith(key))
         if count != 1:
