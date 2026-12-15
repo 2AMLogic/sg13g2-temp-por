@@ -24,3 +24,5 @@ Records (`<slug>/records/`), evidence bundles (`<slug>/corners/`) and
 netlist snapshots are append-only evidence; nothing under this tree has
 been recorded against the design yet. Scratch workspaces (`<slug>/_build/`,
 `<slug>/_selftest/`) are git-ignored and never evidence.
+
+tools/ carries repo-level checks that CI runs on every push and pull request — `python3 sim/tools/repo_hygiene.py` keeps tracked files free of unfilled scaffold FILL placeholders, the flow's JSON parseable, and the README status fence on the five-rung ladder — and tests/ carries their unit tests: `python3 -m unittest discover -s sim/tests -t sim/tests`. Both are standard library only.

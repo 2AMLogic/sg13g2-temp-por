@@ -1,0 +1,269 @@
+#!/usr/bin/env python3
+"""Repo-hygiene checks that CI runs on every push and pull request.
+
+Three checks over the committed tree, each a function returning a list of
+problems (empty == clean) so the unit tests can plant a defect in a temporary
+directory and assert it is caught:
+
+- :func:`check_fill_markers` -- no unfilled scaffold placeholder survives in a
+  tracked file. The scaffold ships its templates with an HTML-comment FILL
+  placeholder wherever only a human can supply the value; one that is still
+  present in a committed file is a shipped unknown. The files scanned are the
+  tracked files (``git ls-files``) minus the vendored tooling directories
+  ``.loom``, ``.claude``, ``.codex`` and ``.agents``, which a resync rewrites
+  and which are not this repo's content.
+- :func:`check_json_files` -- every JSON file the flow reads by path parses:
+  ``layout/toolchain.json`` (required), and ``signoff/*.json`` and
+  ``flow/*.json`` (each tolerated absent until that directory lands).
+- :func:`check_readme_status` -- the root ``README.md`` ``## Status`` section
+  opens with the two-field machine-readable fence every block in the catalog
+  publishes, in one fixed form so a chip-level integrator can grep it rather
+  than parse prose. ``Area (measured, post-layout):`` is ``not yet measured``
+  or a number with units -- never a target, a bound or an estimate -- and
+  ``Design stage:`` is exactly one token of the five-rung ladder ``spec |
+  schematic-sim | layout-DRC-LVS-clean | extracted-verified | silicon``:
+  never a range, a hedge, a tier-grant word or free prose.
+
+The FILL placeholder's bytes are assembled at run time (:data:`FILL_MARKER`)
+rather than written as one literal, so this module's own source never holds
+what it forbids -- a literal here would make the check flag itself.
+
+Run from the repository root with ``python3 sim/tools/repo_hygiene.py``: the
+exit status is ``0`` when clean and ``1`` with one ``FAIL`` line per problem
+otherwise. Standard library only.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import subprocess
+import sys
+from collections.abc import Iterable, Sequence
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+
+README = "README.md"
+
+VENDORED_DIRS = (".loom", ".claude", ".codex", ".agents")
+
+FILL_MARKER = "<" + "!-- FILL:"
+
+JSON_FILES = ("layout/toolchain.json",)
+JSON_GLOBS = ("signoff/*.json", "flow/*.json")
+
+AREA_KEY = "Area (measured, post-layout):"
+STAGE_KEY = "Design stage:"
+AREA_UNMEASURED = "not yet measured"
+DESIGN_STAGES = (
+    "spec",
+    "schematic-sim",
+    "layout-DRC-LVS-clean",
+    "extracted-verified",
+    "silicon",
+)
+
+_HEADING_RE = re.compile(r"^## (.+?)\s*$")
+_FENCE_RE = re.compile(r"^```")
+_HTML_COMMENT_RE = re.compile(r"<!--.*?-->", re.DOTALL)
+_AREA_MEASURED_RE = re.compile(r"^(\d+(?:\.\d+)?)\s*([^\d\s]+)$")
+
+
+def is_vendored(rel: str) -> bool:
+    """True for a path inside one of :data:`VENDORED_DIRS` at the repo root."""
+    return rel.startswith(tuple(directory + "/" for directory in VENDORED_DIRS))
+
+
+def list_tracked_files(root: Path) -> list[str]:
+    """Every tracked path, repo-relative with ``/`` separators, vendored or not.
+
+    Raises ``RuntimeError`` when ``root`` is not a git checkout.
+    """
+    result = subprocess.run(
+        ["git", "-C", str(root), "ls-files", "-z"],
+        capture_output=True,
+        check=False,
+    )
+    if result.returncode != 0:
+        detail = result.stderr.decode("utf-8", "replace").strip()
+        raise RuntimeError(f"git ls-files failed in {root}: {detail or result.returncode}")
+    return [
+        raw.decode("utf-8", "surrogateescape")
+        for raw in result.stdout.split(b"\0")
+        if raw
+    ]
+
+
+def check_fill_markers(root: Path, tracked: Iterable[str] | None = None) -> list[str]:
+    """Unfilled FILL placeholders in tracked files, one problem per file.
+
+    ``tracked`` is the list of repo-relative paths to scan; omitted, it is the
+    checkout's own tracked files. Paths under a vendored directory are skipped
+    whichever way they arrive, so a test can hand one in and see it ignored.
+    A tracked path that is not a readable regular file (a gitlink, or a file
+    deleted in the working tree) holds no content to scan and is skipped.
+    """
+    files = list_tracked_files(root) if tracked is None else sorted(tracked)
+    needle = FILL_MARKER.encode()
+    problems: list[str] = []
+    for rel in files:
+        if is_vendored(rel):
+            continue
+        try:
+            data = (root / rel).read_bytes()
+        except (FileNotFoundError, IsADirectoryError, PermissionError):
+            continue
+        if needle in data:
+            line = data.count(b"\n", 0, data.find(needle)) + 1
+            problems.append(f"{rel}:{line}: unfilled FILL placeholder")
+    return problems
+
+
+def check_json_files(root: Path) -> list[str]:
+    """JSON files that do not parse, plus any required one that is missing."""
+    problems: list[str] = []
+    files: list[Path] = []
+    for rel in JSON_FILES:
+        path = root / rel
+        if path.is_file():
+            files.append(path)
+        else:
+            problems.append(f"{rel}: required JSON file is missing")
+    for pattern in JSON_GLOBS:
+        files.extend(sorted(path for path in root.glob(pattern) if path.is_file()))
+    for path in files:
+        rel = path.relative_to(root).as_posix()
+        try:
+            json.loads(path.read_text(encoding="utf-8"))
+        except (ValueError, OSError) as exc:
+            problems.append(f"{rel}: not valid JSON: {exc}")
+    return problems
+
+
+def _status_section(text: str) -> tuple[str | None, int]:
+    """The ``## Status`` body (after its heading, up to the next ``##``) and
+    how many ``## Status`` headings the document carries."""
+    lines = text.splitlines()
+    starts = [
+        index
+        for index, line in enumerate(lines)
+        if (match := _HEADING_RE.match(line)) and match.group(1) == "Status"
+    ]
+    if len(starts) != 1:
+        return None, len(starts)
+    start = starts[0]
+    end = next(
+        (index for index in range(start + 1, len(lines)) if _HEADING_RE.match(lines[index])),
+        len(lines),
+    )
+    return "\n".join(lines[start + 1 : end]), 1
+
+
+def _is_area_measured(value: str) -> bool:
+    return _AREA_MEASURED_RE.match(value) is not None
+
+
+def check_readme_status(text: str) -> list[str]:
+    """Whether the README ``## Status`` fence conforms to the catalog form.
+
+    The section must be unique and open with a fenced code block holding
+    exactly ``AREA_KEY`` then ``STAGE_KEY``, each with a conforming value, and
+    each key must begin exactly one rendered line of the section (HTML
+    comments excluded, since the scaffold's own explanation of the fields
+    restates them inside one).
+    """
+    problems: list[str] = []
+    body, heading_count = _status_section(text)
+    if body is None:
+        return [f"{README}: expected exactly one '## Status' section, found {heading_count}"]
+
+    lines = body.splitlines()
+    fence_start = next((index for index, line in enumerate(lines) if line.strip()), None)
+    if fence_start is None or not _FENCE_RE.match(lines[fence_start]):
+        problems.append(f"{README} Status: must open with a fenced code block, before any prose")
+        return problems
+    fence_end = next(
+        (index for index in range(fence_start + 1, len(lines)) if _FENCE_RE.match(lines[index])),
+        None,
+    )
+    if fence_end is None:
+        problems.append(f"{README} Status: status fence is never closed")
+        return problems
+
+    fields = [line for line in lines[fence_start + 1 : fence_end] if line.strip()]
+    if len(fields) != 2 or not (
+        fields[0].startswith(AREA_KEY) and fields[1].startswith(STAGE_KEY)
+    ):
+        problems.append(
+            f"{README} Status: fence must hold exactly two lines, '{AREA_KEY} <value>' "
+            f"then '{STAGE_KEY} <value>'"
+        )
+        return problems
+    area = fields[0][len(AREA_KEY) :].strip()
+    if area != AREA_UNMEASURED and not _is_area_measured(area):
+        problems.append(
+            f"{README} Status: '{AREA_KEY}' must be '{AREA_UNMEASURED}' or a number "
+            f"with units such as 1.059 mm², got {area!r}"
+        )
+    stage = fields[1][len(STAGE_KEY) :].strip()
+    if stage not in DESIGN_STAGES:
+        problems.append(
+            f"{README} Status: '{STAGE_KEY}' must be exactly one of "
+            f"{' | '.join(DESIGN_STAGES)}, got {stage!r}"
+        )
+
+    rendered = _HTML_COMMENT_RE.sub("", body)
+    for key in (AREA_KEY, STAGE_KEY):
+        count = sum(1 for line in rendered.splitlines() if line.startswith(key))
+        if count != 1:
+            problems.append(
+                f"{README} Status: '{key}' must begin exactly one line of the section, found {count}"
+            )
+    return problems
+
+
+def run_all(root: Path) -> list[str]:
+    """Every hygiene problem in the checkout at ``root``; empty == clean."""
+    readme = root / README
+    if readme.is_file():
+        readme_problems = check_readme_status(readme.read_text(encoding="utf-8"))
+    else:
+        readme_problems = [f"{README}: missing"]
+    return check_fill_markers(root) + check_json_files(root) + readme_problems
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        prog="repo_hygiene.py",
+        description="Repo-hygiene checks CI runs: unfilled FILL placeholders in tracked "
+        "files, JSON syntax, and the README status fence. Exit 0 when clean, 1 otherwise.",
+    )
+    parser.add_argument(
+        "--root",
+        type=Path,
+        default=REPO_ROOT,
+        help="repository root to check (default: the checkout this file lives in)",
+    )
+    args = parser.parse_args(argv)
+    root = args.root.resolve()
+    try:
+        problems = run_all(root)
+    except RuntimeError as exc:
+        print(f"FAIL: {exc}", file=sys.stderr)
+        return 1
+    for problem in problems:
+        print(f"FAIL: {problem}")
+    if problems:
+        print(f"repo hygiene: {len(problems)} problem(s)")
+        return 1
+    print(
+        "ok: repo hygiene -- no unfilled FILL placeholders, JSON parses, "
+        "README status fence conforms"
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
