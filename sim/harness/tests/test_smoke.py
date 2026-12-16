@@ -61,6 +61,16 @@ class SmokeEndToEndTests(unittest.TestCase):
         self.assertEqual(as_dict["deck"], "ideal_por_ptat.spice")
         self.assertEqual(len(as_dict["grades"]), 9)
 
+    def test_smoke_with_spaces_in_pdk_and_work_paths(self):
+        pdk_path = self.work / "PDK with space"
+        pdk_path.symlink_to(self.pdk.path, target_is_directory=True)
+        with mock.patch.dict(os.environ, {"SG13G2_PDK_PATH": str(pdk_path)}):
+            pdk = find_pdk(testutil.SIM_DIR)
+        self.assertEqual(pdk.path, pdk_path)
+        report = smoke.run_scenarios(pdk, load_limits(), workdir_root=self.work / "with space")
+        self.assertEqual(report.verdict, "PASS", report.lines())
+        self.assertEqual(len(report.grades), 9)
+
     def test_thresholds_read_the_deck_s_own_values(self):
         report = self.run_smoke(load_limits())
         by = {(s.slug, g.grader): g for s, g in report.grades}

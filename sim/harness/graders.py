@@ -800,10 +800,10 @@ def grade_reset_floor(w: Waveform, lim: Limits) -> Grade:
     again after every assert) every sample with ``VDD >= vdd_min_v`` must
     have ``V(RST_N) <= min(low_ratio_max * VDD, low_abs_max_v)``; samples
     within ``reset_floor.settle_s`` of a release or assert edge are
-    mid-transition and are not read. Each asserted span must be resolved
-    finer than
-    ``reset_floor.max_sample_gap_s``, and at least one asserted sample at or
-    above the floor must exist, for the grade to be a ``PASS``.
+    mid-transition and are not read. Passing requires a settled sample at the
+    floor or adjacent settled samples bracketing it in one asserted span.
+    For a bracket the reset level is interpolated at the floor. All asserted
+    spans must meet ``reset_floor.max_sample_gap_s``.
     """
     g = Grade("reset_floor", "ERROR")
     try:
@@ -820,15 +820,32 @@ def grade_reset_floor(w: Waveform, lim: Limits) -> Grade:
     max_ratio = 0.0
     max_low = 0.0
     worst_vdd: float | None = None
+    min_checked_vdd: float | None = None
+    floor = lim.reset_floor_min_v
+    floor_exercised = False
+    invalid_at_floor = False
     violations = 0
     covered = 0
     for (a, b) in spans:
         for i, (ti, vi, ri) in enumerate(zip(t, vdd, rst)):
             # A sample within settle_s of a release or assert edge holds a
             # mid-transition value, not a level: neither a violation nor evidence.
-            if i not in settled or not (a <= ti <= b) or vi < lim.reset_floor_min_v:
+            if i not in settled or not (a <= ti <= b):
+                continue
+            if vi == floor:
+                floor_exercised = True
+            elif (i > 0 and i - 1 in settled and t[i - 1] >= a
+                  and ti - t[i - 1] <= lim.reset_floor_max_sample_gap_s):
+                previous_vdd = vdd[i - 1]
+                if min(previous_vdd, vi) < floor < max(previous_vdd, vi):
+                    fraction = (floor - previous_vdd) / (vi - previous_vdd)
+                    level = rst[i - 1] + fraction * (ri - rst[i - 1])
+                    invalid_at_floor |= level > lim.valid_low_max_v(floor)
+                    floor_exercised = True
+            if vi < floor:
                 continue
             covered += 1
+            min_checked_vdd = vi if min_checked_vdd is None else min(min_checked_vdd, vi)
             ratio = ri / vi
             if ri > lim.valid_low_max_v(vi):
                 violations += 1
@@ -837,10 +854,14 @@ def grade_reset_floor(w: Waveform, lim: Limits) -> Grade:
     codes: list[str] = []
     if violations:
         codes.append("invalid_low_above_floor")
+    if invalid_at_floor:
+        codes.append("invalid_low_at_floor")
     issues: list[str] = []
     if not covered:
-        issues.append(f"no asserted sample with VDD >= {lim.reset_floor_min_v:g} V")
+        issues.append(f"no asserted sample with VDD >= {floor:g} V")
     else:
+        if not floor_exercised:
+            issues.append(f"settled asserted samples do not reach or bracket the {floor:g} V floor")
         gaps = [w.max_sample_gap(t_from=a, t_to=b) for a, b in spans]
         gap = max(gaps)
         if gap > lim.reset_floor_max_sample_gap_s:
@@ -851,7 +872,9 @@ def grade_reset_floor(w: Waveform, lim: Limits) -> Grade:
     g.verdict = _verdict(codes, issues)
     g.codes = codes + issues
     g.measurements = {
-        "floor_vdd_v": lim.reset_floor_min_v,
+        "floor_vdd_v": floor,
+        "min_checked_vdd_v": min_checked_vdd,
+        "floor_exercised": floor_exercised,
         "max_low_ratio": max_ratio,
         "max_rst_n_v": max_low,
         "max_rst_n_at_vdd_v": worst_vdd,
@@ -871,11 +894,10 @@ def grade_brownout(w: Waveform, lim: Limits) -> Grade:
     ``dip_min_s`` and ``RST_N`` must assert within ``assert_max_s`` of its
     start; *rejectable* when its whole width is under ``reject_max_s`` and
     ``RST_N`` must not assert; anything in between may do either. Every
-    assertion must be a valid low while ``VDD`` is at or above the reset
-    floor, must end in exactly one re-release at least ``pulse_min_s`` later
-    and before the next dip, and ``RST_N`` must be released again at the end
-    of the waveform. Each dip window must be resolved finer than
-    ``brownout.max_sample_gap_s``.
+    assertion requires settled valid-low evidence at or above the reset
+    floor and must end in exactly one re-release at least ``pulse_min_s``
+    later and before the next dip. Each dip must show supply recovery and
+    meet ``brownout.max_sample_gap_s``.
     """
     g = Grade("brownout", "ERROR")
     try:
@@ -906,53 +928,62 @@ def grade_brownout(w: Waveform, lim: Limits) -> Grade:
         issues.append("RST_N was not released before the first dip (no viable baseline)")
         dips = []
     rows: list[dict] = []
+    below_assert_level = episodes_below(t, vdd, lim.vpor_fall_max_v, t_from=t[0])
     for index, dip in enumerate(dips):
         t_start = dip["t_start"]
-        t_end = dip["t_end"] if dip["t_end"] is not None else t[-1]
-        window_end = dips[index + 1]["t_start"] if index + 1 < len(dips) else t[-1]
-        dwell = sum(
-            ((ep["t_end"] or t[-1]) - ep["t_start"])
-            for ep in episodes_below(t, vdd, lim.vpor_fall_max_v, t_from=t_start)
-            if ep["t_start"] < window_end
-        )
-        width = t_end - t_start
+        t_end = dip["t_end"]
+        observed_end = t_end if t_end is not None else t[-1]
+        next_dip = dips[index + 1]["t_start"] if index + 1 < len(dips) else math.inf
+        window_end = min(next_dip, t[-1])
+        dwell = 0.0
+        for episode in below_assert_level:
+            end = episode["t_end"] if episode["t_end"] is not None else t[-1]
+            dwell += max(0.0, min(end, observed_end) - max(episode["t_start"], t_start))
+        width = dip["duration"]
         qualifying = dwell >= lim.brownout_dip_min_s
-        rejectable = width < lim.brownout_reject_max_s and not qualifying
-        asserts = [tf for tf in falls if t_start <= tf < window_end]
-        releases = [tr for tr in rises if t_start <= tr < window_end]
+        rejectable = width is not None and width < lim.brownout_reject_max_s and not qualifying
+        asserts = [tf for tf in falls if t_start <= tf < next_dip]
+        releases = [tr for tr in rises if t_start <= tr < next_dip]
         tag = f"dip{index + 1}"
         row: dict = {
             "dip": index + 1, "t_start_s": t_start, "depth_v": dip["min"],
+            "t_end_s": t_end,
             "width_s": width, "dwell_below_assert_v_s": dwell,
             "qualifying": qualifying, "rejectable": rejectable,
-            "asserted": bool(asserts), "n_assert": len(asserts), "n_release": len(releases),
+            "asserted": False, "n_assert": len(asserts), "n_release": len(releases),
             "t_reassert_s": (asserts[0] - t_start) if asserts else None,
             "pulse_s": (releases[0] - asserts[0]) if asserts and releases else None,
         }
+        if t_end is None:
+            issues.append(f"{tag}:supply_recovery_not_observed")
         if qualifying:
-            if not asserts:
+            if not asserts and (t_end is not None or observed_end - t_start >= lim.brownout_assert_max_s):
                 codes.append(f"{tag}:missed_assertion")
-            elif asserts[0] - t_start > lim.brownout_assert_max_s:
+            elif asserts and asserts[0] - t_start > lim.brownout_assert_max_s:
                 codes.append(f"{tag}:late_assertion")
         if rejectable and asserts:
             codes.append(f"{tag}:spurious_assertion")
         if len(asserts) > 1:
             codes.append(f"{tag}:reassert_chatter")
         if asserts:
-            invalid, _ = _invalid_low_samples(
+            invalid, covered = _invalid_low_samples(
                 t, vdd, rst, rises + falls, lim.reset_floor_settle_s, asserts[0],
                 releases[0] if releases else window_end, lim,
             )
             row["n_invalid_low"] = invalid
+            row["n_low_samples_checked"] = covered
+            row["asserted"] = covered > invalid
+            if not covered:
+                issues.append(f"{tag}:no_valid_low_samples")
             if invalid:
                 codes.append(f"{tag}:invalid_low_in_dip")
-            if not releases:
+            if not releases and t_end is not None:
                 codes.append(f"{tag}:no_recovery")
-            elif releases[0] - asserts[0] < lim.brownout_pulse_min_s:
+            if releases and releases[0] - asserts[0] < lim.brownout_pulse_min_s:
                 codes.append(f"{tag}:pulse_too_short")
         gap = w.max_sample_gap(
             t_from=t_start,
-            t_to=min(window_end, t_end + lim.brownout_assert_max_s + lim.brownout_pulse_min_s),
+            t_to=min(window_end, observed_end + lim.brownout_assert_max_s + lim.brownout_pulse_min_s),
         )
         row["max_sample_gap_s"] = gap
         if gap > lim.brownout_max_sample_gap_s:
@@ -960,7 +991,7 @@ def grade_brownout(w: Waveform, lim: Limits) -> Grade:
                 f"{tag}: max sample gap {gap:.3g} s exceeds {lim.brownout_max_sample_gap_s:.3g} s"
             )
         rows.append(row)
-    if rows and rst[-1] < lv["ih"]:
+    if rows and rows[-1]["t_end_s"] is not None and rst[-1] < lv["ih"]:
         codes.append("not_released_at_end")
     g.verdict = _verdict(codes, issues)
     g.codes = codes + issues

@@ -38,6 +38,7 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
@@ -114,6 +115,8 @@ def compose_deck(
     num_threads: int = 0,
     extra_subckts: ExtraSubckts | None = None,
     wave_path: Path | str | None = None,
+    *,
+    osdi_paths: list[str] | None = None,
 ) -> str:
     """Build the complete, self-contained ngspice deck for one PVT point.
 
@@ -137,6 +140,10 @@ def compose_deck(
     quote is a :class:`ValueError`. A
     waveform testbench composed without one is a :class:`ValueError`, never
     a deck that silently omits its waveform.
+
+    ``osdi_paths`` overrides the module path operands for ``pre_osdi``.
+    :func:`run_point` supplies simulator-relative aliases for paths that
+    ngspice cannot read directly.
 
     Composition refuses competing definitions of the harness-owned PVT
     parameters from either side: a ``params`` collision or a fragment
@@ -205,8 +212,9 @@ def compose_deck(
         lines += ["set wr_singlescale", "set wr_vecnames"]
     if num_threads:
         lines.append(f"set num_threads={num_threads}")
-    for module in pdk.osdi_modules:
-        lines.append(f"pre_osdi {absolute_path(module)}")
+    if osdi_paths is None:
+        osdi_paths = [str(absolute_path(module)) for module in pdk.osdi_modules]
+    lines.extend(f"pre_osdi {path}" for path in osdi_paths)
     lines += [f"  {analysis}" for analysis in tb.analyses]
     if tb.waveform:
         wave_name = Path(wave_path).name
@@ -304,6 +312,26 @@ def _timeout_stream(data) -> str:
     return str(data)
 
 
+def _prepare_osdi_paths(pdk: Pdk, workdir: Path, log_dir: Path) -> list[str]:
+    """Give ``pre_osdi`` filesystem aliases for module paths it cannot parse."""
+    paths = []
+    aliases = None
+    for index, module in enumerate(pdk.osdi_modules):
+        module = absolute_path(module)
+        path = str(module)
+        # pre_osdi splits on whitespace in ngspice 47, even inside quotes.
+        if any(c.isspace() or c in "\"'" for c in path):
+            if aliases is None:
+                aliases = Path(tempfile.mkdtemp(prefix="osdi-", dir=workdir))
+            alias = aliases / f"{index}.osdi"
+            alias.symlink_to(module)
+            path = f"./{alias.relative_to(workdir).as_posix()}"
+        paths.append(path)
+    if aliases is not None and log_dir != workdir:
+        shutil.copytree(aliases, log_dir / aliases.name, symlinks=True)
+    return paths
+
+
 def run_point(
     tb: Testbench,
     pdk: Pdk,
@@ -342,7 +370,7 @@ def run_point(
         wave_path.unlink(missing_ok=True)
     deck_text = compose_deck(
         tb, pdk, point, num_threads=num_threads, extra_subckts=extra_subckts,
-        wave_path=wave_path,
+        wave_path=wave_path, osdi_paths=_prepare_osdi_paths(pdk, workdir, log_dir),
     )
     deck_path.write_text(deck_text)
     kept_deck = deck_path

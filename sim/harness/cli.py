@@ -561,15 +561,15 @@ def cmd_smoke(args: argparse.Namespace) -> int:
     limits file, a malformed ``sim/pdk.json`` and toolchain drift exit
     nonzero like any other error.
     """
-    reason = smoke.missing_tools()
-    if reason is not None:
-        print(f"SKIP: smoke needs the PDK and ngspice: {reason}")
-        return 0
     try:
         lim = load_limits(args.limits or None)
     except LimitError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
+    reason = smoke.missing_tools()
+    if reason is not None:
+        print(f"SKIP: smoke needs the PDK and ngspice: {reason}")
+        return 0
     try:
         pdk = find_pdk(SIM_DIR)
     except PdkConfigError as exc:

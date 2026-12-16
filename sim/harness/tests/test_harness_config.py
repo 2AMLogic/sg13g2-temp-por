@@ -435,6 +435,17 @@ class CliSmokeTests(unittest.TestCase):
             self.assertEqual(code, 1)
             self.assertIn("section 'levels' is missing 'rst_n_vih_frac'", err.getvalue())
 
+    def test_missing_limits_file_is_an_error_even_without_a_pdk(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            limits = Path(tmp) / "missing.json"
+            out, err = io.StringIO(), io.StringIO()
+            with mock.patch.dict(os.environ, {"SG13G2_PDK_PATH": str(Path(tmp) / "missing-pdk")}), \
+                    contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                code = cli.main(["smoke", "--limits", str(limits)])
+            self.assertEqual(code, 1)
+            self.assertIn(str(limits), err.getvalue())
+            self.assertEqual(out.getvalue(), "")
+
     def test_malformed_pdk_config_is_not_a_skip(self):
         with mock.patch.object(smoke, "find_pdk", side_effect=PdkConfigError("bad pdk.json")):
             self.assertIsNone(smoke.missing_tools())

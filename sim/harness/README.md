@@ -334,6 +334,10 @@ OSDI v0.4 models) and Python 3.10. The deck loads the OSDI modules with
 found"), and inside `.control` *after* the first analysis the models are
 already unresolved.
 
+For an OSDI module path containing spaces, the runner gives `pre_osdi` a
+relative path to a symlink in the simulator's working directory. The runner
+keeps the symlinks beside any retained deck so it can be replayed from there.
+
 **Corners.** IHP-Open-PDK splits its corners across per-family libraries
 whose section names differ from the generic `tt`/`ff`/`ss`:
 `cornerMOSlv.lib`/`cornerMOShv.lib` use `mos_<skew>`, `cornerHBT.lib`
@@ -361,9 +365,16 @@ the sibling canaries' bench definitions retargeted to 1.2 V:
 |---|---|---|
 | `grade_thresholds` | `vdd`, `por_raw` | `no_release`, `no_assert`, `vpor_rise_below_min`/`_above_max`, `vpor_fall_*`, `hysteresis_below_min`, `comparator_chatter` |
 | `grade_chatter` | `vdd`, `rst_n` | `no_release`, `false_assertion` (assert while `VDD >= vpor_fall_max_v`), `early_release`, `runt_release`, `false_chatter_exceeds_limit` |
-| `grade_reset_floor` | `vdd`, `rst_n` | `invalid_low_above_floor` (`V(RST_N) > min(ratio*VDD, V_abs)` on a settled asserted sample with `VDD >= vdd_min_v`) |
+| `grade_reset_floor` | `vdd`, `rst_n` | `invalid_low_above_floor` (a settled asserted sample exceeds the valid-low ceiling), `invalid_low_at_floor` (the interpolated level at the floor exceeds that ceiling) |
 | `grade_brownout` | `vdd`, `rst_n` | per dip: `missed_assertion`, `late_assertion`, `spurious_assertion`, `reassert_chatter`, `invalid_low_in_dip`, `no_recovery`, `pulse_too_short`; `not_released_at_end` |
 | `grade_temperature` | `(T_C, V)` points | `nonpositive_gain`, `error_exceeds_limit` |
+
+The reset-floor grade reports the lowest settled sample checked at or above
+the configured floor. A settled asserted sample must reach the floor, or two
+adjacent settled samples in the same asserted span must bracket it. A brown-out
+grade needs to observe supply recovery and verify a settled valid low for each
+counted reset assertion. Dip rows preserve the raw reset threshold crossings
+for diagnosis and leave the dip end and width unset when recovery is unobserved.
 
 Verdicts, highest first: `ERROR` (unreadable waveform) > `FAIL` (a detected
 failure) > `UNRESOLVED` (no failure detected, but the evidence cannot support

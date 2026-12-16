@@ -357,6 +357,27 @@ class ResetFloorGraderTests(unittest.TestCase):
         self.assertAlmostEqual(g.measurements["max_low_ratio"], 0.02, places=6)
         self.assertGreater(g.measurements["n_samples_covered"], 0)
 
+    def test_asserted_at_nominal_supply_does_not_exercise_the_floor(self):
+        t = testutil.time_grid(20e-6, 1e-7)
+        rst = [0.024 if ti < 10e-6 else 1.2 for ti in t]
+        g = G.grade_reset_floor(G.waveform(t, vdd=[1.2] * len(t), rst_n=rst), self.lim)
+        self.assertEqual(g.verdict, "UNRESOLVED", g.codes)
+        self.assertEqual(g.measurements["min_checked_vdd_v"], 1.2)
+        self.assertFalse(g.measurements["floor_exercised"])
+
+    def test_adjacent_settled_samples_bracket_the_floor(self):
+        t = [0.0, 1e-6, 2e-6]
+        vdd = [0.38, 0.42, 0.45]
+        for rst_at_first_sample, expected in ((0.02, "PASS"), (0.09, "FAIL")):
+            with self.subTest(expected=expected):
+                g = G.grade_reset_floor(
+                    G.waveform(t, vdd=vdd, rst_n=[rst_at_first_sample, 0.02, 0.02]),
+                    self.lim,
+                )
+                self.assertEqual(g.verdict, expected, g.codes)
+                self.assertTrue(g.measurements["floor_exercised"])
+                self.assertEqual(g.measurements["min_checked_vdd_v"], 0.42)
+
     def test_weak_pull_down_fails(self):
         g = G.grade_reset_floor(triangle_waveform(vlo=0.25), self.lim)
         self.assertEqual(g.verdict, "FAIL")
@@ -426,6 +447,32 @@ class BrownoutGraderTests(unittest.TestCase):
         self.assertEqual(g.measurements["n_dips"], 2)
         self.assertEqual(g.measurements["n_qualifying"], 1)
         self.assertIn("dip1:missed_assertion", g.codes)
+
+    def test_supply_collapse_is_not_evidence_of_a_valid_reset(self):
+        base = brownout_waveform(dt=1e-7, dips=[(150e-6, 0.6, 0.5e-6), (200e-6, 0.15, 55e-6)])
+        vdd = base.signal("vdd")
+        rst = [vi if ti >= 140e-6 else ri
+               for ti, vi, ri in zip(base.time, vdd, base.signal("rst_n"))]
+        g = G.grade_brownout(G.waveform(base.time, vdd=vdd, rst_n=rst), self.lim)
+        self.assertEqual(g.verdict, "UNRESOLVED", g.codes)
+        self.assertIn("dip2:no_valid_low_samples", g.codes)
+        self.assertEqual(g.measurements["n_asserted"], 0)
+        self.assertEqual(g.measurements["dips"][1]["n_assert"], 1)
+
+    def test_unfinished_supply_dip_is_unresolved_without_a_failure(self):
+        t = testutil.time_grid(120e-6, 1e-7)
+        for low, expected in ((1.05, "UNRESOLVED"), (0.6, "FAIL")):
+            with self.subTest(low=low):
+                vdd = [1.2 if ti < 40e-6 else low for ti in t]
+                g = G.grade_brownout(G.waveform(t, vdd=vdd, rst_n=vdd), self.lim)
+                self.assertEqual(g.verdict, expected, g.codes)
+                self.assertIn("dip1:supply_recovery_not_observed", g.codes)
+                row = g.measurements["dips"][0]
+                self.assertIsNone(row["t_end_s"])
+                self.assertIsNone(row["width_s"])
+                self.assertFalse(row["rejectable"])
+                if expected == "FAIL":
+                    self.assertIn("dip1:missed_assertion", g.codes)
 
     def test_reset_level_is_checked_through_the_release_after_vdd_recovers(self):
         base = brownout_waveform()
