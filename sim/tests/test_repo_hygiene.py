@@ -64,6 +64,20 @@ BAD_AREAS = (
     "not yet",
     "",
 )
+ASCII_SQUARE_AREAS = ("0.04 mm^2", "1.059 mm2", "40000 um2")
+STATUS_EXAMPLES = (
+    ("backtick fence", "```markdown\n## Status\n```\n"),
+    (
+        "quoted section in a longer backtick fence",
+        (
+            "````markdown\n## Status\n\n```\n"
+            f"{C.AREA_KEY} {C.AREA_UNMEASURED}\n{C.STAGE_KEY} spec\n```\n````\n"
+        ),
+    ),
+    ("tilde fence", "~~~markdown\n## Status\n~~~\n"),
+    ("indented fence", "  ```markdown\n## Status\n  ```\n"),
+    ("info string keeps a fence open", "```text\n```markdown\n## Status\n```\n"),
+)
 
 
 def readme(
@@ -194,6 +208,17 @@ class JsonFileTests(unittest.TestCase):
             self.assertIn("signoff/block-manifest.json: not valid JSON: ", problems[0])
 
 
+LISTED_FENCES = (
+    ("bullet", "- ```markdown\n  ## Status\n  ```\n\n"),
+    ("ordered", "1. ```markdown\n   ## Status\n   ```\n\n"),
+    ("nested", "- - ~~~\n    ## Status\n    ~~~\n\n"),
+)
+NOT_FENCES = (
+    ("inline code span", "```sample```"),
+    ("fence in html comment", "<!--\n```markdown\n-->"),
+)
+
+
 class ReadmeStatusTests(unittest.TestCase):
     def test_committed_readme_conforms(self):
         text = (REPO / "README.md").read_text(encoding="utf-8")
@@ -218,6 +243,14 @@ class ReadmeStatusTests(unittest.TestCase):
         for area in BAD_AREAS:
             self.assertEqual(len(problems_for(area=area)), 1, area)
             self.assertIn(AREA_RULE, problems_for(area=area)[0])
+
+    def test_ascii_square_unit_spelling_is_rejected_with_a_superscript_hint(self):
+        for area in ASCII_SQUARE_AREAS:
+            problems = problems_for(area=area)
+            self.assertEqual(len(problems), 1, area)
+            self.assertIn(AREA_RULE, problems[0])
+            self.assertIn("superscript ²", problems[0])
+            self.assertIn(f"got {area!r}", problems[0])
 
     def test_section_must_open_with_the_fence(self):
         for before in ("Status is fine.\n\n", "<!-- a note -->\n\n", "| a | b |\n|---|---|\n"):
@@ -260,6 +293,55 @@ class ReadmeStatusTests(unittest.TestCase):
         for heading in ("### Status", "## Status update", "## Design status", "# Status"):
             text = readme().replace("## Status", heading)
             self.assertEqual(C.check_readme_status(text), [NO_STATUS.format(0)], heading)
+
+    def test_status_heading_inside_a_fenced_example_is_not_counted(self):
+        for name, example in STATUS_EXAMPLES:
+            for where, text in (("before", example + readme()), ("after", readme() + example)):
+                self.assertEqual(C.check_readme_status(text), [], f"{name} {where}")
+
+    def test_fenced_status_example_alone_is_no_real_status_section(self):
+        for name, example in STATUS_EXAMPLES:
+            self.assertEqual(C.check_readme_status(example), [NO_STATUS.format(0)], name)
+        self.assertEqual(C.check_readme_status("```markdown\n## Status\n"), [NO_STATUS.format(0)])
+
+    def test_duplicate_real_status_sections_still_fail_around_a_fenced_example(self):
+        again = "\n## Status\n\n"
+        for name, example in STATUS_EXAMPLES:
+            for text in (readme() + again + example, example + readme() + again):
+                self.assertEqual(C.check_readme_status(text), [NO_STATUS.format(2)], name)
+
+    def test_fenced_heading_does_not_end_the_status_section(self):
+        example = "```markdown\n## Notes\n```\n\n"
+        self.assertEqual(
+            C.check_readme_status(readme(after=example + f"{C.STAGE_KEY} spec\n")),
+            [one_line_problem(C.STAGE_KEY, 2)],
+        )
+        next_section = example + f"## Next\n\n{C.STAGE_KEY} spec\n"
+        self.assertEqual(C.check_readme_status(readme(after=next_section)), [])
+
+    def test_key_lines_inside_a_fenced_example_are_not_counted(self):
+        quoted = STATUS_EXAMPLES[1][1]
+        self.assertEqual(C.check_readme_status(readme(after=quoted)), [])
+        duplicated = readme(after=f"{C.AREA_KEY} {C.AREA_UNMEASURED}\n\n" + quoted)
+        self.assertEqual(C.check_readme_status(duplicated), [one_line_problem(C.AREA_KEY, 2)])
+
+    def test_list_item_fence_is_recognised_as_a_fence(self):
+        for name, example in LISTED_FENCES:
+            self.assertEqual(C.check_readme_status(example + readme()), [], name)
+            self.assertEqual(C.check_readme_status(readme() + example), [], name)
+            self.assertEqual(C.check_readme_status(example), [NO_STATUS.format(0)], name)
+
+    def test_unfenced_lookalikes_do_not_open_a_fence(self):
+        for name, lookalike in NOT_FENCES:
+            self.assertEqual(C.check_readme_status(lookalike + readme()), [], name)
+            duplicated = readme(after=f"{lookalike}\n{C.STAGE_KEY} silicon\n")
+            self.assertEqual(
+                C.check_readme_status(duplicated), [one_line_problem(C.STAGE_KEY, 2)], name
+            )
+
+    def test_list_fence_ends_with_its_list_item(self):
+        unclosed = "- ```markdown\n  ## Status\n\nNext paragraph.\n\n"
+        self.assertEqual(C.check_readme_status(unclosed + readme()), [])
 
     def test_key_must_begin_exactly_one_rendered_line(self):
         note = f"<!--\n    {C.STAGE_KEY} exactly one token, from the ladder\n"
