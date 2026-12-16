@@ -1,9 +1,14 @@
 # Target specification — sg13g2-temp-por
 
-- **Status**: RATIFIED — by
+- **Status**: PARTIALLY RATIFIED — by
   [DR-0001](decision-records/DR-0001-target-spec.md), on the pull request
-  that carries both files. Ratified **as binding targets**:
-  no row is ratified as *met*. No schematic, testbench or layout exists as of
+  that carries both files (operator ruling, PR #7, 2026-12-16). **Ratified:**
+  row 1 (supply), the global conditions (§1), the startup and brown-out
+  verification conditions (§3), the corner matrix (§4) and the mismatch
+  coverage statement (§5). **Proposed, not ratified:** rows 2–6 (performance)
+  and rows 7–8 (area); their numbers are targets under review until block-level
+  evidence exists and a later decision record ratifies them.
+  No row is ratified as *met*. No schematic, testbench or layout exists as of
   this file, so no row has evidence of compliance yet; that is the work of
   the later verification issues, which measure against this table.
 - **Date**: 2026-12-15
@@ -27,6 +32,8 @@ pass.
 ---
 
 ## Target table
+
+Row status: row 1 **RATIFIED**; rows 2–8 **PROPOSED** (see Status above).
 
 This table is the one [`README.md`](../README.md) reproduces row for row.
 Every cell below is identical to its `README.md` counterpart; edit both
@@ -95,7 +102,7 @@ targets, and they do not appear in the `README.md` table.
 
 ## 2. Rows
 
-### Row 1 — `supply`
+### Row 1 — `supply` (RATIFIED)
 
 **Target:** 1.2 V nominal, monitored from 0 V to 1.32 V. **Stretch:** dual
 1.2 V / 3.3 V rail supervisor.
@@ -110,7 +117,7 @@ targets, and they do not appear in the `README.md` table.
   supervised rail, HV devices, and its own threshold and hysteresis rows; per
   `CLAUDE.md` that needs its own decision record.
 
-### Row 2 — `por-vth-rise`
+### Row 2 — `por-vth-rise` (PROPOSED)
 
 **Target:** `V_POR,rise` = 0.92 V – 1.06 V across all PVT corners and ramp
 rates (10 µs to 100 ms).
@@ -141,7 +148,7 @@ measurement if the bracket straddles a pass boundary. [P]
   finish any required startup within the minimum 1 µs hold, or provide its
   own sequencing. Its falling-rail requirement is given in row 3. [P]
 
-### Row 3 — `por-hysteresis`
+### Row 3 — `por-hysteresis` (PROPOSED)
 
 **Target:** `V_hys` = `V_POR,rise` − `V_POR,fall` ≥ 50 mV, glitch-free across
 slow ramps, zero false chatter. **Stretch:** ≥ 80 mV.
@@ -162,6 +169,11 @@ for the overdrive and dwell measurements in §3.
   The near-rail TPS3839A09 has 54 mV typical hysteresis at a 0.9 V falling
   threshold. The TPS3840's 1.6–3.0 V options specify 75–125 mV. This
   design's proposed cap is 25 mV above that maximum. [P]
+- **Paired trips and ramp rates.** Measure the rising and falling trips on
+  every die, score their paired difference per die against the 50 mV minimum
+  and 150 mV cap, and check for chatter. The hysteresis claim is qualified to
+  the five §3 ramp rates plus the quasi-static sweep; intermediate rates are
+  not claimed until a record bounds them. [P]
 - **Chatter.** A monotonic sweep from 0 V to the corner supply and back to
   0.4 V with a hold at each endpoint must produce one release and one
   reassertion. A released part with trips at 0.95 V and 0.85 V stays
@@ -178,7 +190,7 @@ for the overdrive and dwell measurements in §3.
   dip region in row 4. Below 0.4 V the receiver needs its own safe power-down
   behavior. A core qualified only to 0.92 V needs separate protection.
 
-### Row 4 — `por-reset-hold`
+### Row 4 — `por-reset-hold` (PROPOSED)
 
 **Target:** a released macro rejects rectangular dips to 0.60 V or higher
 with a bottom hold of at most 1 µs. An asserted output is valid down to 0.4 V.
@@ -195,6 +207,13 @@ supply range. Verify the released high also with the pull-up removed. [P]
 | 4c `por-rst-valid` | In reset at startup or following reassertion | VDD ≥ 0.4 V during the asserted state | Hold valid low into 10 pF and 100 kΩ to VDD. At 0.4 V and 0.20 V output the pull-up supplies 2 µA. |
 | 4d `por-reset-hold-min` | Startup or reasserted | VDD rises through the sample's `V_POR,rise` and remains there or higher | Begin one release after at least 1 µs, reaching high within 1 ms of crossing. Hold low until release. |
 
+**Joint-extreme timing [P].** The 81-point grid varies MOS, resistor and
+capacitor extremes on separate axes. Before row 4 timing is claimed, either
+bound the combined worst-case delay (slowest comparator with the longest RC
+filter, and the reverse) analytically from the sized netlist, or simulate
+those joint extremes as additional points, and report both 1 µs rejection and
+3 µs assertion at them.
+
 **Priority and boundaries [P].** Below 0.4 V the pin is unspecified. On an
 upward return through 0.4 V, including after a 0.30 V dip, apply startup
 rules 4c–4d. Otherwise, a released output holds its state at or above the falling
@@ -207,13 +226,19 @@ Examples include a 2 µs deep pulse and a long shallow excursion within
 An actual assertion always latches and follows 4c–4d. Score 4a–4d on each
 applicable [Transient] waveform (§3) and evaluate the timing statistics in §4.
 
+**Continuous-time requirement [P].** Output validity at 0.4 V excludes a
+detector that depends on a sampled or clocked decision, because a default-assert
+path can hold reset with its internal clock stopped. Any design must justify,
+with timing and current from its own netlist, how it keeps the 4b deadline and
+Iq (row 6) without a clock that may not run below its start voltage.
+
 **Integration.** The 0.60 V immunity floor is below even the lowest 0.77 V
 falling trip, so the test exercises the filter. The 1 µs minimum release
 hold accommodates logic ready within 1 µs of the rising trip. A receiver
 needing a longer oscillator, clock or memory startup delay must extend
 reset locally. See DR-0001 §7a for vendor timing, overdrive and sink loads.
 
-### Row 5 — `temp-accuracy`
+### Row 5 — `temp-accuracy` (PROPOSED)
 
 **Target:** −40 °C to 125 °C, ±3.0 °C (3σ mismatch + corners) after a 1-point
 trim. **Stretch:** ±1.5 °C.
@@ -262,7 +287,7 @@ published nominal slope. The indicated temperature is
   offset and mirror mismatch. DR-0001 §4 therefore makes offset cancellation
   in the PTAT gain loop a requirement of this row, not a design option.
 
-### Row 6 — `iq`
+### Row 6 — `iq` (PROPOSED)
 
 **Target:** ≤ 10 µA combined at `tt`, 25 °C, 1.2 V. **Stretch:** ≤ 4 µA.
 
@@ -277,15 +302,18 @@ at least 1 ms after release. Integrate over an integer number of complete
 chop/auto-zero/DEM sequences with the same start and end phase. Divide the
 charge by elapsed time. Double the number of whole sequences until
 successive averages agree within 1 % [P]. Report the periods, window and
-mean, and confirm the internal clock is running. Use that measurement at
-nominal and at every corner. The corner ceiling remains a proposal until
+mean, and confirm the internal clock is running. Measure with both `PTAT` and
+`CTAT` loaded per §1 and total VDD charge integrated over whole cancellation
+cycles at `tt`, 25 °C, 1.20 V for the quoted point. Use that measurement at
+nominal and at every corner, keeping the corner ceiling separate from the
+quoted nominal target. The corner ceiling remains a proposal until
 the nominal and corner totals are recorded and reviewed.
 
 For context, TMP235 draws 9 µA typical as a sensor alone, and TPS3839 draws
 0.15 µA typical as a supervisor alone on its supported rail. DR-0001 §7a
 compares these single-function currents with the combined target.
 
-### Row 7 — `area`
+### Row 7 — `area` (PROPOSED)
 
 **Target:** ≤ 0.04 mm². **Stretch:** ≤ 0.02 mm².
 
@@ -303,7 +331,7 @@ compares these single-function currents with the combined target.
   from the draft. A measured miss will be recorded as `not met`, not
   absorbed.
 
-### Row 8 — `area-eff`
+### Row 8 — `area-eff` (PROPOSED)
 
 **Target:** `bbox_tightness` = 1.0, `dead_margins_um` ≤ 15 µm on every edge,
 largest empty region ≤ 30 % of the bbox; `utilization` floor set from this
@@ -315,7 +343,7 @@ block's first `economy-review`. **Stretch:** `utilization` ≥ 0.35 with an
   row 7 bounds how much area the block takes, this row bounds how much it
   wastes. Every metric is a field `klt economy` already reports, checked in
   one command with its `--area-eff-*` flags.
-- **Hard bounds, ratified now.** Three metrics are unambiguous waste with no
+- **Hard bounds (proposed).** Three metrics are unambiguous waste with no
   analog-legitimacy defence, so they are one-size-fits-all bounds:
 
   | `klt economy` field | Flag | Bound |

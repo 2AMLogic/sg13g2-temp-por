@@ -1,7 +1,9 @@
 # DR-0001: Target specification — rail, junction devices, architecture, and the evidence behind each bound
 
-- **Status**: RATIFIED — set in this pull request's head before review was
-  requested, per `CLAUDE.md`. The ratification act is the EE and market
+- **Status**: PARTIALLY RATIFIED — row 1 (supply) and the §1, §3, §4, §5
+  conditions of the target spec are ratified; rows 2–8 stay **proposed**
+  (operator ruling on PR #7, 2026-12-16: partial ratification). Set in this
+  pull request's head before review was requested, per `CLAUDE.md`. The ratification act is the EE and market
   review recorded on that head, the operator's ratification, and the merge
   commit; this line states the status that merges with them.
 - **Date**: 2026-12-15

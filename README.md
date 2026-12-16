@@ -22,7 +22,7 @@ Design stage: spec
      Area (measured, post-layout): the as-built area of a DRC-clean,
      LVS-matched layout, as a number with units (e.g. 1.059 mm²), taken from
      this repo's own committed measurement. Never a target, a plan, or an
-     estimate — the ratified bound is the AREA row of the target-specification
+     estimate — the proposed bound is the AREA row of the target-specification
      table below. Until a layout exists, the literal "not yet measured".
 
      Design stage: exactly one token, from this ladder, in order —
@@ -30,7 +30,7 @@ Design stage: spec
      — describing what this repo has produced and recorded evidence for, never
      what it is aiming at. One token; not a range, not a hedge, not prose. -->
 
-**Specification phase.** The target specification is ratified; nothing is
+**Specification phase.** The target specification is partially ratified (row 1 and the conditions); nothing is
 designed yet, nothing has been taped out, and nothing has been measured.
 
 **Not being built yet:**
@@ -48,7 +48,10 @@ result. Where the agents hit friction with the open-source tooling — most ofte
 filed as a public issue against the tool itself, so the fix benefits everyone
 using IHP SG13G2, not just this repo.
 
-## Target specification (RATIFIED 2026-12-15, see DR-0001)
+## Target specification (PARTIALLY RATIFIED, see DR-0001)
+
+Row 1 (supply) and the verification conditions are ratified. Rows 2–8 are
+**proposed** targets pending block-level evidence; none is claimed as met.
 
 | Parameter | Target | Stretch |
 |---|---|---|
@@ -61,7 +64,7 @@ using IHP SG13G2, not just this repo.
 | Area | ≤ 0.04 mm² | ≤ 0.02 mm² |
 | Area efficiency (`AREA-EFF`) | `bbox_tightness` = 1.0, `dead_margins_um` ≤ 15 µm on every edge, largest empty region ≤ 30 % of the bbox; `utilization` floor set from this block's first `economy-review` | `utilization` ≥ 0.35 with an `economy-review` pass |
 
-This target spec is ratified through
+This target spec is partially ratified (row 1 and the conditions) through
 [`DR-0001`](spec/decision-records/DR-0001-target-spec.md), on the pull request
 of issue #1; [`spec/target-spec.md`](spec/target-spec.md) holds each row's
 definition, test condition, load model and corner matrix. A separate EE
