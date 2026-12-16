@@ -86,6 +86,16 @@ fields and the supported keys. A block that deliberately extends the loader
 passes ``load(dir, extra_keys=("my_key",))``; otherwise put block data in
 ``evidence``.
 
+WAVEFORMS (``waveform``, optional): an ordered object of canonical signal
+name -> ngspice vector expression (``{"vdd": "v(vdd)", "rst_n": "v(rst_n)"}``)
+whose keys must be among :data:`WAVEFORM_KEYS`. When present,
+``runner.run_point`` appends a ``wrdata`` of the scale plus one column per
+entry (``set wr_singlescale`` / ``wr_vecnames``, so the file is one header
+line then ``scale col1 col2 ...``) and the point's result names the file;
+the Python graders in ``harness.graders`` read it back by those names. A
+non-object, an unknown signal name or a blank expression is rejected at
+load, naming the manifest.
+
 Booleans, strings, null, NaN and +/-Infinity are rejected; JSON ``NaN`` /
 ``Infinity`` constants are refused when the manifest is parsed. So is an
 object that declares the same key twice -- at the top level, in a
@@ -224,8 +234,15 @@ MANIFEST_KEYS = (
     "params",
     "checks",
     "options",
+    "waveform",
     "evidence",
 )
+
+#: Canonical signal names a ``waveform`` block may declare, in the order the
+#: block is written. A Python grader (harness.graders) reads a waveform by
+#: these names, so a testbench and its grader cannot disagree about which
+#: column is which.
+WAVEFORM_KEYS = ("vdd", "por_raw", "rst_n", "tset", "ptat")
 
 #: Parameter names the harness itself defines per PVT point. Manifest
 #: ``params`` may not reuse them (case-insensitive), and neither may a
@@ -458,6 +475,11 @@ class Testbench:
     params: dict[str, str | float] = field(default_factory=dict)
     checks: dict[str, dict] = field(default_factory=dict)
     options: tuple[str, ...] = ()
+    #: Canonical signal name -> ngspice vector expression, in write order.
+    #: When non-empty, ``runner.run_point`` has the deck ``wrdata`` these
+    #: vectors (scale + one column per entry) to a file the Python graders
+    #: (``harness.graders``) read back. Empty means a scalar-only testbench.
+    waveform: dict[str, str] = field(default_factory=dict)
     evidence: evidence_mod.BaseExtensions = field(default_factory=evidence_mod.BaseExtensions)
     #: The exact bytes of ``tb.json`` / the netlist fragment that :func:`load`
     #: parsed and validated (product#229). Every hash, snapshot and frozen
@@ -541,6 +563,7 @@ class Testbench:
             "manifest_sha256": self.manifest_sha256,
             "nominal_supply_v": self.nominal_supply_v,
             "supply_tolerance": self.supply_tolerance,
+            "waveform": dict(self.waveform),
         }
 
 
@@ -714,6 +737,38 @@ def _manifest_string_array(manifest: dict, path: Path, field: str,
     return tuple(value)
 
 
+def _manifest_waveform(manifest: dict, path: Path) -> dict[str, str]:
+    """The manifest's ``waveform`` block: canonical signal -> ngspice vector.
+
+    Absent or an empty object means no waveform is written. Otherwise every
+    key must be one of :data:`WAVEFORM_KEYS` (a grader reads columns by
+    these names, so a misspelt key would hand it the wrong signal) and every
+    value a non-blank expression string, kept verbatim. A non-object --
+    explicit ``null`` included -- is rejected rather than ``dict()``-coerced.
+    """
+    if "waveform" not in manifest:
+        return {}
+    raw = manifest["waveform"]
+    if not isinstance(raw, dict):
+        raise ValueError(
+            f"{path}: 'waveform' must be a JSON object mapping a signal name to an ngspice "
+            f"vector expression, got {type(raw).__name__}"
+        )
+    unknown = sorted(set(raw) - set(WAVEFORM_KEYS))
+    if unknown:
+        raise ValueError(
+            f"{path}: 'waveform' has unknown signal name(s) {', '.join(map(repr, unknown))}; "
+            f"known: {', '.join(WAVEFORM_KEYS)}"
+        )
+    for key, expr in raw.items():
+        if not isinstance(expr, str) or not expr.strip():
+            raise ValueError(
+                f"{path}: waveform {key!r} must map to a non-blank ngspice vector expression, "
+                f"got {type(expr).__name__} {expr!r}"
+            )
+    return dict(raw)
+
+
 def _check_manifest_keys(manifest: dict, path: Path, extra_keys: tuple[str, ...]) -> None:
     allowed = MANIFEST_KEYS + tuple(k for k in extra_keys if k not in MANIFEST_KEYS)
     unknown = sorted(set(manifest) - set(allowed), key=str)
@@ -763,6 +818,7 @@ def load(directory: str | Path, extra_keys: tuple[str, ...] = ()) -> Testbench:
     params = _manifest_params(manifest, manifest_path)
     analyses = _manifest_string_array(manifest, manifest_path, "analyses", ("op",), False)
     options = _manifest_string_array(manifest, manifest_path, "options", (), True)
+    waveform = _manifest_waveform(manifest, manifest_path)
 
     netlist = directory / _require(manifest, "netlist", manifest_path)
     if not netlist.is_file():
@@ -833,6 +889,7 @@ def load(directory: str | Path, extra_keys: tuple[str, ...] = ()) -> Testbench:
         params=params,
         checks=checks,
         options=options,
+        waveform=waveform,
         evidence=extensions,
         manifest_bytes=manifest_bytes,
         netlist_bytes=netlist_bytes,

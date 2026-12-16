@@ -18,15 +18,18 @@ re-derive it.
 
 | Module | Generic core covers |
 |---|---|
-| `pdk.py` | PDK discovery: env var / `PDK_ROOT` / `sim/pdk.local.json` / `sim/pdk.json` / built-in search-root resolution order. PDK name, variant scheme, and model-file paths come from `sim/pdk.json` (block-authored config, not part of this package) rather than being hardcoded. |
-| `corners.py` | The classic five MOS process corners (`tt`/`ff`/`ss`/`fs`/`sf`) as the default corner set, plus the PVT-grid arithmetic (`Corner`, `PvtPoint`, `build_grid`, `supply_points`, `resolve_corners`) and the `sabotage()` negative control. |
+| `pdk.py` | PDK discovery: env var / `PDK_ROOT` / `sim/pdk.local.json` / `sim/pdk.json` / built-in search-root resolution order. PDK name, variant scheme, and model-file paths come from `sim/pdk.json` (block-authored config, not part of this package) rather than being hardcoded: the default `model_lib`, optional per-family corner libraries (`family_libs`), OSDI modules (`osdi`) and the install's revision marker (`version_file`). A candidate directory counts as the PDK only when every configured library and module exists. |
+| `corners.py` | The classic five MOS process corners (`tt`/`ff`/`ss`/`fs`/`sf`) as the default corner set, plus the PVT-grid arithmetic (`Corner`, `PvtPoint`, `build_grid`, `supply_points`, `resolve_corners`) and the `sabotage()` negative control. Configured for IHP SG13G2: `FAMILIES` is `mos_lv`/`mos_hv`/`hbt`/`res`/`cap` and the built-in corners carry the PDK's own `.lib` section names; `bcs`/`wcs`, the `<name>_mm` mismatch twins, `tt_stat` and the sets `sg13g2`/`mos_mm`/`sg13g2_mm` are registered at import. |
 | `toolchain.py` | Toolchain pin/drift checking against `sim/toolchain.json` (PDK version, ngspice floor, Python floor). Fully generic already — no block-specific content. |
 | `testbench.py` | The `tb.json` manifest schema: netlist-fragment discipline (forbidden directives and reserved PVT parameter names the harness owns), `checks` validation, `netlist_provenance` semantics. Fully generic already. |
-| `runner.py` | `compose_deck()` — assembles one complete ngspice deck from a testbench fragment, the resolved PDK's models, and one PVT point's corner sections. `run_point()` / `run_grid()` execute it and parse measurements. |
+| `runner.py` | `compose_deck()` — assembles one complete ngspice deck from a testbench fragment, the resolved PDK's models (each family from its own corner library, OSDI modules loaded with `pre_osdi` ahead of the first analysis), and one PVT point's corner sections; a `waveform` testbench also gets a `wrdata` of its vectors. `run_point()` / `run_grid()` execute it, parse measurements and keep the waveform file. |
+| `graders.py` | **Block-specific.** The waveform graders (`grade_thresholds`, `grade_chatter`, `grade_reset_floor`, `grade_brownout`, `grade_temperature`), the `Waveform` container and its `wrdata` loader, and the `Limits` loader — every bound comes from `sim/limits.json`, none is hardcoded. |
+| `smoke.py` | **Block-specific.** The ideal-deck smoke run: the `sim/smoke-*/` testbenches through `run_point` once each, graded by `graders.py`. |
 | `evidence.py` | `BaseExtensions` — an open, unstructured evidence-record extension slot (`extra` dict + `notes`), so a fresh block has a working evidence path before it has ratified its own schema. |
 | `report.py` | Record-id minting (`<YYYYMMDD>-<HHMMSS>-<short-sha>`) and exclusive reservation of the record's `corners/<record-id>/` evidence bundle (raw per-point logs and composed decks, `INCOMPLETE` until the record is written), grid summaries, per-axis sensitivity, spec-check evaluation, and an append-only Markdown writer. |
 | `strict_json.py` | The `object_pairs_hook` both file loaders (`tb.json`, `toolchain.json`) decode through, refusing an object that declares the same key twice — the stdlib decoder would otherwise silently keep only the last value. Fully generic already — no block-specific content. |
-| `cli.py` | `list` / `run` / `selftest` subcommands wiring the above together. |
+| `cli.py` | `list` / `run` / `selftest` / `smoke` subcommands wiring the above together. |
+| `tests/` | Hermetic unit tests (`python3 -m unittest discover -s sim/harness/tests` from the repo root): synthetic passing waveforms and planted negative controls for every grader, the limits loader, PDK resolution, deck composition, the manifest `waveform` block, and the smoke run end to end (skipped, with the reason, where the PDK or ngspice is absent). |
 
 Every module's docstring opens with a `GENERIC CORE` paragraph (what it is
 safe to use unmodified) and, where one exists, an `EXTENSION POINT`
@@ -89,6 +92,9 @@ stderr and exits 1. A recorded run still writes its error record first.
 
 ## Configuration this core reads (block-authored, not shipped here)
 
+- `sim/limits.json` — the graders' limits (`harness/graders.py`). Its values are
+  **placeholders**, labelled so in the file: issue #1 owns the ratified
+  bounds and replaces them. Every grader reads its thresholds from here.
 - `sim/pdk.json` — required. `{"name": ..., "default_variant": ...,
   "model_lib": "path/relative/to/variant/dir", "design_include": "...",
   "search_roots": [...]}`. See `pdk.py`'s module docstring for the full
@@ -174,7 +180,18 @@ From `sim/`:
 python3 -m harness.cli list
 python3 -m harness.cli run <experiment-slug> --corners mos
 python3 -m harness.cli selftest <experiment-slug>
+python3 -m harness.cli smoke          # ideal deck through ngspice + graders; SKIPs without a PDK
 ```
+
+From the repository root, the hermetic unit tests (no PDK, no simulator):
+
+```
+python3 -m unittest discover -s sim/harness/tests
+```
+
+The tests and the smoke run need nothing beyond the standard library and,
+for the smoke run only, `sim/pdk.json` resolving to an installed
+IHP-Open-PDK and `ngspice` on `PATH`.
 
 ### Which corners a run uses
 
@@ -303,6 +320,83 @@ those leftovers can be deleted.)
 standard library, so it runs the same way in a fresh agent container as on a
 developer box, once `sim/pdk.json` points it at an installed PDK and
 `ngspice` is on `PATH`.
+
+## SG13G2 layer (this block)
+
+**PDK wiring.** `sim/pdk.json` names the PDK `sg13g2` (override
+`SG13G2_PDK_PATH`), variant `ihp-sg13g2`, the default corner library
+`cornerMOSlv.lib`, one corner library per device family, the four OSDI
+compact-model modules and `.fetched-version` as the revision marker;
+`sim/toolchain.json` pins PDK `0.3.0`, ngspice >= 46 (the floor for the PDK's
+OSDI v0.4 models) and Python 3.10. The deck loads the OSDI modules with
+`pre_osdi` at the top of the control block: on ngspice 47 a top-level
+`pre_osdi` card is read as a device line and fails ("model name is not
+found"), and inside `.control` *after* the first analysis the models are
+already unresolved.
+
+For an OSDI module path containing spaces, the runner gives `pre_osdi` a
+relative path to a symlink in the simulator's working directory. The runner
+keeps the symlinks beside any retained deck so it can be replayed from there.
+
+**Corners.** IHP-Open-PDK splits its corners across per-family libraries
+whose section names differ from the generic `tt`/`ff`/`ss`:
+`cornerMOSlv.lib`/`cornerMOShv.lib` use `mos_<skew>`, `cornerHBT.lib`
+`hbt_typ`/`hbt_bcs`/`hbt_wcs`, `cornerRES.lib`/`cornerCAP.lib`
+`res_<case>`/`cap_<case>`. Each `Corner` carries one section per family in
+`corners.FAMILIES` order. The built-in `tt`/`ff`/`ss`/`fs`/`sf` skew the two
+MOS families and hold HBT, resistor and capacitor at typical; `bcs`/`wcs`
+skew every family together (the pairing of `2AMLogic/sg13g2-bandgap`'s
+`sim/harness/klt_corner_bundle.py`, whose `typ` is this repo's `tt`). Set
+`sg13g2` = `tt`/`bcs`/`wcs`/`fs`/`sf` is that sibling's five PVT labels;
+`mos` (default) stays the classic five. For Monte Carlo only: `<name>_mm`
+selects the PDK's `*_mismatch` sections (per-instance `agauss` wrappers) and
+`tt_stat` its `*_stat` sections; a deterministic sweep must not use them --
+one run per point draws each random variable once.
+
+**Waveforms and graders.** A testbench declares `waveform` as an ordered
+object of canonical signal -> ngspice vector (`vdd`, `por_raw`, `rst_n`,
+`tset`, `ptat`); the deck writes them with `wrdata` (`set wr_singlescale`
+`set wr_vecnames`, one header line then `scale col ...`) and
+`graders.load_wrdata(path, names)` reads the columns back by position.
+`graders.py` grades the whole transient, not end-point scalars, following
+the sibling canaries' bench definitions retargeted to 1.2 V:
+
+| Grader | Reads | Codes (failure) |
+|---|---|---|
+| `grade_thresholds` | `vdd`, `por_raw` | `no_release`, `no_assert`, `vpor_rise_below_min`/`_above_max`, `vpor_fall_*`, `hysteresis_below_min`, `comparator_chatter` |
+| `grade_chatter` | `vdd`, `rst_n` | `no_release`, `false_assertion` (assert while `VDD >= vpor_fall_max_v`), `early_release`, `runt_release`, `false_chatter_exceeds_limit` |
+| `grade_reset_floor` | `vdd`, `rst_n` | `invalid_low_above_floor` (a settled asserted sample exceeds the valid-low ceiling), `invalid_low_at_floor` (the interpolated level at the floor exceeds that ceiling) |
+| `grade_brownout` | `vdd`, `rst_n` | per dip: `missed_assertion`, `late_assertion`, `spurious_assertion`, `reassert_chatter`, `invalid_low_in_dip`, `no_recovery`, `pulse_too_short`; `not_released_at_end` |
+| `grade_temperature` | `(T_C, V)` points | `nonpositive_gain`, `error_exceeds_limit` |
+
+The reset-floor grade reports the lowest settled sample checked at or above
+the configured floor. A settled asserted sample must reach the floor, or two
+adjacent settled samples in the same asserted span must bracket it. A brown-out
+grade needs to observe supply recovery and verify a settled valid low for each
+counted reset assertion. Dip rows preserve the raw reset threshold crossings
+for diagnosis and leave the dip end and width unset when recovery is unobserved.
+
+Verdicts, highest first: `ERROR` (unreadable waveform) > `FAIL` (a detected
+failure) > `UNRESOLVED` (no failure detected, but the evidence cannot support
+a pass: a sample gap over the grader's `max_sample_gap_s`, no dip, no
+released baseline, a transfer curve that does not span `-40..125 C`) >
+`PASS`. This is also the order `worst()` uses to aggregate grades. A detected failure
+stays `FAIL` even when the resolution check also trips.
+
+**Smoke run.** `python3 -m harness.cli smoke` runs `sim/smoke-por-slow`
+(a `100 ms` `0 -> 1.2 V -> 0` triangle), `sim/smoke-por-fast` (`10 us`
+ramps), `sim/smoke-por-brownout` (a `0.5 us` dip to `0.6 V` that must be
+rejected and a `50 us` one that must assert) and `sim/smoke-temp-transfer`
+(a `-40..125 C` PTAT sweep) once each at `tt`/`27 C`/`1.2 V` through the same
+deck composition and ngspice invocation the grid uses, and grades them. The
+DUT is `sim/decks/ideal_por_ptat.spice`, an ideal behavioral stand-in
+(`V_POR,rise` `1.00 V`, `V_POR,fall` `0.90 V`, a `1 us` deglitch dwell, a
+`10 us` release time constant, `4.3 mV/K` PTAT with `1 uV/C^2` curvature)
+injected through `compose_deck`'s `extra_subckts`; its answers are known by
+construction, so the run proves the harness and says nothing about the
+design. Without a PDK or ngspice it prints `SKIP: <reason>` and exits 0;
+a broken `sim/limits.json`, a malformed `sim/pdk.json` or toolchain drift
+exit nonzero. It writes no record (scratch under `sim/<slug>/_build/`).
 
 ## Why extend in place rather than fork this package per block
 

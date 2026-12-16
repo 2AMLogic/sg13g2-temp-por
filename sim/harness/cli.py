@@ -25,6 +25,12 @@ this file:
               preflight as ``run`` (after corner/PDK resolution, before any
               workspace or grid); --allow-toolchain-drift overrides drift
               with a printed warning but never malformed pins.
+    smoke     run the ideal-deck smoke scenarios (sim/smoke-*/: slow ramp,
+              fast ramp, brown-out dip-and-recover, PTAT transfer sweep) once
+              each at one point and grade their saved waveforms with
+              harness.graders against sim/limits.json (harness/smoke.py).
+              Skips with exit 0 and an explicit reason when the PDK or
+              ngspice is not installed; writes no record.
 
 Scratch workspaces: every ``run`` / ``selftest`` invocation simulates in its
 own freshly created directory under the scratch parent -- ``--workdir`` when
@@ -54,7 +60,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from . import HARNESS_VERSION
+from . import HARNESS_VERSION, smoke
 from . import toolchain as toolchain_mod
 from .corners import (
     Corner,
@@ -68,6 +74,7 @@ from .corners import (
     select_corner_names,
     supply_points,
 )
+from .graders import LimitError, load_limits
 from .pdk import Pdk, PdkConfigError, PdkNotFound, find_pdk
 from .report import (
     RECORDS_DIR,
@@ -547,6 +554,36 @@ def cmd_selftest(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_smoke(args: argparse.Namespace) -> int:
+    """Run the ideal-deck smoke scenarios and grade them (harness/smoke.py).
+
+    Skips with exit 0 when the PDK or ngspice is not installed; a broken
+    limits file, a malformed ``sim/pdk.json`` and toolchain drift exit
+    nonzero like any other error.
+    """
+    try:
+        lim = load_limits(args.limits or None)
+    except LimitError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    reason = smoke.missing_tools()
+    if reason is not None:
+        print(f"SKIP: smoke needs the PDK and ngspice: {reason}")
+        return 0
+    try:
+        pdk = find_pdk(SIM_DIR)
+    except PdkConfigError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    pre = _toolchain_preflight(pdk, args.allow_toolchain_drift)
+    if isinstance(pre, int):
+        return pre
+    report = smoke.run_scenarios(pdk, lim, workdir_root=args.workdir or None)
+    for line in report.lines():
+        print(line)
+    return 0 if report.ok else 1
+
+
 def _int_at_least(minimum: int):
     """argparse type: an integer >= minimum, else a usage error (exit 2)."""
     def parse(text: str) -> int:
@@ -604,6 +641,20 @@ def build_parser() -> argparse.ArgumentParser:
                             help="proceed despite toolchain drift (printed as a warning; "
                                  "malformed pins still fail)")
     p_selftest.set_defaults(func=cmd_selftest)
+
+    p_smoke = sub.add_parser(
+        "smoke",
+        help="run the ideal-deck smoke scenarios (sim/smoke-*/) through ngspice and "
+             "grade their waveforms; skips with exit 0 when the PDK or ngspice is missing",
+    )
+    p_smoke.add_argument("--limits", default="",
+                         help="grader limits file (default sim/limits.json)")
+    p_smoke.add_argument("--workdir", default="",
+                         help="parent for the scenarios' scratch workspaces "
+                              "(default: sim/<slug>/_build/)")
+    p_smoke.add_argument("--allow-toolchain-drift", action="store_true",
+                         help="proceed despite toolchain drift (malformed pins still fail)")
+    p_smoke.set_defaults(func=cmd_smoke)
 
     return parser
 

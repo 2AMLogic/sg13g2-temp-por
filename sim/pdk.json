@@ -1,0 +1,40 @@
+{
+  "_comment": [
+    "IHP-Open-PDK (SG13G2) wiring for sim/harness/pdk.py, corners.py and runner.py (issue #3).",
+    "name drives the <NAME>_PDK_PATH override (SG13G2_PDK_PATH); default_variant is the",
+    "open_pdks-shaped install directory under PDK_ROOT / a search root (PDK_ROOT/ihp-sg13g2).",
+    "model_lib is the default corner library and the file that makes a variant directory valid.",
+    "family_libs maps each entry of corners.FAMILIES to the per-device-family corner library its",
+    ".lib sections are read from (SG13G2 splits its corners across one file per family); a family",
+    "with no entry falls back to model_lib.",
+    "osdi lists the Verilog-A compact-model modules (PSP103.6 MOS, R3_CMC resistor, MOSVAR) that",
+    "the corner libraries' models need; runner.compose_deck loads them with pre_osdi at the top",
+    "of the control block, before the first analysis, because this ngspice (47) does not accept",
+    "pre_osdi as a top-level netlist card (verified 2026-12-15 on the AWS dispatch worker).",
+    "version_file names the install-revision marker toolchain.json's pdk_version pin compares",
+    "against (IHP-Open-PDK ships .fetched-version, not a SOURCES file)."
+  ],
+  "name": "sg13g2",
+  "default_variant": "ihp-sg13g2",
+  "model_lib": "libs.tech/ngspice/models/cornerMOSlv.lib",
+  "family_libs": {
+    "mos_lv": "libs.tech/ngspice/models/cornerMOSlv.lib",
+    "mos_hv": "libs.tech/ngspice/models/cornerMOShv.lib",
+    "hbt": "libs.tech/ngspice/models/cornerHBT.lib",
+    "res": "libs.tech/ngspice/models/cornerRES.lib",
+    "cap": "libs.tech/ngspice/models/cornerCAP.lib"
+  },
+  "osdi": [
+    "libs.tech/ngspice/osdi/psp103.osdi",
+    "libs.tech/ngspice/osdi/psp103_nqs.osdi",
+    "libs.tech/ngspice/osdi/r3_cmc.osdi",
+    "libs.tech/ngspice/osdi/mosvar.osdi"
+  ],
+  "version_file": ".fetched-version",
+  "search_roots": [
+    "~/share/pdk",
+    "/usr/share/pdk",
+    "/usr/local/share/pdk",
+    "/opt/pdk"
+  ]
+}

@@ -1,0 +1,24 @@
+{
+  "name": "smoke-temp-transfer",
+  "description": "Temperature transfer curve of the ideal behavioral PTAT: one DC sweep of the sensed temperature from -40 C to 125 C in 5 C steps, saved as tset / ptat for the 1-point-trimmed temperature-error grader. Graded by sim/harness/smoke.py, not by this manifest's scalars.",
+  "claim": "Harness smoke check only -- an ideal behavioral stand-in, not the design. No claim about the block.",
+  "netlist": "tb_smoke_temp_transfer.spice",
+  "netlist_provenance": "schematic (ideal behavioral smoke deck)",
+  "nominal_supply_v": 1.2,
+  "supply_tolerance": 0,
+  "temperatures_c": [27],
+  "corners": ["tt"],
+  "analyses": ["dc Vtset -40 125 5"],
+  "measure": {
+    "ptat_min_v": "minimum(v(ptat))",
+    "ptat_max_v": "maximum(v(ptat))"
+  },
+  "waveform": {
+    "tset": "v(tset)",
+    "ptat": "v(ptat)"
+  },
+  "evidence": {
+    "record_kind": "characterization",
+    "data_provenance": "simulated: ideal behavioral smoke deck (sim/decks/ideal_por_ptat.spice), single sweep, graded by sim/harness/smoke.py"
+  }
+}
