@@ -1,0 +1,6 @@
+* smoke-por-fast: 0 -> 1.2 V in 10 us (120 kV/s), hold 40 us, back to 0 in
+* 10 us, into the ideal POR (sim/decks/ideal_por_ptat.spice, injected by
+* sim/harness/smoke.py).
+Xdut vdd 0 por_raw rst_n ptat tset ideal_temp_por
+Vvdd  vdd 0 pwl(0 0 10u 1.2 50u 1.2 60u 0 80u 0)
+Vtset tset 0 dc 27

@@ -33,6 +33,27 @@ as-is). Two ways to extend:
    to add block-specific corners on top -- see
    ``gf180-sar-adc/sim/harness/corners.py`` for a worked example that adds
    MiM/MOS-cap-dominated corners for a CDAC-heavy block.
+
+BLOCK CONFIGURATION -- IHP SG13G2 (this repo). :data:`FAMILIES` is the five
+device families a temperature-sensor + POR block on SG13G2 needs, and the
+sections below are the ``.lib`` section names of the PDK's per-family corner
+libraries (``sim/pdk.json`` ``family_libs``), which differ from the generic
+``tt``/``ff``/``ss`` names: ``cornerMOSlv.lib`` / ``cornerMOShv.lib`` use
+``mos_<skew>``, ``cornerHBT.lib`` uses ``hbt_typ`` / ``hbt_bcs`` /
+``hbt_wcs``, and ``cornerRES.lib`` / ``cornerCAP.lib`` use
+``res_<case>`` / ``cap_<case>`` (IHP's "best case" / "worst case" skew).
+The pairing of the all-family ``bcs`` / ``wcs`` corners mirrors
+``2AMLogic/sg13g2-bandgap``'s ``sim/harness/klt_corner_bundle.py``
+(``typ``/``bcs``/``wcs``/``sf``/``fs``; its ``typ`` is this module's
+``tt``), so records from the two repos name the same section triples.
+
+Each deterministic corner has a ``_mm`` twin that selects the PDK's
+``*_mismatch`` sections -- the same skews with the per-instance
+``agauss`` mismatch wrappers enabled (Monte Carlo) -- and ``tt_stat``
+selects the ``*_stat`` sections (process Monte Carlo on the typical mean,
+the only skew the PDK ships ``_stat`` sections for). A deterministic corner
+sweep must not use them: one ngspice run per point draws each random
+variable once, which is not a distribution.
 """
 
 from __future__ import annotations
@@ -48,10 +69,10 @@ DEFAULT_SUPPLY_TOLERANCE: float = 0.10  # +/-10 %
 DEFAULT_NOMINAL_SUPPLY_V: float = 1.2
 
 #: Device families in the order their ``.lib`` sections are included in the
-#: generated deck (see runner.compose_deck). The generic core sweeps only
-#: "mos" by default; a block adds families (and per-corner sections for them)
-#: as it needs them.
-FAMILIES: tuple[str, ...] = ("mos",)
+#: generated deck (see runner.compose_deck). IHP SG13G2's: low- and
+#: high-voltage MOS (PSP103.6), the SiGe HBT, resistors and capacitors,
+#: each read from its own corner library via sim/pdk.json's family_libs.
+FAMILIES: tuple[str, ...] = ("mos_lv", "mos_hv", "hbt", "res", "cap")
 
 
 @dataclass(frozen=True)
@@ -64,17 +85,35 @@ class Corner:
     description: str = ""
 
 
-#: The classic five MOS corners. Section names match FAMILIES = ("mos",);
-#: most open PDKs use exactly these strings as their `.lib` section names --
-#: if this PDK's model library uses different ones, edit the tuples below
-#: rather than the surrounding mechanics.
+#: IHP SG13G2 section tuples. ``MOS_ONLY_SKEW`` skews the two MOS families
+#: and holds HBT, resistor and capacitor at typical -- the generic MOS-named
+#: corners keep meaning "fast / slow MOS, nothing else". ``*_ALL`` skew every
+#: family the same way, the PDK's own best-case / worst-case pairing.
+_TYPICAL = ("hbt_typ", "res_typ", "cap_typ")
+_BCS = ("hbt_bcs", "res_bcs", "cap_bcs")
+_WCS = ("hbt_wcs", "res_wcs", "cap_wcs")
+
+#: The classic five MOS corners, as IHP SG13G2 section names (one per
+#: :data:`FAMILIES`): low-voltage MOS, high-voltage MOS, HBT, resistor,
+#: capacitor.
 CORNERS: dict[str, Corner] = {
-    "tt": Corner("tt", ("tt",), "typical NMOS / typical PMOS"),
-    "ff": Corner("ff", ("ff",), "fast NMOS / fast PMOS"),
-    "ss": Corner("ss", ("ss",), "slow NMOS / slow PMOS"),
-    "fs": Corner("fs", ("fs",), "fast NMOS / slow PMOS"),
-    "sf": Corner("sf", ("sf",), "slow NMOS / fast PMOS"),
+    "tt": Corner("tt", ("mos_tt", "mos_tt", *_TYPICAL),
+                 "typical MOS (lv, hv) / typical HBT / typical resistor / typical capacitor"),
+    "ff": Corner("ff", ("mos_ff", "mos_ff", *_TYPICAL),
+                 "fast NMOS / fast PMOS (lv, hv); HBT, resistor, capacitor typical"),
+    "ss": Corner("ss", ("mos_ss", "mos_ss", *_TYPICAL),
+                 "slow NMOS / slow PMOS (lv, hv); HBT, resistor, capacitor typical"),
+    "fs": Corner("fs", ("mos_fs", "mos_fs", *_TYPICAL),
+                 "fast NMOS / slow PMOS (lv, hv); HBT, resistor, capacitor typical"),
+    "sf": Corner("sf", ("mos_sf", "mos_sf", *_TYPICAL),
+                 "slow NMOS / fast PMOS (lv, hv); HBT, resistor, capacitor typical"),
 }
+
+#: Every family at its best case (IHP "bcs") / worst case ("wcs").
+SG13G2_BCS_SECTIONS: tuple[str, ...] = ("mos_ff", "mos_ff", *_BCS)
+SG13G2_WCS_SECTIONS: tuple[str, ...] = ("mos_ss", "mos_ss", *_WCS)
+#: Deterministic corners that have a mismatch-enabled twin.
+SG13G2_DETERMINISTIC: tuple[str, ...] = ("tt", "ff", "ss", "fs", "sf", "bcs", "wcs")
 
 CORNER_SETS: dict[str, tuple[str, ...]] = {
     # Minimum bar for a quick smoke run. Not a valid evidence matrix on its own.
@@ -83,6 +122,36 @@ CORNER_SETS: dict[str, tuple[str, ...]] = {
     "mos": ("tt", "ff", "ss", "fs", "sf"),
 }
 DEFAULT_CORNER_SET = "mos"
+
+
+def mismatch_sections(sections: tuple[str, ...]) -> tuple[str, ...]:
+    """The ``*_mismatch`` section twins of ``sections`` (IHP SG13G2 naming)."""
+    return tuple(f"{section}_mismatch" for section in sections)
+
+
+def register_sg13g2_corners() -> None:
+    """Register the all-family and Monte Carlo corners of IHP SG13G2.
+
+    Idempotent; called once at import so a block never has to remember to.
+    Adds ``bcs`` / ``wcs`` (every family skewed together), one ``<name>_mm``
+    mismatch twin per deterministic corner, ``tt_stat``, and the sets
+    ``sg13g2`` (``tt``/``bcs``/``wcs``/``fs``/``sf``), ``mos_mm`` and
+    ``sg13g2_mm``.
+    """
+    register_corner("bcs", SG13G2_BCS_SECTIONS,
+                    "best case: fast MOS (lv, hv) / best-case HBT / resistor / capacitor")
+    register_corner("wcs", SG13G2_WCS_SECTIONS,
+                    "worst case: slow MOS (lv, hv) / worst-case HBT / resistor / capacitor")
+    for name in SG13G2_DETERMINISTIC:
+        base = CORNERS[name]
+        register_corner(f"{name}_mm", mismatch_sections(base.sections),
+                        f"Monte Carlo twin of {name}: {base.description} (mismatch enabled)")
+    register_corner("tt_stat", ("mos_tt_stat", "mos_tt_stat", "hbt_typ_stat",
+                                "res_typ_stat", "cap_typ_stat"),
+                    "process Monte Carlo on the typical mean (statistical sections)")
+    register_corner_set("sg13g2", ("tt", "bcs", "wcs", "fs", "sf"))
+    register_corner_set("mos_mm", tuple(f"{name}_mm" for name in CORNER_SETS["mos"]))
+    register_corner_set("sg13g2_mm", tuple(f"{name}_mm" for name in CORNER_SETS["sg13g2"]))
 
 
 def register_corner(
@@ -301,3 +370,6 @@ def build_grid(
             itertools.product(corners, temperatures, supplies)
         )
     ]
+
+
+register_sg13g2_corners()

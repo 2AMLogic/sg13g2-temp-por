@@ -43,5 +43,8 @@ jobs:
           done
           [ "$found" = 1 ] || { echo "no */tests directory found: nothing was tested" >&2; exit 1; }
 
+      - name: Harness unit tests (PDK-free; skips PDK/ngspice cases with a reason)
+        run: python3 -m unittest discover -s sim/harness/tests
+
       - name: Repo hygiene (JSON syntax, unfilled FILL placeholders, README status fence)
         run: python3 sim/tools/repo_hygiene.py
