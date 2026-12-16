@@ -1,0 +1,21 @@
+# Work Log
+
+Chronological record of merged PRs and closed issues, maintained by the Guide role.
+
+<!-- Maintained automatically by the Guide triage agent. Entries are grouped by date, newest first. -->
+
+## Archives
+
+_None yet._
+
+## Entries
+
+### 2026-12-16
+
+- **PR #9**: fix: README Status scan skips fenced examples; clearer area hint
+- **Issue #6** (closed): repo_hygiene: area fence rejects ASCII unit spellings; Status scan counts headings inside code fences
+
+### 2026-12-15
+
+- **PR #5**: feat: add T1 signoff manifest, CI workflow and repo-hygiene gate
+- **Issue #2** (closed): Bootstrap T1 item 10 signoff manifest and CI workflow
