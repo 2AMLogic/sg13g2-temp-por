@@ -70,8 +70,10 @@ DESIGN_STAGES = (
 
 _HEADING_RE = re.compile(r"^## (.+?)\s*$")
 _FENCE_RE = re.compile(r"^```")
-_FENCE_OPEN_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
-_FENCE_CLOSE_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})[ \t]*$")
+_FENCE_OPEN_RE = re.compile(
+    r"^( {0,3}(?:(?:[-+*]|\d{1,9}[.)])[ \t]+)*)(`{3,}|~{3,})(.*)$"
+)
+_FENCE_CLOSE_RE = re.compile(r"^( *)(`{3,}|~{3,})[ \t]*$")
 _HTML_COMMENT_RE = re.compile(r"<!--.*?-->", re.DOTALL)
 _AREA_MEASURED_RE = re.compile(r"^(\d+(?:\.\d+)?)\s*([^\d\s]+)$")
 
@@ -147,27 +149,68 @@ def check_json_files(root: Path) -> list[str]:
     return problems
 
 
+def _fence_opener(line: str) -> tuple[str, int, int] | None:
+    """``(char, length, content column)`` when ``line`` opens a fenced block.
+
+    The fence may follow list markers (``- ```markdown``), the column being
+    where the list item's content starts. A backtick fence whose info string
+    holds a backtick is an inline code span, not a fence.
+    """
+    match = _FENCE_OPEN_RE.match(line)
+    if match is None:
+        return None
+    prefix, delimiter, info = match.groups()
+    if delimiter[0] == "`" and "`" in info:
+        return None
+    column = len(prefix) if prefix.strip() else 0  # plain indentation is no list item
+    return delimiter[0], len(delimiter), column
+
+
 def _in_fence(lines: Sequence[str]) -> list[bool]:
     """Per line, whether it lies inside a fenced code block, delimiters included.
 
-    A fence opens on a line of three or more backticks or tildes, optionally
-    followed by an info string, and closes on the next line of at least as many
-    of the same character and nothing else. One that never closes runs to the
-    end of the document, as it renders.
+    A fence opens on a line of three or more backticks or tildes (optionally
+    after list markers), followed by an info string, and closes on the next
+    line of at least as many of the same character and nothing else, indented
+    at most three columns past the opener's content. One that never closes runs
+    to the end of the document, or to the first line that leaves the list item
+    it opened in, as it renders. A delimiter inside an HTML comment opens
+    nothing, since the comment is not rendered.
     """
     marks: list[bool] = []
-    fence: tuple[str, int] | None = None
+    fence: tuple[str, int, int] | None = None
+    in_comment = False
     for line in lines:
-        if fence is None:
-            match = _FENCE_OPEN_RE.match(line)
-            if match:
-                fence = (match.group(1)[0], len(match.group(1)))
-            marks.append(match is not None)
+        if fence is not None:
+            column = fence[2]
+            indent = len(line) - len(line.lstrip(" "))
+            if column and line.strip() and indent < column:
+                fence = None  # the list item ended without closing its fence
+            else:
+                marks.append(True)
+                match = _FENCE_CLOSE_RE.match(line)
+                if (
+                    match
+                    and match.group(2)[0] == fence[0]
+                    and len(match.group(2)) >= fence[1]
+                    and len(match.group(1)) <= column + 3
+                ):
+                    fence = None
+                continue
+        opener = None if in_comment else _fence_opener(line)
+        if opener is not None:
+            fence = opener
+            marks.append(True)
             continue
-        marks.append(True)
-        match = _FENCE_CLOSE_RE.match(line)
-        if match and match.group(1)[0] == fence[0] and len(match.group(1)) >= fence[1]:
-            fence = None
+        marks.append(False)
+        position = 0
+        while True:
+            token = "-->" if in_comment else "<!--"
+            found = line.find(token, position)
+            if found < 0:
+                break
+            in_comment = not in_comment
+            position = found + len(token)
     return marks
 
 

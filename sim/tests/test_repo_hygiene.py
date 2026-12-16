@@ -208,6 +208,17 @@ class JsonFileTests(unittest.TestCase):
             self.assertIn("signoff/block-manifest.json: not valid JSON: ", problems[0])
 
 
+LISTED_FENCES = (
+    ("bullet", "- ```markdown\n  ## Status\n  ```\n\n"),
+    ("ordered", "1. ```markdown\n   ## Status\n   ```\n\n"),
+    ("nested", "- - ~~~\n    ## Status\n    ~~~\n\n"),
+)
+NOT_FENCES = (
+    ("inline code span", "```sample```"),
+    ("fence in html comment", "<!--\n```markdown\n-->"),
+)
+
+
 class ReadmeStatusTests(unittest.TestCase):
     def test_committed_readme_conforms(self):
         text = (REPO / "README.md").read_text(encoding="utf-8")
@@ -313,6 +324,24 @@ class ReadmeStatusTests(unittest.TestCase):
         self.assertEqual(C.check_readme_status(readme(after=quoted)), [])
         duplicated = readme(after=f"{C.AREA_KEY} {C.AREA_UNMEASURED}\n\n" + quoted)
         self.assertEqual(C.check_readme_status(duplicated), [one_line_problem(C.AREA_KEY, 2)])
+
+    def test_list_item_fence_is_recognised_as_a_fence(self):
+        for name, example in LISTED_FENCES:
+            self.assertEqual(C.check_readme_status(example + readme()), [], name)
+            self.assertEqual(C.check_readme_status(readme() + example), [], name)
+            self.assertEqual(C.check_readme_status(example), [NO_STATUS.format(0)], name)
+
+    def test_unfenced_lookalikes_do_not_open_a_fence(self):
+        for name, lookalike in NOT_FENCES:
+            self.assertEqual(C.check_readme_status(lookalike + readme()), [], name)
+            duplicated = readme(after=f"{lookalike}\n{C.STAGE_KEY} silicon\n")
+            self.assertEqual(
+                C.check_readme_status(duplicated), [one_line_problem(C.STAGE_KEY, 2)], name
+            )
+
+    def test_list_fence_ends_with_its_list_item(self):
+        unclosed = "- ```markdown\n  ## Status\n\nNext paragraph.\n\n"
+        self.assertEqual(C.check_readme_status(unclosed + readme()), [])
 
     def test_key_must_begin_exactly_one_rendered_line(self):
         note = f"<!--\n    {C.STAGE_KEY} exactly one token, from the ladder\n"
