@@ -405,7 +405,7 @@ the depth of the public 1 µs immunity target.
 | Row 3 | Cap hysteresis at 150 mV. Derived falling range 0.77–1.01 V. Require the receiver to tolerate the actual falling rail until valid low. | 150 mV exceeds the TPS3840 maximum of 125 mV. At the lowest falling trip, deep-fault qualification begins at 0.72 V. |
 | Row 4 | Reject fast-return dips with bottom ≥ 0.60 V, hold ≤ 1 µs, both 10–90 % edges ≤ 100 ns. Assert within 3 µs of continuous 50 mV overdrive. Valid low ≤ 0.20 V from 0.4 V in the asserted state. Hold 1 µs–1 ms after the rising crossing before release. | Different prior states and measured dwell give distinct requirements for a short pulse, sustained fault and subsequent recovery. |
 | Row 5 | Through-origin nominal PTAT transfer. Choose one code at 27 °C, 1.20 V per die. Trim range ≥ ±10 %, quantisation ≤ 0.25 °C, slope ≥ 1 mV/K, headroom 0.10 V. | The error budget retains additive offset after gain trim, including both temperature extremes (§4a). |
-| Row 6 | Average settled current over complete clock sequences with 1 % convergence. Record nominal and all 81 points. Corner extension ≤ 10 µA remains proposed. | A single sample depends on clock phase. Only the nominal ceiling is a binding target. |
+| Row 6 | Average settled current over complete clock sequences with 1 % convergence. Record nominal and all 81 points. Corner extension ≤ 10 µA remains proposed. | A single sample depends on clock phase. Row 6 is proposed in full, nominal ceiling included. |
 | Row 8 | Dead margin ≤ 15 µm, largest empty fraction ≤ 0.30, utilization floor deferred, stretch ≥ 0.35. | AREA-EFF worked values and analog typical range. |
 | Spec §3 | Five rates span four decades, including 0.012 V/µs at 100 µs. Check generated slopes. Fast-return and ramp-recovery dips record dwell below trip and at overdrive. P1–P4 on N ≥ 100 draws per waveform at **each of 81 points**. P4 bias tolerance ±5 % at 1 ms. | `CLAUDE.md` requires mismatch startup across the full PVT grid. |
 | Spec §§4–5 | For scalar trip, hysteresis and temperature statistics, N ≥ 300 per point over the full grid. Check filter timing limits with N ≥ 100 per point. Select binding points from the measured lower and upper 3σ limits. Independently bound PNP mismatch for temperature error. | A nominal extremum need not maximize mismatch spread. A missing PNP mismatch model cannot establish the error budget. |
@@ -413,12 +413,18 @@ the depth of the public 1 µs immunity target.
 
 ## 10. Consequences, and what this record does not settle
 
-**Why set design targets before block measurements?** SKY130 DR-003 ratified
-only operating temperature and supply while holding its performance rows for
-local characterization. SG13G2 issue #1 asks for acceptance bounds and test
-conditions before the schematic, simulation and layout work tracked in #4.
-The eight rows therefore set the criteria those implementations must meet.
-The only committed Iq ceiling is at nominal, the PNP contribution holds open
+**Why ratify only part of the spec before block measurements?** SKY130
+DR-003 ratified only operating temperature and supply while holding its
+performance rows for local characterization. The operator's ruling on this
+pull request adopts that precedent. SG13G2 issue #1 asks for acceptance
+bounds and test conditions before the schematic, simulation and layout work
+tracked in #4, but the performance and area numbers (rows 2–8) have no
+block-level evidence yet: no sized netlist, bench, Monte Carlo or layout
+exists. Row 1 and the §1, §3, §4, §5 conditions are ratified now, so the
+verification issues have a fixed supply, stimulus and grid to build
+against. Rows 2–8 stay proposed targets under review until block evidence
+exists and a later decision record ratifies them.
+The only proposed Iq ceiling committed here is at nominal, the PNP contribution holds open
 the accuracy verdict, and the utilization floor awaits the first layout.
 The first physical record must link the same GDS and netlist revisions to
 DRC, LVS, the pad-excluded bbox and the economy report. These targets carry
@@ -427,7 +433,8 @@ no claim of achieved electrical performance, area or T1 status.
 
 **Consequences.**
 
-- Design work starts against eight binding rows, none claimed as met. The
+- Design work starts against one binding row (supply) and proposed targets
+  for rows 2–8, none claimed as met. The
   first schematic issue inherits two hard requirements — offset cancellation
   in the PTAT loop, and a hold-last-state deglitch in the POR — and two
   device choices.

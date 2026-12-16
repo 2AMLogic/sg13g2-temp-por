@@ -364,7 +364,7 @@ block's first `economy-review`. **Stretch:** `utilization` ≥ 0.35 with an
   judgment layer is a required `economy-review` verdict of `pass` at every
   layout sign-off. The stretch names the low end of the analog typical range
   and becomes a bound only through [TBD-2].
-- **Row 7 governs.** A ratified `area` budget always overrides a utilization
+- **Row 7 governs.** The `area` budget of row 7 always overrides a utilization
   range when the two disagree.
 
 ---
@@ -473,6 +473,7 @@ typical MOS, so each axis is exercised on its own.
 | Axis | Values | Applies to |
 |---|---|---|
 | Temperature | −40, 27, 125 °C | Electrical rows, with 25 °C added for row 6's quoted point |
+| Temperature, curvature check | 0, 50, 85 °C (interior) | Row 5 only, at `tt` and 1.20 V per trimmed die: the signed error at each interior point is reported against the ±3 °C budget, so curvature between the grid points is measured, not assumed |
 | Supply, steady state | 1.08, 1.20, 1.32 V | Electrical rows |
 | Supply, ramp | §3 waveforms, from 0 V | Rows 2, 3, 4, and P4 |
 | Supply, dip | §3 dip grid | Row 4 |
@@ -586,9 +587,13 @@ simulation of this block.**
 
 ## 9. Change control
 
-A change to any value in the target table, to a bound in §2, or to a
-condition in §1, §3 or §4 is a spec change and needs a decision record with
-the reviews that `CLAUDE.md` requires for a spec row. A corrected
+A change to the ratified parts — row 1, or a condition in §1, §3, §4 or §5
+— is a spec change and needs a decision record with the reviews that
+`CLAUDE.md` requires for a spec row. Rows 2–8 are proposed: refining their
+numbers with block-level evidence is what they await, and is done by a
+decision record that ratifies them (EE and market review), not by amending a
+ratified row. Until then no result is scored as passing or failing a
+proposed row's number as if it were binding. A corrected
 binding-corner prediction is not a spec change. Evidence that a row is not
 met does not move the row; it is recorded, and the remedy is routed to the
 design.
