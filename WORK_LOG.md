@@ -10,10 +10,16 @@ _None yet._
 
 ## Entries
 
+### 2026-12-17
+
+- **PR #12**: Bump Repo Skills 0.29.15 -> 0.29.20
+
 ### 2026-12-16
 
 - **PR #9**: fix: README Status scan skips fenced examples; clearer area hint
 - **Issue #6** (closed): repo_hygiene: area fence rejects ASCII unit spellings; Status scan counts headings inside code fences
+- **PR #8**: feat: add SG13G2 PDK wiring, waveform graders and ideal-deck smoke run
+- **Issue #3** (closed): Bootstrap block-specific simulation and verification harness extensions
 
 ### 2026-12-15
 
