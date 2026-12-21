@@ -8,9 +8,9 @@ to `125 °C` ([`README.md`](README.md)). It is driving toward **T1
 [design-evidence-tiers checklist](https://github.com/2AMLogic/klayout-tools/blob/main/docs/design-evidence-tiers.md)
 graded `met` by `klt signoff --manifest signoff/block-manifest.json`, against a
 ratified target specification (#4, [`signoff/README.md`](signoff/README.md)).
-It is also a canary: every place the open-source flow is awkward, missing or
-wrong is filed as a generic tool issue against klayout-tools
-([`CLAUDE.md`](CLAUDE.md)).
+File flow issues with the tool that owns the problem. For gaps in
+klayout-tools, describe the tool behavior in its tracker and keep block-specific
+details here ([README](README.md#built-agent-native), [`CLAUDE.md`](CLAUDE.md)).
 
 Status as of 2026-12-21, `main` @ `a82338d`. This file orders the work. It is
 not evidence: the claim of record is
@@ -46,32 +46,40 @@ in [`spec/`](spec/README.md) once ratified, and the living T1 index is #4.
 
 ## Now
 
-- **Ratify the target spec** (#1, PR #7). The operator ruled on PR #7 for a
-  partial ratification: the supply row and the verification conditions are
-  ratified, and the performance and area rows stay proposed. The PR is approved
-  by the code reviewer and waits on the two ratification reviews at its current
-  head (see [Blocked and waiting](#blocked-and-waiting)). Everything else in
-  the T1 checklist is recorded as blocked on this (#4).
+- **Complete partial ratification** (#1, [PR #7](https://github.com/2AMLogic/sg13g2-temp-por/pull/7)).
+  If the current head clears review and merges with operator ratification,
+  row 1 (supply) and the verification conditions become binding. Rows 2–8
+  (performance and area) remain proposed. See [Blocked and waiting](#blocked-and-waiting).
+- **Choose the `klt` pin** while #1 is open. The grader version can be selected
+  independently of the spec. A committed tier verdict needs that pin because
+  it records the build that graded the manifest
+  ([`signoff/README.md`](signoff/README.md#current-verdict)).
 
 ## Next
 
-No issue is filed for any of these yet. Each follows from a file on `main`, and
-each waits on #1.
+If PR #7 merges at its current head, the following work can begin.
 
-- **Replace the placeholder grader limits** in `sim/limits.json` with the
-  ratified bounds. The file says issue #1 "replaces these numbers when its
-  decision record merges".
-- **Design sources** (T1 item 1): schematics in xschem under `design/`
-  (#4, [`README.md`](README.md#repo-layout)).
-- **Real testbenches against the design** (T1 items 5 and 9): retarget the
-  multi-rate supply-ramp, brown-out-glitch and temperature-error benches named
-  in [`CLAUDE.md` §Harness bootstrap](CLAUDE.md#harness-bootstrap), and verify
-  transient startup across slow (`100 ms`), fast (`10 µs`) and
-  brown-out-dip-and-recover waveforms over all PVT and mismatch corners. DC
-  sweeps alone do not count ([`CLAUDE.md`](CLAUDE.md)).
-- **Choose the `klt` pin.** `layout/toolchain.json` is still the bootstrap
-  starter, and a verdict of record cannot be committed until the grader is
-  pinned ([`signoff/README.md`](signoff/README.md#current-verdict)).
+- **Capture and size the schematic** (T1 item 1) in xschem under `design/`.
+  Use the binding supply row and the proposed performance targets. Simulations
+  of the sized design and measurements from layout will supply evidence for
+  later ratification of the performance and area rows. The first temperature
+  interface provides two analog outputs, `PTAT` and `CTAT`. A programmable
+  temperature trip is deferred to a separate decision record. Align the
+  README's “output/trip” wording with that interface
+  ([target spec](https://github.com/2AMLogic/sg13g2-temp-por/blob/45855b98110be1badbea7ba2f6b6bd8ea38c2ccd/spec/target-spec.md#L20-L23),
+  [DR-0001 consequences](https://github.com/2AMLogic/sg13g2-temp-por/blob/45855b98110be1badbea7ba2f6b6bd8ea38c2ccd/spec/decision-records/DR-0001-target-spec.md#L416-L441)).
+- **Port the benches to the ratified conditions** (T1 items 5 and 9). Use
+  the supply, stimuli, corner grid and mismatch coverage from the spec. Once
+  the design netlist is available, run the multi-rate supply-ramp,
+  brown-out-glitch and temperature-error benches against it. Verify transient
+  startup across slow (`100 ms`), fast (`10 µs`) and brown-out-dip-and-recover
+  waveforms over all PVT and mismatch corners
+  ([`CLAUDE.md` §Harness bootstrap](CLAUDE.md#harness-bootstrap)).
+- **Record measurements against the proposed targets.** Keep the trip,
+  hysteresis and temperature-accuracy limits in [`sim/limits.json`](sim/limits.json)
+  as smoke-test placeholders. Use a performance bound for signoff pass/fail
+  only after a later decision record ratifies that row using block evidence
+  ([target spec change control](https://github.com/2AMLogic/sg13g2-temp-por/blob/45855b98110be1badbea7ba2f6b6bd8ea38c2ccd/spec/target-spec.md#L590-L596)).
 
 ## Later
 
@@ -79,15 +87,12 @@ The remaining T1 items, in the order #4 lists them, all with no evidence today:
 
 - Layout, reproducible GDS (item 2); DRC clean (item 3); LVS clean (item 4).
 - Monte Carlo statistical evidence (item 6).
-- Post-layout RC-extracted verification (item 7).
+- Post-layout RC-extracted verification (item 7), required to reach T1.
 - Characterization report (item 8).
 - Structural power delivery: PDN, power connectivity, ERC (item 11).
 - Attested envelopes for the artifact-anchored items (1, 2, 9, 10), then a
   committed `signoff/tier-report.json` from the pinned grader
   ([`signoff/README.md`](signoff/README.md)).
-- The README status ladder continues past T1 to `extracted-verified` and
-  `silicon`; the repository does not say whether or when a tape-out is planned
-  (see [Open direction questions](#open-direction-questions)).
 
 ## Blocked and waiting
 
@@ -98,8 +103,11 @@ The remaining T1 items, in the order #4 lists them, all with no evidence today:
 - **#4** (the T1 tracker) rests on `loom:blocked` until all 11 items pass. It
   is a status index, not a deliverable. Its table still lists #2 and #3 as in
   intake; both are closed.
-- **T1 items 1 to 8 and 11** are recorded in #4 as blocked on #1.
-- **A committed tier verdict** waits on the `klt` pin (above).
+- **T1 items 1–8 and 11** depend on #1 in the
+  [tracker](https://github.com/2AMLogic/sg13g2-temp-por/issues/4). Items 5–7
+  also use the harness from #3. The tracker assigns item 9 (reproducible
+  benches) to #3 and item 10 (repo hygiene) to #2, so work on those items
+  can proceed independently of #1.
 - **#11** is an automated digest of held PRs, not a work item.
 
 ## Not planned
@@ -122,17 +130,10 @@ The remaining T1 items, in the order #4 lists them, all with no evidence today:
 
 ## Open direction questions
 
-1. Once PR #7 merges with its performance and area rows still proposed, should
-   schematic design and sizing start against those proposed rows, or wait until
-   they are ratified? And what evidence is expected to ratify them?
-2. The README describes the output as "analog/threshold" and the macro as
-   "output/trip", while PR #7 notes that `DR-0001` defers a trip output. Which
-   description holds for the first deliverable?
-3. Are the README's stretch targets (dual 1.2 V / 3.3 V rail supervision,
+1. Are the README's stretch targets (dual 1.2 V / 3.3 V rail supervision,
    `±1.5 °C`, `≤ 4 µA`, `≤ 0.02 mm²`, `≥ 80 mV` hysteresis) goals to pursue
    after the base targets are met, or reference points only?
-4. Is T1 the end goal for this block, or is it expected to climb the README
-   ladder to `extracted-verified` and `silicon`? `measurements/` says "empty
-   until tape-out", and nothing in the repository says a tape-out is planned.
-5. Which `klt` version should this repository pin, and is choosing it an agent
+2. After T1, will the block proceed to tape-out and silicon characterization?
+   [`measurements/`](measurements/README.md) is reserved for that work.
+3. Which `klt` version should this repository pin, and is choosing it an agent
    task or an operator decision?
