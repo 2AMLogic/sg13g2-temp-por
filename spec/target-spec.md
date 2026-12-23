@@ -3,11 +3,14 @@
 - **Status**: PARTIALLY RATIFIED — by
   [DR-0001](decision-records/DR-0001-target-spec.md), on the pull request
   that carries both files (operator ruling, PR #7, 2026-12-16). **Ratified:**
-  row 1 (supply), the global conditions (§1), the startup and brown-out
-  verification conditions (§3), the corner matrix (§4) and the mismatch
+  row 1 (supply) as a design input (the rail and stimulus range, with no
+  monitoring behaviour claimed), the global conditions (§1), the startup and
+  brown-out stimulus and coverage (§3), the corner matrix (§4) and the mismatch
   coverage statement (§5). **Proposed, not ratified:** rows 2–6 (performance)
   and rows 7–8 (area); their numbers are targets under review until block-level
-  evidence exists and a later decision record ratifies them.
+  evidence exists and a later decision record ratifies them. Any pass/fail
+  limit taken from a proposed row, including P1–P4 in §3 and the timing and
+  error limits quoted in §4, is proposed with that row, wherever it appears.
   No row is ratified as *met*. No schematic, testbench or layout exists as of
   this file, so no row has evidence of compliance yet; that is the work of
   the later verification issues, which measure against this table.
@@ -71,7 +74,8 @@ tagged, so a reviewer can tell a carried decision from a new proposal:
 - **[CWC]** — the worst single point of the deterministic 81-point grid.
 - **[Transient]** — every required waveform must pass the applicable P1–P4
   checks on every draw at every grid point (§3). A failed startup or a
-  spurious reset is a failure even when the scalar statistics pass.
+  spurious reset is a failure even when the scalar statistics pass. The P1–P4
+  limits are provisional (§3).
 
 A **binding corner** is where a row's hard edge is expected to be set. It is
 a prediction from the topology's generic behaviour until a `sim/` record
@@ -102,11 +106,16 @@ targets, and they do not appear in the `README.md` table.
 
 ## 2. Rows
 
-### Row 1 — `supply` (RATIFIED)
+### Row 1 — `supply` (RATIFIED as a design input)
 
 **Target:** 1.2 V nominal, monitored from 0 V to 1.32 V. **Stretch:** dual
 1.2 V / 3.3 V rail supervisor.
 
+- **What is ratified.** The supply rail and the 0 V to 1.32 V stimulus range,
+  as inputs to design and verification. No netlist or bench of this macro
+  exists, so ratifying this row is no evidence that it monitors over that
+  range. Monitoring behaviour is bounded by rows 2–4, which are proposed; the
+  `sim/` smoke decks set their own trip points and are not evidence for it.
 - The macro is supplied from, and supervises, the 1.2 V core rail. It is
   specified for every VDD in [0 V, 1.32 V]: below 1.08 V only the POR rows
   apply, because the released-state rows presuppose a valid rail.
@@ -405,15 +414,30 @@ time below the sample's falling trip, and continuous time at or below its
 
 | Waveform | Falling edge and bottom | Return to corner supply | Expected result |
 |---|---|---|---|
-| Rectangular immunity (4a) | 100 ns falling edge (10–90 %), 1 µs bottom hold at 0.60 V | 100 ns rising edge (10–90 %) | Stay high. Include the 1.20 V starting rail and repeat at each corner supply. |
-| Rectangular fault (4b) | Same edge, 3 µs and 100 µs holds at the sample's falling trip − 50 mV and at 0.60 V | Same fast rising edge | Valid low by the 4b deadline, then one timed release under 4d. |
-| Ramp recovery | Same falling edge to 0.60 V, the falling trip − 50 mV, or 0.30 V. At each bottom hold for 1, 3 and 100 µs. | Return at 12 V/s and, separately, 0.12 V/µs | Apply 4b to measured overdrive dwell. If it qualifies, reassert and then release under 4d. If VDD drops below 0.4 V, restart under 4c–4d. Otherwise apply the row 4 boundaries. |
-| Valid-low load (4c) | At cold start, pause at 0.4 V for 100 µs. Separately, from released, step to 0.4 V with the same fast falling edge and hold for 100 µs. | Resume the startup ramp or recover at 12 V/s | Check 4c at startup and by the 4b deadline on the dip, then verify one release. |
+| Rectangular immunity (4a) | 100 ns, 10 ns and 1 ns falling edge (10–90 %), 1 µs bottom hold at 0.60 V | Rising edge equal to the falling edge (10–90 %) | Stay high at every edge time. Include the 1.20 V starting rail and repeat at each corner supply. |
+| Rectangular fault (4b) | 100 ns falling edge, 3 µs and 100 µs holds at the sample's falling trip − 50 mV and at 0.60 V | 100 ns rising edge | Valid low by the 4b deadline, then one timed release under 4d. |
+| Ramp recovery | 100 ns falling edge to 0.60 V, the falling trip − 50 mV, or 0.30 V. At each bottom hold for 1, 3 and 100 µs. | Return at 12 V/s and, separately, 0.12 V/µs | Apply 4b to measured overdrive dwell. If it qualifies, reassert and then release under 4d. If VDD drops below 0.4 V, restart under 4c–4d. Otherwise apply the row 4 boundaries. |
+| Valid-low load (4c) | At cold start, pause at 0.4 V for 100 µs. Separately, from released, step to 0.4 V with a 100 ns falling edge and hold for 100 µs. | Resume the startup ramp or recover at 12 V/s | Check 4c at startup and by the 4b deadline on the dip, then verify one release. |
+
+**Edge-rate coverage [P].** A faster supply edge injects more capacitive
+current (`I = C·dV/dt`) and can disturb the latch despite a shorter dwell, so
+the rectangular immunity test runs at all three edge times. Use a transient
+time step no larger than one tenth of the edge, and record the measured edges.
+A 4a result is qualified to the tested edges: behaviour between them is
+sampled rather than bounded, and edges faster than 1 ns are not evidenced.
 
 For example, with a 0.77 V falling trip, the slow return from 0.60 V takes
 10 ms to reach the 0.72 V deep-fault boundary and 14.2 ms to reach the
 falling trip. Even a 1 µs bottom hold qualifies for 4b on that return. The
 rectangular pulse with the same bottom hold must stay released.
+
+**Ratified procedure, provisional limits.** Ratified here are the waveforms,
+the grid and draw coverage, the quantities recorded and the failure of a
+zero-current bias solution. P1–P3, the "Expected result" column above and P4's
+±5 % bias tolerance, 1 ms settling time and row 5 headroom take their limits
+from, or serve, rows that are **proposed**. Apply and record them on every
+draw, but report each as a result against a proposed target, not as a ratified
+pass or fail. The decision record that ratifies those rows ratifies the limits.
 
 **Per-waveform checks.** Run every §3 waveform at each of the 81 PVT points,
 from discharged initial conditions for each independent startup, without
@@ -480,6 +504,11 @@ typical MOS, so each axis is exercised on its own.
 
 The electrical grid has **81 points**. Rows 7–8 use the same signed-off layout.
 
+**Harness gap.** `sim/harness/corners.py` does not yet register `res_bcs`,
+`res_wcs`, `hbt_bcs` or `hbt_wcs` as tabulated (its `bcs` / `wcs` skew every
+family together), so no record can yet claim this grid
+([issue #16](https://github.com/2AMLogic/sg13g2-temp-por/issues/16)).
+
 **Scalar mismatch statistics [P].** At every grid point use the PDK's
 `<corner>_mismatch` sections and enable `mm_ok = 1` on devices that support
 it. For rows 2, 3 and 5 collect N ≥ 300 draws **per point**, including each
@@ -512,7 +541,7 @@ about the evidence, not about the silicon.
 | `sg13_lv_nmos`, `sg13_lv_pmos` | Per instance, scaled 1/√(m·L·W): `delvto` 3.9 and 2.2 mV·µm, `factuo` 0.5 % and 0.33 %·µm, `dw` 4 nm, `dl` 2 nm | Usable | Amplifier, mirror and comparator mismatch are evidenced by Monte Carlo |
 | `rppd` | Sheet resistance 1.5 %·µm plus width and length terms; the process spec's matching coefficient (15 nm) is the same number | Usable, with a known deviation: at this release the draw is `gauss(1, 1, s)`, whose mean is 1, so a `_mismatch` section raises R slightly even with the spread off. Fixed upstream after the pinned release | Records from a `_mismatch` section cite the deviation; plain sections are unaffected |
 | `cap_cmim` | Area law, 1 %·µm | Usable | Filter timing rows |
-| `npn13G2` | One term, `agauss(1, 0.1, s)`, on the VBIC area: a 10 % 1σ spread of every current with no emitter-multiplicity scaling | Not a Pelgrom model | A Monte Carlo verdict that depends on it is pessimistic and does not scale with area; it must say so |
+| `npn13G2` | One term, `agauss(1, 0.1, s)`, on the VBIC area: a 10 % 1σ spread of every current with no emitter-multiplicity scaling | Not a Pelgrom model | It does not scale with area, and no matched-device data shows whether it over- or understates silicon; a Monte Carlo verdict that depends on it must say so |
 | `pnpMPA` | **None** — the mismatch deck carries the nominal subcircuit unchanged | Gap | The PDK supplies no local sensing-pair mismatch term: [TBD-1] |
 
 **Closing the PNP gap.** Independently bound local pair mismatch using
@@ -588,7 +617,7 @@ simulation of this block.**
 ## 9. Change control
 
 A change to the ratified parts — row 1, or a condition in §1, §3, §4 or §5
-— is a spec change and needs a decision record with the reviews that
+other than a limit taken from a proposed row — is a spec change and needs a decision record with the reviews that
 `CLAUDE.md` requires for a spec row. Rows 2–8 are proposed: refining their
 numbers with block-level evidence is what they await, and is done by a
 decision record that ratifies them (EE and market review), not by amending a

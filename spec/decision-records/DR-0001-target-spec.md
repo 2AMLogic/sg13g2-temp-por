@@ -1,7 +1,8 @@
 # DR-0001: Target specification — rail, junction devices, architecture, and the evidence behind each bound
 
-- **Status**: PARTIALLY RATIFIED — row 1 (supply) and the §1, §3, §4, §5
-  conditions of the target spec are ratified; rows 2–8 stay **proposed**
+- **Status**: PARTIALLY RATIFIED — row 1 (supply, as a design input) and the
+  §1, §3, §4, §5 conditions of the target spec are ratified, excluding any
+  pass/fail limit taken from a proposed row; rows 2–8 stay **proposed**
   (operator ruling on PR #7, 2026-12-16: partial ratification). Set in this
   pull request's head before review was requested, per `CLAUDE.md`. The ratification act is the EE and market
   review recorded on that head, the operator's ratification, and the merge
@@ -407,7 +408,7 @@ the depth of the public 1 µs immunity target.
 | Row 5 | Through-origin nominal PTAT transfer. Choose one code at 27 °C, 1.20 V per die. Trim range ≥ ±10 %, quantisation ≤ 0.25 °C, slope ≥ 1 mV/K, headroom 0.10 V. | The error budget retains additive offset after gain trim, including both temperature extremes (§4a). |
 | Row 6 | Average settled current over complete clock sequences with 1 % convergence. Record nominal and all 81 points. Corner extension ≤ 10 µA remains proposed. | A single sample depends on clock phase. Row 6 is proposed in full, nominal ceiling included. |
 | Row 8 | Dead margin ≤ 15 µm, largest empty fraction ≤ 0.30, utilization floor deferred, stretch ≥ 0.35. | AREA-EFF worked values and analog typical range. |
-| Spec §3 | Five rates span four decades, including 0.012 V/µs at 100 µs. Check generated slopes. Fast-return and ramp-recovery dips record dwell below trip and at overdrive. P1–P4 on N ≥ 100 draws per waveform at **each of 81 points**. P4 bias tolerance ±5 % at 1 ms. | `CLAUDE.md` requires mismatch startup across the full PVT grid. |
+| Spec §3 | Five rates span four decades, including 0.012 V/µs at 100 µs. Check generated slopes. Fast-return and ramp-recovery dips record dwell below trip and at overdrive. P1–P4 on N ≥ 100 draws per waveform at **each of 81 points**. P4 bias tolerance ±5 % at 1 ms. Rectangular immunity at 100 ns, 10 ns and 1 ns edges. P1–P4 limits stay proposed with the rows they score; a zero-current bias solution fails regardless. | `CLAUDE.md` requires mismatch startup across the full PVT grid. A faster edge injects more capacitive current. |
 | Spec §§4–5 | For scalar trip, hysteresis and temperature statistics, N ≥ 300 per point over the full grid. Check filter timing limits with N ≥ 100 per point. Select binding points from the measured lower and upper 3σ limits. Independently bound PNP mismatch for temperature error. | A nominal extremum need not maximize mismatch spread. A missing PNP mismatch model cannot establish the error budget. |
 | §§3a–3b | `pnpMPA` senses, `npn13G2` references. | Device evidence in §3. |
 
@@ -422,7 +423,9 @@ tracked in #4, but the performance and area numbers (rows 2–8) have no
 block-level evidence yet: no sized netlist, bench, Monte Carlo or layout
 exists. Row 1 and the §1, §3, §4, §5 conditions are ratified now, so the
 verification issues have a fixed supply, stimulus and grid to build
-against. Rows 2–8 stay proposed targets under review until block evidence
+against. Row 1 is ratified as a design input, not as evidenced monitoring
+behaviour, and pass/fail limits that come from rows 2–8 (P1–P4 included)
+stay proposed with them. Rows 2–8 stay proposed targets under review until block evidence
 exists and a later decision record ratifies them.
 The only proposed Iq ceiling committed here is at nominal, the PNP contribution holds open
 the accuracy verdict, and the utilization floor awaits the first layout.

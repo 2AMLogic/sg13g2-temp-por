@@ -50,7 +50,8 @@ using IHP SG13G2, not just this repo.
 
 ## Target specification (PARTIALLY RATIFIED, see DR-0001)
 
-Row 1 (supply) and the verification conditions are ratified. Rows 2–8 are
+Row 1 (supply, as a design input) and the verification stimulus and grid are
+ratified. Rows 2–8, and the pass limits taken from them, are
 **proposed** targets pending block-level evidence; none is claimed as met.
 
 | Parameter | Target | Stretch |
