@@ -7,12 +7,12 @@ The body below is a snapshot of GitHub label state as of the last merged docs-ma
 <!-- Maintained automatically by the Guide triage agent. Manual edits are fine but may be overwritten. -->
 
 <!-- guide:plan-body:start -->
-_Generated: 2026-12-17T18:28:57Z (snapshot; compare against live labels)_
+_Generated: 2026-12-24T09:45:37Z (snapshot; compare against live labels)_
 ## Operator Attention: Merge-Risk-Hold Pileup
 
 Judge-approved PRs under a hold (`loom:blocked` or `loom:operator`) — a human merge decision, or the prerequisite shown, is missing.
 
-- **#7**: docs: add target spec and ratifying decision record DR-0001 *(held: ratification keys absent at 45855b98110be1badbea7ba2f6b6bd8ea38c2ccd; 2am/ratification not green)*
+- **#7**: docs: add target spec and ratifying decision record DR-0001 *(held: champion ratification hold)*
 
 ## Very Important
 
@@ -54,7 +54,7 @@ _None._
 
 PRs that passed review (`loom:pr`); unmarked PRs are queued for Champion auto-merge, PRs marked `*(held …)*` are not (the hold decides).
 
-- **#7**: docs: add target spec and ratifying decision record DR-0001 — closes #1 *(held: ratification keys absent at 45855b98110be1badbea7ba2f6b6bd8ea38c2ccd; 2am/ratification not green)*
+- **#7**: docs: add target spec and ratifying decision record DR-0001 — closes #1 *(held: champion ratification hold)*
 
 ## Proposed
 
@@ -79,7 +79,7 @@ _None._
 | Important | 1 |
 | Ready (`loom:issue`, net of holds/building/open-linked-PRs) | 0 |
 | In Progress (`loom:building`) | 1 |
-| Held, no other bucket | 2 |
+| Held, no other bucket | 3 |
 | PRs awaiting review | 0 |
 | Approved PRs awaiting merge | 1 |
 | Curated | 1 |
