@@ -59,7 +59,7 @@ EXTENSION POINT -- ``sim/pdk.json`` (block-authored, not part of this core):
     }
 
 Every configured library and OSDI module must exist for a candidate
-directory to count as the variant (:func:`_is_valid_variant_dir`), so a
+directory to count as the variant (:func:`_missing_files`), so a
 half-installed PDK is refused at resolution, the first missing file named,
 rather than at the first simulation. Keys starting with ``_`` are
 commentary; any other unknown key is a :class:`PdkConfigError` (a
@@ -198,15 +198,6 @@ class Pdk:
                 return text.splitlines()[0].strip()
         return "unknown"
 
-    def required_files(self) -> list[Path]:
-        """Every file the config says a complete install must contain: the
-        default model library, each family library and each OSDI module."""
-        files = [self.model_lib]
-        files += [self.path / rel for fam, rel in sorted(self.family_libs_rel.items())
-                  if rel != self.model_lib_rel]
-        files += list(self.osdi_modules)
-        return files
-
     def provenance(self) -> dict:
         return {
             "name": self.name,
@@ -305,11 +296,6 @@ def _missing_files(config: dict, path: Path) -> list[str]:
         if rel not in missing and not (path / rel).is_file():
             missing.append(rel)
     return missing
-
-
-def _is_valid_variant_dir(path: Path, config: dict) -> bool:
-    """Does ``path`` carry every library and OSDI module the config names?"""
-    return not _missing_files(config, path)
 
 
 def _make_pdk(config: dict, path: Path, variant: str, source: str) -> Pdk:

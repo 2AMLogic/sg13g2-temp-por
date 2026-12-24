@@ -150,7 +150,6 @@ class PdkResolutionTests(unittest.TestCase):
         self.assertEqual([m.name for m in found.osdi_modules],
                          [Path(rel).name for rel in REPO_CONFIG["osdi"]])
         self.assertEqual(found.provenance()["family_libs"], FAMILY_LIBS)
-        self.assertEqual(len(found.required_files()), 9)
 
     def test_pdk_root_and_env_override(self):
         self.write_config(search_roots=[])
@@ -172,6 +171,14 @@ class PdkResolutionTests(unittest.TestCase):
         with mock.patch.dict(os.environ, {"SG13G2_PDK_PATH": str(self.variant)}):
             with self.assertRaisesRegex(PdkNotFound, "not a complete sg13g2 variant"):
                 pdk_mod.find_pdk(self.sim)
+
+    def test_missing_family_library_is_refused_naming_it(self):
+        (self.variant / FAMILY_LIBS["hbt"]).unlink()
+        self.write_config(search_roots=[str(self.pdk_root)])
+        with self.assertRaises(PdkNotFound) as ctx:
+            pdk_mod.find_pdk(self.sim)
+        self.assertIn(FAMILY_LIBS["hbt"], str(ctx.exception))
+        self.assertIn("found, but missing", str(ctx.exception))
 
     def test_config_errors(self):
         (self.sim / "pdk.json").write_text("{not json")
