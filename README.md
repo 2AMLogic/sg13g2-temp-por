@@ -51,12 +51,12 @@ using IHP SG13G2, not just this repo.
 ## Target specification (PARTIALLY RATIFIED, see DR-0001)
 
 Row 1 (supply, as a design input) and the verification stimulus and grid are
-ratified. Rows 2–8, and the pass limits taken from them, are
-**proposed** targets pending block-level evidence; none is claimed as met.
+ratified. The junction-device choice, rows 2–8, and the pass limits taken from
+them, are **proposed** targets pending block-level evidence; none is claimed as met.
 
 | Parameter | Target | Stretch |
 |---|---|---|
-| Supply (`VDD`, `sg13_lv` / `sg13_hv` option settled in DR-0001) | 1.2 V nominal (monitored from 0 V to 1.32 V) | Dual 1.2 V / 3.3 V rail supervisor |
+| Supply (`VDD`, `sg13_lv` / `sg13_hv` option settled in DR-0001) | 1.2 V nominal (0 V to 1.32 V design and stimulus range; monitoring over it not yet evidenced) | Dual 1.2 V / 3.3 V rail supervisor |
 | Rising trip threshold (`V_POR,rise`) | 0.92 V – 1.06 V across all PVT corners and ramp rates (`10 µs` to `100 ms`) | — |
 | Hysteresis (`V_POR,rise - V_POR,fall`) | ≥ 50 mV (glitch-free across slow ramps, zero false chatter) | ≥ 80 mV |
 | Minimum reset hold / glitch rejection | After release, rejects rectangular dips with bottom ≥ 0.60 V and width ≤ 1 µs (both edges ≤ 100 ns, 10–90 %). Asserted `RST_N` is valid down to `VDD = 0.4 V` | — |

@@ -2,7 +2,8 @@
 
 - **Status**: PARTIALLY RATIFIED — row 1 (supply, as a design input) and the
   §1, §3, §4, §5 conditions of the target spec are ratified, excluding any
-  pass/fail limit taken from a proposed row; rows 2–8 stay **proposed**
+  pass/fail limit taken from a proposed row; the junction-device selection
+  (§3) and rows 2–8 stay **proposed**
   (operator ruling on PR #7, 2026-12-16: partial ratification). Set in this
   pull request's head before review was requested, per `CLAUDE.md`. The ratification act is the EE and market
   review recorded on that head, the operator's ratification, and the merge
@@ -74,7 +75,10 @@ the falling-rail envelope in spec row 3, including an ignored 0.60 V pulse
 and a deep dip during the 3 µs assertion delay. The integrator must provide
 independent protection if its receiver cannot tolerate that envelope.
 
-## 3. Decision 2 — two junction devices, one per job
+## 3. Decision 2 (proposed) — two junction devices, one per job
+
+**This selection is proposed, not ratified.** It is ratified with rows 2–5,
+once block evidence or in-range device data supports it.
 
 The process ships two bipolar devices. This record chooses a different one
 for each of the block's two functions, because each function is limited by a
@@ -87,6 +91,8 @@ different property of its junction.
 - `sg13g2_hbt_mod.lib`, `npn13G2` header: "Meas. Temperature (TEMP): 27 grd
   C", and "Valid range for model … vbe: (0.65 – 0.96) V". The header's
   forward-Gummel fit range is wider (0.3 – 1.04 V) but still at one
+  temperature. The same validity block also states "Temp: -40°C - +125°C", so
+  the card claims the temperature range while recording a single measurement
   temperature.
 - `pnpMPA` header in the same file: "DC Measurements at T=27C, T=-40C and
   T=125C (2013), 2022 only T=27C", "DUT: diode_pp=pnpMPA". No validity
@@ -98,7 +104,9 @@ For a temperature sensor the junction's voltage **is** the signal, so the
 device whose temperature behaviour was measured over the range is the right
 one. The probe in §8 adds the decisive number: at +125 °C every `npn13G2`
 operating point a 10 µA budget allows falls below the card's own stated
-validity window (0.44 – 0.61 V against a 0.65 V floor).
+validity window (0.44 – 0.61 V against a 0.65 V floor). The same shortfall
+applies to the `npn13G2` POR reference of §3b. It is left open there, not
+resolved, which is one reason the selection stays proposed.
 
 **Costs, stated rather than hidden.** `pnpMPA` has a forward current gain of
 1.10 (`bf = 1.10·sgp_mpa_bf`), so in diode connection its base current is
@@ -408,9 +416,9 @@ the depth of the public 1 µs immunity target.
 | Row 5 | Through-origin nominal PTAT transfer. Choose one code at 27 °C, 1.20 V per die. Trim range ≥ ±10 %, quantisation ≤ 0.25 °C, slope ≥ 1 mV/K, headroom 0.10 V. | The error budget retains additive offset after gain trim, including both temperature extremes (§4a). |
 | Row 6 | Average settled current over complete clock sequences with 1 % convergence. Record nominal and all 81 points. Corner extension ≤ 10 µA remains proposed. | A single sample depends on clock phase. Row 6 is proposed in full, nominal ceiling included. |
 | Row 8 | Dead margin ≤ 15 µm, largest empty fraction ≤ 0.30, utilization floor deferred, stretch ≥ 0.35. | AREA-EFF worked values and analog typical range. |
-| Spec §3 | Five rates span four decades, including 0.012 V/µs at 100 µs. Check generated slopes. Fast-return and ramp-recovery dips record dwell below trip and at overdrive. P1–P4 on N ≥ 100 draws per waveform at **each of 81 points**. P4 bias tolerance ±5 % at 1 ms. Rectangular immunity at 100 ns, 10 ns and 1 ns edges. P1–P4 limits stay proposed with the rows they score; a zero-current bias solution fails regardless. | `CLAUDE.md` requires mismatch startup across the full PVT grid. A faster edge injects more capacitive current. |
-| Spec §§4–5 | For scalar trip, hysteresis and temperature statistics, N ≥ 300 per point over the full grid. Check filter timing limits with N ≥ 100 per point. Select binding points from the measured lower and upper 3σ limits. Independently bound PNP mismatch for temperature error. | A nominal extremum need not maximize mismatch spread. A missing PNP mismatch model cannot establish the error budget. |
-| §§3a–3b | `pnpMPA` senses, `npn13G2` references. | Device evidence in §3. |
+| Spec §3 | Five rates span four decades, including 0.012 V/µs at 100 µs. Check generated slopes. Fast-return and ramp-recovery dips record dwell below trip and at overdrive. P1–P4 on every mismatch draw at **each of 81 points**: N ≥ 10 per waveform, N ≥ 100 at promoted points. P4 bias tolerance ±5 % at 1 ms. Rectangular immunity scored at 100 ns and 10 ns edges; 1 ns is an unscored stress point. Fine time step (≤ edge/10) only inside the dip window. P1–P4 limits stay proposed with the rows they score; a zero-current bias solution fails on scored waveforms regardless. | `CLAUDE.md` requires mismatch startup across the full PVT grid. A faster edge injects more capacitive current, but a 1 ns edge from an ideal 0 Ω source cannot be told from a stimulus artifact. |
+| Spec §§4–5 | Staged coverage ladder: deterministic over all 81 points; a mismatch screen at all 81 (N ≥ 30 for scalar metrics); full depth (N ≥ 300 for trip, hysteresis and temperature, N ≥ 100 for filter timing) at points promoted from the screen. Time the benches and record the compute budget before launch. Independently bound PNP mismatch for temperature error. | N ≥ 300 at all 81 points and five rates is not runnable. Screening every point keeps a nominal extremum from hiding a larger mismatch spread, at weaker confidence for unpromoted points (spec §4). A missing PNP mismatch model cannot establish the error budget. |
+| §§3a–3b | `pnpMPA` senses, `npn13G2` references. Proposed with rows 2–5. | Device evidence in §3; no in-range data for `npn13G2` at +125 °C. |
 
 ## 10. Consequences, and what this record does not settle
 
@@ -440,7 +448,7 @@ no claim of achieved electrical performance, area or T1 status.
   for rows 2–8, none claimed as met. The
   first schematic issue inherits two hard requirements — offset cancellation
   in the PTAT loop, and a hold-last-state deglitch in the POR — and two
-  device choices.
+  proposed device choices.
 - The verification issues inherit a fixed stimulus taxonomy (spec §3) and
   grid (spec §4), so the sibling benches can be ported without redefining
   either.
@@ -452,6 +460,8 @@ no claim of achieved electrical performance, area or T1 status.
 
 **Not settled here.**
 
+- The junction-device selection of §3, proposed until in-range data or block
+  evidence supports it.
 - [TBD-1] a mismatch model for `pnpMPA`. Row 5's 3σ verdict is conditional
   until a record ratifies one.
 - [TBD-2] the utilization floor of row 8.

@@ -6,7 +6,8 @@
   row 1 (supply) as a design input (the rail and stimulus range, with no
   monitoring behaviour claimed), the global conditions (§1), the startup and
   brown-out stimulus and coverage (§3), the corner matrix (§4) and the mismatch
-  coverage statement (§5). **Proposed, not ratified:** rows 2–6 (performance)
+  coverage statement (§5). **Proposed, not ratified:** the junction-device
+  selection (DR-0001 §3, named in §1 `flavor`), rows 2–6 (performance)
   and rows 7–8 (area); their numbers are targets under review until block-level
   evidence exists and a later decision record ratifies them. Any pass/fail
   limit taken from a proposed row, including P1–P4 in §3 and the timing and
@@ -36,7 +37,7 @@ pass.
 
 ## Target table
 
-Row status: row 1 **RATIFIED**; rows 2–8 **PROPOSED** (see Status above).
+Row status: row 1 **RATIFIED** as a design input; rows 2–8 **PROPOSED** (see Status above).
 
 This table is the one [`README.md`](../README.md) reproduces row for row.
 Every cell below is identical to its `README.md` counterpart; edit both
@@ -44,7 +45,7 @@ together.
 
 | Parameter | Target | Stretch |
 |---|---|---|
-| Supply (`VDD`, `sg13_lv` / `sg13_hv` option settled in DR-0001) | 1.2 V nominal (monitored from 0 V to 1.32 V) | Dual 1.2 V / 3.3 V rail supervisor |
+| Supply (`VDD`, `sg13_lv` / `sg13_hv` option settled in DR-0001) | 1.2 V nominal (0 V to 1.32 V design and stimulus range; monitoring over it not yet evidenced) | Dual 1.2 V / 3.3 V rail supervisor |
 | Rising trip threshold (`V_POR,rise`) | 0.92 V – 1.06 V across all PVT corners and ramp rates (`10 µs` to `100 ms`) | — |
 | Hysteresis (`V_POR,rise - V_POR,fall`) | ≥ 50 mV (glitch-free across slow ramps, zero false chatter) | ≥ 80 mV |
 | Minimum reset hold / glitch rejection | After release, rejects rectangular dips with bottom ≥ 0.60 V and width ≤ 1 µs (both edges ≤ 100 ns, 10–90 %). Asserted `RST_N` is valid down to `VDD = 0.4 V` | — |
@@ -72,7 +73,7 @@ tagged, so a reviewer can tell a carried decision from a new proposal:
   found across the grid (§4). A deterministic extremum alone cannot identify
   the corner with the largest mismatch spread.
 - **[CWC]** — the worst single point of the deterministic 81-point grid.
-- **[Transient]** — every required waveform must pass the applicable P1–P4
+- **[Transient]** — every scored waveform (all but the 1 ns stress point) must pass the applicable P1–P4
   checks on every draw at every grid point (§3). A failed startup or a
   spurious reset is a failure even when the scalar statistics pass. The P1–P4
   limits are provisional (§3).
@@ -94,9 +95,9 @@ targets, and they do not appear in the `README.md` table.
 
 | ID | Condition | Value | Notes |
 |---|---|---|---|
-| `supply-range` | Operating supply, steady state | **1.08 – 1.32 V** (1.2 V ± 10 %) | Every row except the POR rows is specified only in this window. The POR rows are specified from 0 V, per row 1. [DR-1] |
+| `supply-range` | Operating supply, steady state | **1.08 – 1.32 V** (1.2 V ± 10 %) | Every row except the POR rows is specified only in this window. The POR rows are exercised from 0 V, per row 1; pin requirements start at 0.4 V (row 4). [DR-1] |
 | `temp-range` | Operating temperature | **−40 … +125 °C** | Simulated die temperature; the axis every accuracy row is judged across. The PDK models are characterised over exactly this range. |
-| `flavor` | Device flavors | **LV core only**: `sg13_lv_nmos`, `sg13_lv_pmos`, `rppd`, `cap_cmim`, and the two junction devices DR-0001 selects | No `sg13_hv` device in the target variant. [DR-1] |
+| `flavor` | Device flavors | **LV core only**: `sg13_lv_nmos`, `sg13_lv_pmos`, `rppd`, `cap_cmim`, and two junction devices (DR-0001's selection is **proposed**) | No `sg13_hv` device in the target variant. LV-only is ratified [DR-1]; which junction device does which job is not. |
 | `pinout` | Interface | `VDD`, `VSS`, `RST_N`, `PTAT`, `CTAT` (5 pins) | No clock, trim or programming pin. [DR-1] |
 | `clock` | Clocking | **Zero external clock** | Every row holds with nothing but the five pins connected. Any internal clock is generated on die. |
 | `corner-grid` | PVT grid for every recorded claim | **9 process corners × 3 temperatures × 3 supplies = 81 points** | Defined in §4. [DR-1] |
@@ -108,8 +109,8 @@ targets, and they do not appear in the `README.md` table.
 
 ### Row 1 — `supply` (RATIFIED as a design input)
 
-**Target:** 1.2 V nominal, monitored from 0 V to 1.32 V. **Stretch:** dual
-1.2 V / 3.3 V rail supervisor.
+**Target:** 1.2 V nominal, 0 V to 1.32 V design and stimulus range. **Stretch:**
+dual 1.2 V / 3.3 V rail supervisor.
 
 - **What is ratified.** The supply rail and the 0 V to 1.32 V stimulus range,
   as inputs to design and verification. No netlist or bench of this macro
@@ -414,17 +415,32 @@ time below the sample's falling trip, and continuous time at or below its
 
 | Waveform | Falling edge and bottom | Return to corner supply | Expected result |
 |---|---|---|---|
-| Rectangular immunity (4a) | 100 ns, 10 ns and 1 ns falling edge (10–90 %), 1 µs bottom hold at 0.60 V | Rising edge equal to the falling edge (10–90 %) | Stay high at every edge time. Include the 1.20 V starting rail and repeat at each corner supply. |
+| Rectangular immunity (4a) | 100 ns and 10 ns falling edge (10–90 %), 1 µs bottom hold at 0.60 V; 1 ns as an unscored stress point | Rising edge equal to the falling edge (10–90 %) | Stay high at 100 ns and 10 ns; record the response at 1 ns. Include the 1.20 V starting rail and repeat at each corner supply. |
 | Rectangular fault (4b) | 100 ns falling edge, 3 µs and 100 µs holds at the sample's falling trip − 50 mV and at 0.60 V | 100 ns rising edge | Valid low by the 4b deadline, then one timed release under 4d. |
 | Ramp recovery | 100 ns falling edge to 0.60 V, the falling trip − 50 mV, or 0.30 V. At each bottom hold for 1, 3 and 100 µs. | Return at 12 V/s and, separately, 0.12 V/µs | Apply 4b to measured overdrive dwell. If it qualifies, reassert and then release under 4d. If VDD drops below 0.4 V, restart under 4c–4d. Otherwise apply the row 4 boundaries. |
 | Valid-low load (4c) | At cold start, pause at 0.4 V for 100 µs. Separately, from released, step to 0.4 V with a 100 ns falling edge and hold for 100 µs. | Resume the startup ramp or recover at 12 V/s | Check 4c at startup and by the 4b deadline on the dip, then verify one release. |
 
 **Edge-rate coverage [P].** A faster supply edge injects more capacitive
 current (`I = C·dV/dt`) and can disturb the latch despite a shorter dwell, so
-the rectangular immunity test runs at all three edge times. Use a transient
-time step no larger than one tenth of the edge, and record the measured edges.
-A 4a result is qualified to the tested edges: behaviour between them is
-sampled rather than bounded, and edges faster than 1 ns are not evidenced.
+the rectangular immunity test runs at all three edge times and records the
+measured edges. A 4a result is qualified to the scored 100 ns and 10 ns edges:
+behaviour between them is sampled rather than bounded, and edges faster than
+10 ns are not evidenced.
+
+**The 1 ns edge is a stress point, outside pass/fail [P].** It is about
+0.5 V/ns at the pin, driven by the §1 ideal 0 Ω source with no decoupling or
+package model, so a disturbance there cannot be told apart from a stimulus
+artifact. Run it and report the outputs; no P1–P4 pass or fail is taken from
+it. Scoring it needs a stated source and package model, through a decision
+record. The row 4 target text is unchanged.
+
+**Time step [P].** The fine step applies only inside the **dip window**, from
+100 ns before the falling edge starts to 100 ns after the return edge ends:
+there, use a transient time step no larger than one tenth of that waveform's
+edge time. Outside the window, including the 2 ms hold, the simulator's
+normal step control applies. At a 1 ns edge and 1 µs hold the window is about
+1.2 µs, or about 12,000 steps; the same 0.1 ns bound over the 2 ms hold would
+be 2 × 10⁷. Record the largest step achieved inside the window.
 
 For example, with a 0.77 V falling trip, the slow return from 0.60 V takes
 10 ms to reach the 0.72 V deep-fault boundary and 14.2 ms to reach the
@@ -433,7 +449,7 @@ rectangular pulse with the same bottom hold must stay released.
 
 **Ratified procedure, provisional limits.** Ratified here are the waveforms,
 the grid and draw coverage, the quantities recorded and the failure of a
-zero-current bias solution. P1–P3, the "Expected result" column above and P4's
+zero-current bias solution on any scored waveform. P1–P3, the "Expected result" column above and P4's
 ±5 % bias tolerance, 1 ms settling time and row 5 headroom take their limits
 from, or serve, rows that are **proposed**. Apply and record them on every
 draw, but report each as a result against a proposed target, not as a ratified
@@ -442,10 +458,11 @@ pass or fail. The decision record that ratifies those rows ratifies the limits.
 **Per-waveform checks.** Run every §3 waveform at each of the 81 PVT points,
 from discharged initial conditions for each independent startup, without
 forcing the active bias solution. Run first with nominal local devices,
-then with N ≥ 100 mismatch draws **per point**, using the libraries and
-seeds in §4. Apply all applicable checks
-on **each draw**, including the intermediate ramps and brown-out recoveries.
-Save the point, seed and waveform for each failure. [P]
+then with mismatch draws **at every point**, in the two stages of §4
+"Coverage ladder": N ≥ 10 draws per waveform at each point, then N ≥ 100 at
+the promoted points, using the libraries and seeds in §4. Apply all applicable
+checks on **each draw**, including the intermediate ramps and brown-out
+recoveries. Save the point, seed and waveform for each failure. [P]
 
 - **P1 — valid low.** While startup or reasserted, check row 4c from 0.4 V
   until the permitted release edge. During a qualifying dip check its
@@ -509,26 +526,70 @@ The electrical grid has **81 points**. Rows 7–8 use the same signed-off layout
 family together), so no record can yet claim this grid
 ([issue #16](https://github.com/2AMLogic/sg13g2-temp-por/issues/16)).
 
-**Scalar mismatch statistics [P].** At every grid point use the PDK's
-`<corner>_mismatch` sections and enable `mm_ok = 1` on devices that support
-it. For rows 2, 3 and 5 collect N ≥ 300 draws **per point**, including each
-specified ramp rate for the rising trip. Keep die identities paired across
-measurements (rows 3 and 5). Commit the seeds and a mismatch-off control
-showing zero spread. For each metric report the points that minimize
-`mean − 3σ` and maximize `mean + 3σ`, with their means, spreads and bounds.
-These are the measured binding points. Selecting on deterministic extrema
-and nominal-process temperatures alone can miss a larger spread elsewhere.
-A scalar pass needs both statistical extremes inside the bound, with the
-sensing-junction contribution included for row 5 (§5).
+**Scalar mismatch statistics [P].** Use the PDK's `<corner>_mismatch` sections
+and enable `mm_ok = 1` on devices that support it. Sample rows 2, 3 and 5 at
+every grid point and promote points to full depth by the ladder below. Keep die
+identities paired across measurements (rows 3 and 5). Commit the seeds and a
+mismatch-off control showing zero spread. For each metric report the points
+that minimize `mean − 3σ` and maximize `mean + 3σ`, with their means, spreads,
+bounds and N. These are the measured binding points. Selecting on
+deterministic extrema and nominal-process temperatures alone can miss a larger
+spread elsewhere. A scalar pass needs both statistical extremes inside the
+bound, with the sensing-junction contribution included for row 5 (§5).
 
-For the row 4 filter, use N ≥ 100 transient draws per grid point to measure
-two timing margins. At the 0.60 V floor, vary rectangular bottom width to
-find the rejection limit on each die (lower 3σ limit ≥ 1 µs). On a sustained
-fault 50 mV below that die's falling trip, measure time from entering the
-overdrive to valid low (upper 3σ limit ≤ 3 µs). Include modeled R and C
-mismatch alongside active-device mismatch. Report binding points from these
-statistical limits as above. Every individual startup/dip trace in the §3
-test matrix must also pass P1–P4.
+For the row 4 filter, measure two timing margins on transient draws. At the
+0.60 V floor, vary rectangular bottom width to find the rejection limit on each
+die (lower 3σ limit ≥ 1 µs). On a sustained fault 50 mV below that die's
+falling trip, measure time from entering the overdrive to valid low (upper 3σ
+limit ≤ 3 µs). Include modeled R and C mismatch alongside active-device
+mismatch. Report binding points from these statistical limits as above. Every
+scored startup/dip trace in the §3 test matrix must also pass P1–P4.
+
+### Coverage ladder [P]
+
+Full depth at all 81 points is not runnable: rows 2, 3 and 5 at N = 300 with
+five ramp rates is already 121,500 die-and-rate measurements for the rising
+trip, each a bisection of several transients. Coverage is therefore staged.
+Every grid point sees mismatch; only promoted points get full depth. The
+screen is 4,860 die-and-rate rising-trip measurements (81 × 30 × 2) against
+121,500, and a tenth of the full-depth §3 transient count.
+
+| Stage | Points | What runs | Draws per point |
+|---|---|---|---|
+| A — deterministic | All 81 | Every §3 waveform; rising trip at all five ramp rates | 1 (nominal local devices) |
+| B — screen | All 81 | Every §3 waveform, P1–P4 per draw | N ≥ 10 per waveform |
+| B — screen | All 81 | Rising trip at `W-slow` and `W-fast`, paired falling trip, row 5 error, both row 4 timing margins | N ≥ 30 |
+| C — full depth | Promoted | Every §3 waveform, P1–P4 per draw | N ≥ 100 per waveform |
+| C — full depth | Promoted | Rows 2 (all five ramp rates), 3 and 5 | N ≥ 300 |
+| C — full depth | Promoted | Row 4 timing margins | N ≥ 100 |
+
+**Promotion.** Apply each rule to the stage A and B results; promoted points are
+their union.
+
+1. For each scalar metric and ramp rate, the three points with the lowest
+   screened `mean − 3s` and the three with the highest `mean + 3s`.
+2. Any further point whose bound with the spread inflated to `1.5·s` falls
+   outside the limit. This allows for the uncertainty of a 30-draw spread.
+3. Every point with a P1–P4 failure in stage A or B, and for each of P4's
+   settling and the 4b deadline the three points with the least margin.
+4. For row 2 at intermediate ramp rates, which stage B does not sample, any
+   point that stage A places among the three lowest or three highest trips.
+
+Stage C uses new seeds; screen draws are not pooled into its statistics. A
+row 5 die keeps its one calibration and runs its sweep at whichever points it
+is needed.
+
+**What this does not show.** Zero failures in 10 draws bounds a point's failure
+rate only below about 26 % (95 % confidence); 100 draws bound it below about
+3 %. Unpromoted points carry the weaker bound, and mismatch spread at
+intermediate ramp rates is measured only at promoted points. State both with
+any result.
+
+**Budget before launch.** No netlist exists, so the time per run is unknown.
+Before stage B, time each waveform class on the sized netlist and record the
+run count and projected compute for stages B and C. If it does not fit, a
+decision record narrows the coverage (§9); a bench does not narrow it on its
+own.
 
 ## 5. Mismatch coverage and known model gaps
 
@@ -617,7 +678,7 @@ simulation of this block.**
 ## 9. Change control
 
 A change to the ratified parts — row 1, or a condition in §1, §3, §4 or §5
-other than a limit taken from a proposed row — is a spec change and needs a decision record with the reviews that
+other than a limit taken from a proposed row or the junction-device selection — is a spec change and needs a decision record with the reviews that
 `CLAUDE.md` requires for a spec row. Rows 2–8 are proposed: refining their
 numbers with block-level evidence is what they await, and is done by a
 decision record that ratifies them (EE and market review), not by amending a
