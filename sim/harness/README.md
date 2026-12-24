@@ -19,7 +19,7 @@ re-derive it.
 | Module | Generic core covers |
 |---|---|
 | `pdk.py` | PDK discovery: env var / `PDK_ROOT` / `sim/pdk.local.json` / `sim/pdk.json` / built-in search-root resolution order. PDK name, variant scheme, and model-file paths come from `sim/pdk.json` (block-authored config, not part of this package) rather than being hardcoded: the default `model_lib`, optional per-family corner libraries (`family_libs`), OSDI modules (`osdi`) and the install's revision marker (`version_file`). A candidate directory counts as the PDK only when every configured library and module exists. |
-| `corners.py` | The classic five MOS process corners (`tt`/`ff`/`ss`/`fs`/`sf`) as the default corner set, plus the PVT-grid arithmetic (`Corner`, `PvtPoint`, `build_grid`, `supply_points`, `resolve_corners`) and the `sabotage()` negative control. Configured for IHP SG13G2: `FAMILIES` is `mos_lv`/`mos_hv`/`hbt`/`res`/`cap` and the built-in corners carry the PDK's own `.lib` section names; `bcs`/`wcs`, the `<name>_mm` mismatch twins, `tt_stat` and the sets `sg13g2`/`mos_mm`/`sg13g2_mm` are registered at import. |
+| `corners.py` | The classic five MOS process corners (`tt`/`ff`/`ss`/`fs`/`sf`) as the default corner set, plus the PVT-grid arithmetic (`Corner`, `PvtPoint`, `build_grid`, `supply_points`, `resolve_corners`) and the `sabotage()` negative control. Configured for IHP SG13G2: `FAMILIES` is `mos_lv`/`mos_hv`/`hbt`/`res`/`cap` and the built-in corners carry the PDK's own `.lib` section names; `bcs`/`wcs`, the target spec §4 single-axis corners `res_bcs`/`res_wcs`/`hbt_bcs`/`hbt_wcs`, the `<name>_mm` mismatch twins, `tt_stat` and the sets `sg13g2`/`mos_mm`/`sg13g2_mm`/`spec`/`spec_mm` are registered at import. |
 | `toolchain.py` | Toolchain pin/drift checking against `sim/toolchain.json` (PDK version, ngspice floor, Python floor). Fully generic already — no block-specific content. |
 | `testbench.py` | The `tb.json` manifest schema: netlist-fragment discipline (forbidden directives and reserved PVT parameter names the harness owns), `checks` validation, `netlist_provenance` semantics. Fully generic already. |
 | `runner.py` | `compose_deck()` — assembles one complete ngspice deck from a testbench fragment, the resolved PDK's models (each family from its own corner library, OSDI modules loaded with `pre_osdi` ahead of the first analysis), and one PVT point's corner sections; a `waveform` testbench also gets a `wrdata` of its vectors. `run_point()` / `run_grid()` execute it, parse measurements and keep the waveform file. |
@@ -348,10 +348,19 @@ MOS families and hold HBT, resistor and capacitor at typical; `bcs`/`wcs`
 skew every family together (the pairing of `2AMLogic/sg13g2-bandgap`'s
 `sim/harness/klt_corner_bundle.py`, whose `typ` is this repo's `tt`). Set
 `sg13g2` = `tt`/`bcs`/`wcs`/`fs`/`sf` is that sibling's five PVT labels;
-`mos` (default) stays the classic five. For Monte Carlo only: `<name>_mm`
-selects the PDK's `*_mismatch` sections (per-instance `agauss` wrappers) and
-`tt_stat` its `*_stat` sections; a deterministic sweep must not use them --
-one run per point draws each random variable once.
+`mos` (default) stays the classic five. The target spec's §4 matrix
+([`spec/target-spec.md`](../../spec/target-spec.md)) exercises each axis on
+its own, so `res_bcs`/`res_wcs` skew resistor and capacitor together at
+typical MOS and HBT, and `hbt_bcs`/`hbt_wcs` the HBT alone. Set `spec` is
+the spec table's nine corners in its order
+(`tt`/`ss`/`ff`/`sf`/`fs`/`res_bcs`/`res_wcs`/`hbt_bcs`/`hbt_wcs`) and
+`spec_mm` their mismatch twins; a record claimed against the §4 grid names
+it (`--corners spec`, or `"corners": ["spec"]` in `tb.json`).
+
+For Monte Carlo only: `<name>_mm` selects the PDK's `*_mismatch` sections
+(per-instance `agauss` wrappers) and `tt_stat` its `*_stat` sections; a
+deterministic sweep must not use them -- one run per point draws each random
+variable once.
 
 **Waveforms and graders.** A testbench declares `waveform` as an ordered
 object of canonical signal -> ngspice vector (`vdd`, `por_raw`, `rst_n`,

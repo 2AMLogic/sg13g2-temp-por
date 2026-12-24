@@ -34,6 +34,20 @@ from harness.testbench import Testbench, load, validate_netlist  # noqa: E402
 REPO_CONFIG = json.loads((testutil.SIM_DIR / "pdk.json").read_text())
 FAMILY_LIBS = REPO_CONFIG["family_libs"]
 
+SPEC_SECTION_TABLE = {
+    "tt": ("mos_tt", "res_typ", "cap_typ", "hbt_typ"),
+    "ss": ("mos_ss", "res_typ", "cap_typ", "hbt_typ"),
+    "ff": ("mos_ff", "res_typ", "cap_typ", "hbt_typ"),
+    "sf": ("mos_sf", "res_typ", "cap_typ", "hbt_typ"),
+    "fs": ("mos_fs", "res_typ", "cap_typ", "hbt_typ"),
+    "res_bcs": ("mos_tt", "res_bcs", "cap_bcs", "hbt_typ"),
+    "res_wcs": ("mos_tt", "res_wcs", "cap_wcs", "hbt_typ"),
+    "hbt_bcs": ("mos_tt", "res_typ", "cap_typ", "hbt_bcs"),
+    "hbt_wcs": ("mos_tt", "res_typ", "cap_typ", "hbt_wcs"),
+}
+SPEC_TEMPERATURES_C = (-40.0, 27.0, 125.0)
+SPEC_SUPPLIES_V = (1.08, 1.2, 1.32)
+
 
 class CornerTests(unittest.TestCase):
     def test_families_and_builtin_sections_are_sg13g2(self):
@@ -47,6 +61,10 @@ class CornerTests(unittest.TestCase):
             "sf": ("mos_sf", "mos_sf", "hbt_typ", "res_typ", "cap_typ"),
             "bcs": ("mos_ff", "mos_ff", "hbt_bcs", "res_bcs", "cap_bcs"),
             "wcs": ("mos_ss", "mos_ss", "hbt_wcs", "res_wcs", "cap_wcs"),
+            "res_bcs": ("mos_tt", "mos_tt", "hbt_typ", "res_bcs", "cap_bcs"),
+            "res_wcs": ("mos_tt", "mos_tt", "hbt_typ", "res_wcs", "cap_wcs"),
+            "hbt_bcs": ("mos_tt", "mos_tt", "hbt_bcs", "res_typ", "cap_typ"),
+            "hbt_wcs": ("mos_tt", "mos_tt", "hbt_wcs", "res_typ", "cap_typ"),
         }
         for name, sections in expected.items():
             with self.subTest(corner=name):
@@ -73,6 +91,12 @@ class CornerTests(unittest.TestCase):
                          ["tt_mm", "ff_mm", "ss_mm", "fs_mm", "sf_mm"])
         self.assertEqual([c.name for c in corners.resolve_corners(["sg13g2_mm"])],
                          ["tt_mm", "bcs_mm", "wcs_mm", "fs_mm", "sf_mm"])
+        self.assertEqual([c.name for c in corners.resolve_corners(["spec"])],
+                         ["tt", "ss", "ff", "sf", "fs",
+                          "res_bcs", "res_wcs", "hbt_bcs", "hbt_wcs"])
+        self.assertEqual([c.name for c in corners.resolve_corners(["spec_mm"])],
+                         ["tt_mm", "ss_mm", "ff_mm", "sf_mm", "fs_mm",
+                          "res_bcs_mm", "res_wcs_mm", "hbt_bcs_mm", "hbt_wcs_mm"])
         self.assertEqual(corners.DEFAULT_CORNER_SET, "mos")
         self.assertEqual(corners.DEFAULT_NOMINAL_SUPPLY_V, 1.2)
         self.assertEqual(corners.supply_points(1.2, 0.10), [1.08, 1.2, 1.32])
@@ -264,6 +288,42 @@ class ComposeDeckTests(unittest.TestCase):
         self.assertEqual(deck.count("\n.lib "), 5)
         self.assertIn("corner=bcs", deck)
         self.assertIn(".temp 27.0", deck)
+
+    def test_spec_grid_decks_select_the_spec_section_table(self):
+        lib_by_path = {f"{self.path}/{lib}": family for family, lib in FAMILY_LIBS.items()}
+        tb = hand_built()
+        for set_name, name_suffix, section_suffix in (
+            ("spec", "", ""), ("spec_mm", "_mm", "_mismatch"),
+        ):
+            with self.subTest(corner_set=set_name):
+                grid = corners.build_grid(corners.resolve_corners([set_name]),
+                                          SPEC_TEMPERATURES_C, SPEC_SUPPLIES_V)
+                self.assertEqual(len(grid), 81)
+                corners.check_unique_artifact_ids(grid)
+                self.assertEqual(
+                    {(p.corner.name, p.temp_c, p.vdd) for p in grid},
+                    {(f"{name}{name_suffix}", temp, vdd)
+                     for name in SPEC_SECTION_TABLE
+                     for temp in SPEC_TEMPERATURES_C
+                     for vdd in SPEC_SUPPLIES_V},
+                )
+                for point in grid:
+                    with self.subTest(corner_id=point.corner_id):
+                        deck = runner.compose_deck(tb, self.pdk, point)
+                        selected = re.findall(r'^\.lib "([^"]+)" (\S+)$', deck, re.MULTILINE)
+                        self.assertEqual([lib_by_path[path] for path, _ in selected],
+                                         list(corners.FAMILIES))
+                        mos, resistor, capacitor, junction = SPEC_SECTION_TABLE[
+                            point.corner.name.removesuffix(name_suffix)]
+                        self.assertEqual(
+                            {lib_by_path[path]: section for path, section in selected},
+                            {"mos_lv": mos + section_suffix, "mos_hv": mos + section_suffix,
+                             "hbt": junction + section_suffix, "res": resistor + section_suffix,
+                             "cap": capacitor + section_suffix},
+                        )
+                        self.assertIn(f"* corner={point.corner.name} (", deck)
+                        self.assertIn(f"\n.param vdd_val={point.vdd!r}\n", deck)
+                        self.assertIn(f"\n.temp {point.temp_c!r}\n", deck)
 
     def test_osdi_modules_load_in_the_control_block_before_the_analysis(self):
         deck = runner.compose_deck(hand_built(), self.pdk, self.point)
