@@ -1,11 +1,10 @@
 # DR-0002: The §4 corner matrix in the sim harness, and the removal of its status note
 
-- **Status**: proposed — set to `RATIFIED` in the ratifying pull request's
-  head before review is requested, per `CLAUDE.md`. A process record: no
-  spec row or bound changes, so it needs the EE review only. The
-  ratification act is the EE review recorded on that pull request against
-  that head and the merge commit; this line states the status that merges
-  with them.
+- **Status**: RATIFIED — a process record: no spec row or bound changes, so
+  per `CLAUDE.md` it needs the EE review only. Set in this pull request's
+  head before review was requested, per `CLAUDE.md`. The ratification act
+  is the EE review recorded on that head, the operator's ratification, and
+  the merge commit; this line states the status that merges with them.
 - **Date**: 2026-12-24
 - **Decided by**: Builder agent, issue #16
 - **Changes**: `sim/harness/corners.py` (the corners `res_bcs`, `res_wcs`,

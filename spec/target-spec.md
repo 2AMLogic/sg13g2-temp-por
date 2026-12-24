@@ -521,11 +521,6 @@ typical MOS, so each axis is exercised on its own.
 
 The electrical grid has **81 points**. Rows 7–8 use the same signed-off layout.
 
-**Harness gap.** `sim/harness/corners.py` does not yet register `res_bcs`,
-`res_wcs`, `hbt_bcs` or `hbt_wcs` as tabulated (its `bcs` / `wcs` skew every
-family together), so no record can yet claim this grid
-([issue #16](https://github.com/2AMLogic/sg13g2-temp-por/issues/16)).
-
 **Scalar mismatch statistics [P].** Use the PDK's `<corner>_mismatch` sections
 and enable `mm_ok = 1` on devices that support it. Sample rows 2, 3 and 5 at
 every grid point and promote points to full depth by the ladder below. Keep die
