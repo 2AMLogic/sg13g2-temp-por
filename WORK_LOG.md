@@ -10,6 +10,11 @@ _None yet._
 
 ## Entries
 
+### 2026-12-24
+
+- **PR #7**: docs: add target spec and ratifying decision record DR-0001
+- **Issue #1** (closed): Draft and ratify the target spec
+
 ### 2026-12-21
 
 - **PR #14**: docs: write the roadmap
