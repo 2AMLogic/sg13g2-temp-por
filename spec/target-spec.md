@@ -506,8 +506,12 @@ typical MOS, so each axis is exercised on its own.
 - The junction corners carry the sensing device's parameters on their own
   axis (`sgp_mpa_is` 0.87 – 1.13 and `sgp_mpa_bf` 0.76 – 1.24 across
   `hbt_wcs` … `hbt_bcs`).
-- This is the same nine-corner shape as `gf180-temp-por`, so the sibling
-  benches port without re-indexing.
+- The count and the single-axis passive and junction corners follow
+  `gf180-temp-por`, but the coverage differs. There `ff` and `ss` skew every
+  device family together; here they skew MOS only, so no point in this grid
+  combines a MOS extreme with a resistor, capacitor or junction extreme. The
+  all-family `bcs` / `wcs` harness corners are outside it. A sibling bench
+  ported here needs its corner names and its reading of `ff` / `ss` remapped.
 
 **Axes.**
 

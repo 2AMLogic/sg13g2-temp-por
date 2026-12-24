@@ -19,6 +19,7 @@ import os
 import re
 import sys
 import tempfile
+import types
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -26,7 +27,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import testutil  # noqa: E402
-from harness import cli, corners, runner, smoke  # noqa: E402
+from harness import cli, corners, report, runner, smoke  # noqa: E402
 from harness import pdk as pdk_mod
 from harness.pdk import Pdk, PdkConfigError, PdkNotFound  # noqa: E402
 from harness.testbench import Testbench, load, validate_netlist  # noqa: E402
@@ -97,9 +98,40 @@ class CornerTests(unittest.TestCase):
         self.assertEqual([c.name for c in corners.resolve_corners(["spec_mm"])],
                          ["tt_mm", "ss_mm", "ff_mm", "sf_mm", "fs_mm",
                           "res_bcs_mm", "res_wcs_mm", "hbt_bcs_mm", "hbt_wcs_mm"])
-        self.assertEqual(corners.DEFAULT_CORNER_SET, "mos")
+        self.assertEqual(corners.DEFAULT_CORNER_SET, "spec")
         self.assertEqual(corners.DEFAULT_NOMINAL_SUPPLY_V, 1.2)
         self.assertEqual(corners.supply_points(1.2, 0.10), [1.08, 1.2, 1.32])
+
+    def test_every_block_experiment_covers_a_required_corner_set(self):
+        # smoke-* experiments exercise ideal nets at tt and claim no spec row.
+        required = [set(corners.CORNER_SETS[n]) for n in corners.REQUIRED_CORNER_SETS]
+        for path in sorted(testutil.SIM_DIR.glob("*/testbench/tb.json")):
+            slug = path.parent.parent.name
+            if slug.startswith("smoke-"):
+                continue
+            with self.subTest(experiment=slug):
+                names = json.loads(path.read_text()).get("corners")
+                selected = {c.name for c in corners.resolve_corners(names)}
+                self.assertTrue(any(r <= selected for r in required), sorted(selected))
+
+    def test_matrix_is_full_only_with_every_spec_corner(self):
+        tb = types.SimpleNamespace(nominal_supply_v=1.2)
+
+        def conformance(names):
+            grid = corners.build_grid(corners.resolve_corners(names),
+                                      (-40, 27, 125), [1.08, 1.2, 1.32])
+            return report.matrix_conformance(tb, grid)
+
+        for names in (None, ["spec"], ["spec_mm"], ["spec", "bcs"]):
+            with self.subTest(names=names):
+                self.assertTrue(conformance(names)["full"])
+        for names in (["mos"], ["sg13g2"], ["mos_mm"]):
+            with self.subTest(names=names):
+                self.assertFalse(conformance(names)["full"])
+        self.assertEqual(conformance(["mos"])["missing"],
+                         ["process: missing res_bcs, res_wcs, hbt_bcs, hbt_wcs"])
+        eight = [n for n in corners.CORNER_SETS["spec"] if n != "hbt_wcs"]
+        self.assertEqual(conformance(eight)["missing"], ["process: missing hbt_wcs"])
 
     def test_sabotage_forces_typical_and_keeps_names(self):
         sab = corners.sabotage(corners.resolve_corners(["sg13g2"]))

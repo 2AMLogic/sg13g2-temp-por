@@ -3,8 +3,8 @@
 GENERIC CORE:
 
 - The classic five-corner MOS process sweep (``tt``, ``ff``, ``ss``, ``fs``,
-  ``sf``) most open PDKs ship a ``.lib`` section for, registered below as the
-  default ``CORNER_SETS["mos"]``. ``CORNER_SETS["tt"]`` is the reduced,
+  ``sf``) most open PDKs ship a ``.lib`` section for, registered below as
+  ``CORNER_SETS["mos"]``. ``CORNER_SETS["tt"]`` is the reduced,
   single-corner smoke-test set (not a valid evidence matrix on its own).
 - :class:`Corner`, :class:`PvtPoint`, :func:`build_grid`, :func:`supply_points`,
   :func:`resolve_corners` -- the PVT-grid arithmetic itself (a corner ×
@@ -52,7 +52,9 @@ device axis on its own, so besides the five MOS corners this block registers
 ``res_bcs`` / ``res_wcs`` (resistor and capacitor skewed together, MOS and
 HBT typical) and ``hbt_bcs`` / ``hbt_wcs`` (HBT alone skewed). Corner set
 ``spec`` is those nine in the spec table's order -- the selection a record
-against the §4 grid names -- and ``spec_mm`` their mismatch twins.
+against the §4 grid names -- and ``spec_mm`` their mismatch twins. ``spec``
+is this block's :data:`DEFAULT_CORNER_SET`, and a run holding neither set in
+full is a subset of the mandated matrix (:data:`REQUIRED_CORNER_SETS`).
 
 Each deterministic corner has a ``_mm`` twin that selects the PDK's
 ``*_mismatch`` sections -- the same skews with the per-instance
@@ -129,10 +131,16 @@ SG13G2_DETERMINISTIC: tuple[str, ...] = (
 CORNER_SETS: dict[str, tuple[str, ...]] = {
     # Minimum bar for a quick smoke run. Not a valid evidence matrix on its own.
     "tt": ("tt",),
-    # The five classic MOS corners -- the default.
+    # The five classic MOS corners. A subset of the §4 grid, for iteration.
     "mos": ("tt", "ff", "ss", "fs", "sf"),
 }
-DEFAULT_CORNER_SET = "mos"
+#: Registered below. Not ``mos``: the §4 passive and junction corners move the
+#: devices that set the spec, so the whole grid is what a run gets unasked
+#: (``spec/decision-records/DR-0002-spec-corner-set.md``).
+DEFAULT_CORNER_SET = "spec"
+#: A run covers the process axis of the mandated matrix only if it holds every
+#: corner of at least one of these sets (see report.matrix_conformance).
+REQUIRED_CORNER_SETS: tuple[str, ...] = ("spec", "spec_mm")
 
 
 def mismatch_sections(sections: tuple[str, ...]) -> tuple[str, ...]:

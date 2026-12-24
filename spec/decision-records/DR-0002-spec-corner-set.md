@@ -9,8 +9,10 @@
 - **Decided by**: Builder agent, issue #16
 - **Changes**: `sim/harness/corners.py` (the corners `res_bcs`, `res_wcs`,
   `hbt_bcs`, `hbt_wcs` and their `_mm` twins; the sets `spec` and
-  `spec_mm`) and [`spec/target-spec.md`](../target-spec.md) §4 (the
-  "Harness gap" status note removed; no corner, axis or point count changed)
+  `spec_mm`; `spec` as the default), `sim/harness/report.py` (a full matrix
+  requires the §4 corners) and [`spec/target-spec.md`](../target-spec.md) §4
+  (the "Harness gap" status note removed and the sibling-shape note
+  corrected; no corner, axis or point count changed)
 - **Related**: [issue #16](https://github.com/2AMLogic/sg13g2-temp-por/issues/16)
   (this record is its deliverable),
   [DR-0001](DR-0001-target-spec.md) (the §4 conditions and their
@@ -66,15 +68,29 @@ either (`--corners spec`, or `"corners": ["spec"]` in `tb.json`), and the
 harness's grid arithmetic at −40, 27 and 125 °C and 1.08, 1.20 and 1.32 V
 gives the 81 points of §4.
 
+**The default and the matrix check.** `DEFAULT_CORNER_SET` changes from
+`mos` to `spec`, so a run that names no corners gets the 81 points.
+`report.matrix_conformance` now calls a run full only if it holds every
+corner of `spec` or of `spec_mm`, instead of any three process corners.
+Under the old rule a 45-point MOS-only run, which never moves a resistor,
+capacitor or junction, was recorded as a full matrix. A recorded run of
+`mos`, `sg13g2` or their twins now needs `--subset-reason`. A unit test
+asserts the default and requires every experiment under `sim/` to resolve
+to one of the two sets, except the `smoke-*` experiments, which exercise
+ideal nets at `tt`. `2AMLogic/gf180-temp-por` DR-006 made its nine-corner
+set the default for the same reason.
+
 **Unchanged.** `tt`/`ff`/`ss`/`fs`/`sf`, `bcs`/`wcs`, `tt_stat` and the sets
-`mos` (still the default), `sg13g2`, `mos_mm` and `sg13g2_mm` select the
-sections they did before. No corner is removed and no existing section tuple
-is edited, so existing manifests and records are unaffected, and the
+`mos`, `sg13g2`, `mos_mm` and `sg13g2_mm` select the sections they did
+before. No corner is removed and no existing section tuple is edited, so
+manifests that name their corners select what they did, and the
 `sg13g2` set keeps the corner labels it shares with
 `2AMLogic/sg13g2-bandgap` (`sim/harness/README.md`).
 
 **Alternatives considered.**
 
+- *Keep `mos` as the default and have each `tb.json` name `spec`.* Rejected.
+  It makes the mandated grid an act of remembering on every new testbench.
 - *Redefine `sg13g2`, or `bcs` / `wcs`, to be the §4 grid.* Rejected. It
   would change what existing manifests select and break the sibling pairing
   those names exist for.
@@ -83,7 +99,7 @@ is edited, so existing manifests and records are unaffected, and the
   beside its result; a corner assembled at the command line is not
   self-describing.
 
-### 2b. The §4 status note is removed
+### 2b. The §4 status note is removed, and the sibling note corrected
 
 The "Harness gap" paragraph is deleted from §4. It said the harness did not
 register the four corners and that no record could yet claim the grid. Both
@@ -95,6 +111,15 @@ The harness change and the removal land in one pull request on purpose. The
 note's sentence is in the present tense, so either order would leave a
 commit on `main` where the spec and the harness disagree.
 
+§4 also said its grid is "the same nine-corner shape as `gf180-temp-por`, so
+the sibling benches port without re-indexing". The count matches; the
+coverage does not. That repo's `ff` and `ss` skew every device family
+together, while §4's skew MOS only, so no §4 point stacks a MOS extreme on a
+resistor, capacitor or junction extreme. The note now says so. Whether the
+grid should add stacked corners is a change to the §4 table, which this
+record does not make. DR-0001 carries the earlier "same nine-corner shape"
+wording; read it with this correction.
+
 ## 3. Classification: a process record
 
 §9 makes a change to "a condition in §1, §3, §4 or §5" a spec change. This
@@ -103,7 +128,8 @@ record changes none:
 - every corner tuple in the §4 table is unchanged;
 - the temperature and supply axes, the 81-point count, the mismatch
   statistics paragraph and the coverage ladder are unchanged;
-- the note carried no requirement of its own. That a record against this
+- the sibling-shape note describes the grid and sets no condition on it;
+- the "Harness gap" note carried no requirement of its own. That a record against this
   grid use the tabulated corners is the table's condition, which stays; the
   note reported that the tooling did not yet meet it.
 
@@ -159,8 +185,9 @@ verification issues of #4.
   points. What lifts the removed note's bar is the harness matching the
   table, not the note's deletion.
 - `bcs`, `wcs` and the set `sg13g2` remain available and are not §4
-  corners. They skew every family together and omit the single-axis
-  corners, so a record naming them does not cover the §4 grid.
+  corners. `bcs` / `wcs` skew every family together and `sg13g2` omits the
+  single-axis corners, so a run naming them is recorded as a subset.
+- A recorded run that names no corners is now 81 points instead of 45.
 - The tests show section names and deck composition. That a bench scores
   correctly at the new corners is shown only by that bench's own run.
 - No spec row, bound or condition moves. Rows 2–8 stay proposed under
