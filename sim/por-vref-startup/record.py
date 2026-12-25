@@ -17,6 +17,9 @@ import run
 
 HERE = Path(__file__).resolve().parent
 
+#: Unit ids listed per line in "Ran without finishing" before "and N more".
+LISTED = 12
+
 
 MEAS_RE = re.compile(r"^(\w+)\s*=\s*([-+]?[0-9.]+(?:[eE][-+]?[0-9]+)?)(?:\s|$)")
 
@@ -31,16 +34,26 @@ def parse(text: str) -> dict:
     return found
 
 
-def collect(out_dir: Path) -> tuple[dict, dict, dict]:
-    """(klt report, {(variant, kind): {(corner, temp, vdd): values}}, stdout by id)."""
+def collect(out_dir: Path) -> tuple[dict, dict, dict, dict]:
+    """(klt report, {(variant, kind): {(corner, temp, vdd): values}}, stdout by id,
+    report entries of the units whose status is not ``pass``).
+
+    Only a unit the report marks ``pass`` is read as a result. A unit that
+    ran and failed keeps its transcript (it is in the bundle) but no value.
+    """
     report = json.loads((out_dir / "report.json").read_text())
-    results, streams = {}, {}
+    entries = {unit["id"]: unit for unit in report.get("units", [])}
+    results, streams, unfinished = {}, {}, {}
     for uid, variant, kind, corner, temp, vdd in run.units():
         path = out_dir / "artifacts" / uid / "stdout.bin"
         data = path.read_bytes() if path.is_file() else b""
         streams[uid] = data.decode("utf-8", errors="replace")
-        results.setdefault((variant, kind), {})[(corner.name, temp, vdd)] = parse(streams[uid])
-    return report, results, streams
+        entry = entries.get(uid)
+        if entry is not None and entry.get("status") != "pass":
+            unfinished[uid] = entry
+        values = {} if uid in unfinished else parse(streams[uid])
+        results.setdefault((variant, kind), {})[(corner.name, temp, vdd)] = values
+    return report, results, streams, unfinished
 
 
 def fmt(value, scale: float = 1.0, digits: int = 3) -> str:
@@ -74,16 +87,76 @@ def span(rows: list[float]) -> str:
     return f"{min(rows):.3f} to {max(rows):.3f}" if rows else "n/a"
 
 
-def markdown(report: dict, results: dict, record_id: str) -> str:
+def unfinished_lines(unfinished: dict) -> list[str]:
+    """The record section for units that ran without the engine exiting 0."""
+    if not unfinished:
+        return []
+    groups: dict[str, list[str]] = {}
+    for uid, entry in unfinished.items():
+        codes = ", ".join(d.get("code", "?") for d in entry.get("diagnostics", []))
+        groups.setdefault(f"{entry.get('status')} ({codes or 'no diagnostic'})", []).append(uid)
+    out = ["", "## Ran without finishing", "",
+           "These units have a report entry whose status is not `pass`. Their "
+           "partial output is kept in the bundle and is **not** read as a result "
+           "in any table above.", ""]
+    for label, ids in sorted(groups.items()):
+        shown = ", ".join(f"`{uid}`" for uid in sorted(ids)[:LISTED])
+        out.append(f"- {label}: {len(ids)} unit(s): {shown}"
+                   + (f" and {len(ids) - LISTED} more" if len(ids) > LISTED else ""))
+    return out
+
+
+def cold_lines(results: dict, dc: dict) -> list[str]:
+    """I_C(Q1) at the coldest temperature at the end of each ramp, per corner."""
+    cold = min(run.TEMPS)
+    supplies = " / ".join(f"{v:g}" for v in run.SUPPLIES)
+    out = ["", f"At {cold} C, per corner: I_C(Q1) at the end of the hold in uA, at "
+            f"VDD {supplies} V. `not started` marks a point that was not active "
+            "there; `n/a` one with no result.", "",
+            "| corner | " + " | ".join(run.RAMPS) + " |",
+            "|---|" + "---|" * len(run.RAMPS)]
+    for corner in run.resolve_corners([run.CORNER_SET]):
+        cells = []
+        for kind in run.RAMPS:
+            units = results[("full", kind)]
+            parts = []
+            for vdd in run.SUPPLIES:
+                v = units.get((corner.name, cold, vdd))
+                if not v or v.get("ic1_end") is None:
+                    parts.append("n/a")
+                else:
+                    started = is_active(v, dc_reference(dc, corner.name, cold, vdd))
+                    parts.append(f"{v['ic1_end'] * 1e6:.3f}" + ("" if started else " (not started)"))
+            cells.append(" / ".join(parts))
+        out.append(f"| {corner.name} | " + " | ".join(cells) + " |")
+    return out
+
+
+def fleet_lines(report: dict) -> list[str]:
+    """The fleet job a batch report came from; nothing for a local run."""
+    remote = (report.get("environment") or {}).get("remote") or {}
+    if not remote.get("job_id"):
+        return []
+    return [f"- Fleet job `{remote['job_id']}` on `{remote.get('instance_type')}` "
+            f"({remote.get('capacity') or 'spot'}), worker pool "
+            f"{report['environment'].get('max_workers')}, job state "
+            f"`{remote.get('state')}` after {remote.get('elapsed_seconds')} s"]
+
+
+def markdown(report: dict, results: dict, record_id: str, unfinished: dict) -> str:
     dc = results[("full", "dc")]
     out = [f"# Record {record_id}: por_vref startup and DC characterization", ""]
     netlist_sha = hashlib.sha256(run.NETLIST.read_bytes()).hexdigest()
     total = sum(len(units) for units in results.values())
     ran = sum(bool(v) for units in results.values() for v in units.values())
     if ran < total:
-        out += [f"> **PARTIAL RECORD: {ran} of {total} units have results.** Every "
-                "`n/a` and row absent from a table was **not run**, "
-                "not failed. Counts below cover only the units that ran.", ""]
+        missing = ("Every `n/a` and row absent from a table was **not run**, "
+                   "not failed." if not unfinished else
+                   "Every `n/a` and row absent from a table was **not run**, or ran "
+                   "without the engine exiting 0 (see \"Ran without finishing\"); "
+                   "neither is a measured failure.")
+        out += [f"> **PARTIAL RECORD: {ran} of {total} units have results.** {missing} "
+                "Counts below cover only the units that ran.", ""]
     out += [
         "Characterization against **proposed** spec rows; no pass/fail verdict.",
         "Schematic-level, typical mismatch (none sampled), no layout parasitics.",
@@ -93,6 +166,7 @@ def markdown(report: dict, results: dict, record_id: str) -> str:
         f"temperatures {run.TEMPS} C",
         f"- Simulator: ngspice, `klt sim` deck-list request, backend "
         f"`{report.get('backend', 'unknown')}` (one deck per unit)",
+        *fleet_lines(report),
         "- Start state: transient `uic`, every node at 0 V; no `.ic`, `.nodeset` "
         "or forced bias. Ramps: 0 V to 1.08 / 1.20 / 1.32 V in 100 ms (then "
         "held 100 ms) and in 10 us (then held 90 us).",
@@ -133,6 +207,7 @@ def markdown(report: dict, results: dict, record_id: str) -> str:
                     for k, v in rows if v.get("t_active") is not None]
             out.append(f"| {kind} | {temp} | {col('ic1_end', 1e6)} | {col('vref_end')} "
                        f"| {col('vref_peak')} | {span(vact)} | {col('idd_end', -1e6)} |")
+    out += cold_lines(results, dc)
     out += [
         "",
         "`vref peak` is the largest value during the ramp and hold: the startup "
@@ -206,6 +281,7 @@ def markdown(report: dict, results: dict, record_id: str) -> str:
         names = set().union(*units.values()) if units else set()
         short = sum(1 for v in units.values() if not v or set(v) != names)
         out.append(f"| {variant} | {kind} | {len(units)} | {short} |")
+    out += unfinished_lines(unfinished)
     out += ["", "No unit is graded. Raw per-unit ngspice output is in "
             f"`{record_id}/stdout.json.gz` and the `klt sim` report (deck hashes, "
             f"job id) in `{record_id}/report.json.gz`. Decks are regenerated from "
@@ -218,8 +294,8 @@ def write_record(out_dir: Path, record_id: str) -> None:
     md, bundle = records / f"{record_id}.md", records / record_id
     if md.exists() or bundle.exists():
         raise SystemExit(f"record {record_id} already exists; records are append-only")
-    report, results, streams = collect(out_dir)
-    text = markdown(report, results, record_id)
+    report, results, streams, unfinished = collect(out_dir)
+    text = markdown(report, results, record_id, unfinished)
     bundle.mkdir(parents=True)
     (bundle / "report.json.gz").write_bytes(
         gzip.compress((out_dir / "report.json").read_bytes(), mtime=0))

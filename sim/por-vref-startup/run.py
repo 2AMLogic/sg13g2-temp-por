@@ -3,9 +3,13 @@
 
     python3 sim/por-vref-startup/run.py generate     # testbench/ circuit bodies
     python3 sim/por-vref-startup/run.py submit OUT   # whole grid as one batch job
+    python3 sim/por-vref-startup/run.py attach OUT JOB_ID  # collect it if submit was cut off
     python3 sim/por-vref-startup/run.py record OUT ID  # append records/ID*
 
 The grid is one `klt sim` deck-list request (one fleet launch for all units).
+``submit`` waits for the fleet to admit the launch and then for the job; a
+caller stopped inside that wait collects the same job with ``attach`` and the
+id ``submit`` printed to stderr.
 Characterization against proposed spec rows: no pass/fail limit is applied.
 Standard library only; PVT sections come from sim/harness/corners.py.
 """
@@ -158,14 +162,27 @@ def write_campaign(out: Path) -> Path:
     return request
 
 
-def submit(out: Path, extra: list[str]) -> int:
-    wait = os.environ.get("KLT_BATCH_CAPACITY_WAIT_S", "600")
+def klt_sim(out: Path, args: list[str]) -> int:
     request = write_campaign(out)
-    cmd = ["klt", "sim", str(request), "--backend", "batch",
-           "--wait-for-capacity", wait, "-o", str(out / "artifacts"),
-           "--report-out", str(out / "report.json"), "--format", "json", *extra]
+    cmd = ["klt", "sim", str(request), "--backend", "batch", *args,
+           "-o", str(out / "artifacts"), "--report-out", str(out / "report.json"),
+           "--format", "json"]
     with open(out / "stdout.json", "w") as fh:
         return subprocess.run(cmd, stdout=fh, check=False).returncode
+
+
+def submit(out: Path, extra: list[str]) -> int:
+    """Launch the grid and wait for it. The job id is printed to stderr at launch."""
+    wait = os.environ.get("KLT_BATCH_CAPACITY_WAIT_S", "600")
+    return klt_sim(out, ["--wait-for-capacity", wait, *extra])
+
+
+def attach(out: Path, job_id: str, extra: list[str]) -> int:
+    """Collect a job that ``submit`` launched, for a caller cut off while it waited.
+
+    Launches nothing; the decks are regenerated and must match the job's.
+    """
+    return klt_sim(out, ["--attach", job_id, *extra])
 
 
 def main(argv: list[str]) -> int:
@@ -176,6 +193,8 @@ def main(argv: list[str]) -> int:
         return 0
     if argv[:1] == ["submit"] and len(argv) >= 2:
         return submit(Path(argv[1]).resolve(), argv[2:])
+    if argv[:1] == ["attach"] and len(argv) >= 3:
+        return attach(Path(argv[1]).resolve(), argv[2], argv[3:])
     if argv[:1] == ["record"] and len(argv) == 3:
         from record import write_record
         write_record(Path(argv[1]).resolve(), argv[2])
