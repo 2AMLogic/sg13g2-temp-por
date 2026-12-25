@@ -1,0 +1,2 @@
+# Symbol search path for `klt netlist --rcfile xschemrc` (PDK symbols under PDK_ROOT).
+append XSCHEM_LIBRARY_PATH :$env(PDK_ROOT)/$env(PDK)/libs.tech/xschem

@@ -12,6 +12,7 @@ generic sim-harness-core, extended in place for this block -- see
 | `toolchain.json` | Pins: PDK `0.3.0`, ngspice >= 46, Python 3.10 |
 | `limits.json` | Grader limits -- **placeholders** until issue #1's spec is ratified |
 | `decks/ideal_por_ptat.spice` | Ideal behavioral stand-in used by the smoke run only |
+| `por-vref-startup/` | Startup, negative-control and DC benches for `design/por_vref` (issue #24); run through `klt sim` on the batch fleet, see `run.py` |
 | `smoke-*/` | The four smoke testbenches (slow ramp, fast ramp, brown-out dip-and-recover, PTAT transfer) |
 
 ```
@@ -21,8 +22,8 @@ python3 -m unittest discover -s sim/harness/tests  # from the repo root; hermeti
 ```
 
 Records (`<slug>/records/`), evidence bundles (`<slug>/corners/`) and
-netlist snapshots are append-only evidence; nothing under this tree has
-been recorded against the design yet. Scratch workspaces (`<slug>/_build/`,
+netlist snapshots are append-only evidence; the only records against
+a design so far are `por-vref-startup/records/`. Scratch workspaces (`<slug>/_build/`,
 `<slug>/_selftest/`) are git-ignored and never evidence.
 
 tools/ carries repo-level checks that CI runs on every push and pull request — `python3 sim/tools/repo_hygiene.py` keeps tracked files free of unfilled scaffold FILL placeholders, the flow's JSON parseable, and the README status fence on the five-rung ladder — and tests/ carries their unit tests: `python3 -m unittest discover -s sim/tests -t sim/tests`. Both are standard library only.
