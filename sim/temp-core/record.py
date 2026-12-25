@@ -1,0 +1,344 @@
+"""Turn the `klt sim` reports of one campaign into an append-only record.
+
+Writes records/<ID>.md plus records/<ID>/{<group>.report.json,stdout.json}.gz
+and refuses to overwrite either. A unit with a missing value stays visible as
+"not run" or "failed"; nothing here grades a result against a ratified bound.
+"""
+
+from __future__ import annotations
+
+import gzip
+import hashlib
+import json
+import re
+from pathlib import Path
+
+import run
+
+HERE = Path(__file__).resolve().parent
+MEAS_RE = re.compile(r"^(\w+)\s*=\s*([-+]?[0-9.]+(?:[eE][-+]?[0-9]+)?)(?:\s|$)")
+SETTLE_BAND_K = 0.3          # sequence mean within this of the final value
+LOOP_CLOSED_V = 5e-3         # |V(a) - V(b)| that counts as a closed loop
+HEADROOM_V = 0.10
+SLOPE_MIN = 1.0e-3
+
+
+def parse(text: str) -> dict:
+    """Measurement name -> value from one unit's ngspice stdout."""
+    found = {}
+    for line in text.splitlines():
+        match = MEAS_RE.match(line)
+        if match:
+            found[match.group(1).removeprefix("m_")] = float(match.group(2))
+    return found
+
+
+def completed(text: str, u: run.Unit) -> bool:
+    """Whether the transient reached its stop time. An aborted ngspice run still
+    evaluates every `meas`, over a truncated window, and prints zeros."""
+    match = re.search(r"^m_ptat\s*=.*\bto=\s*(\S+)", text, re.M)
+    return bool(match) and float(match.group(1)) >= run.stop_time(u.wave, u.vdd) * (1 - 1e-6)
+
+
+def find_stdout(out_dir: Path, u: run.Unit) -> bytes:
+    path = out_dir / u.group / "artifacts" / u.uid / "stdout.bin"
+    return path.read_bytes() if path.is_file() else b""
+
+
+def collect(out_dir: Path) -> tuple[dict, dict]:
+    """({unit: values}, {unit id: raw stdout}). Takes the first solver attempt
+    whose transient reached its stop time; a unit with none has no values. The
+    key "attempt" is the index into run.SOLVERS that produced them."""
+    values, streams = {}, {}
+    for u in run.units():
+        values[u] = {}
+        for attempt in range(len(run.SOLVERS)):
+            directory = out_dir / f"retry{attempt}" if attempt else out_dir
+            text = find_stdout(directory, u).decode("utf-8", errors="replace")
+            if not text:
+                continue
+            streams[u.uid] = text
+            if completed(text, u):
+                values[u] = {**parse(text), "attempt": attempt}
+                break
+    return values, streams
+
+
+def fmt(value, scale: float = 1.0, digits: int = 3) -> str:
+    return "n/a" if value is None else f"{value * scale:.{digits}f}"
+
+
+def span(items, scale: float = 1.0, digits: int = 3) -> str:
+    items = [i for i in items if i is not None]
+    if not items:
+        return "n/a"
+    return f"{min(items) * scale:.{digits}f} to {max(items) * scale:.{digits}f}"
+
+
+def error_k(v_t, v_trim, temp) -> float | None:
+    """Spec row 5 error with one ideal continuous gain trim at 27 C / 1.20 V."""
+    if v_t is None or not v_trim:
+        return None
+    return run.T0 * v_t / v_trim - (temp + 273.15)
+
+
+def active(v: dict) -> bool:
+    return (v.get("iq1") is not None and v["iq1"] >= run.ACTIVE_A
+            and abs(v.get("ab", 1.0)) <= LOOP_CLOSED_V)
+
+
+def settle_us(v: dict) -> float | None:
+    """Time after the supply settles until every later sequence mean of PTAT
+    stays within SETTLE_BAND_K of the final window (None: not within the
+    observed sequences)."""
+    cycles = [v.get(f"cyc{k}") for k in range(run.SETTLE_CYCLES)]
+    final = v.get("ptat")
+    if final is None or None in cycles:
+        return None
+    band = SETTLE_BAND_K * final / run.T0
+    last_bad = max((k for k, c in enumerate(cycles) if abs(c - final) > band), default=-1)
+    if last_bad == run.SETTLE_CYCLES - 1:
+        return None
+    return (last_bad + 1) * run.SEQ_S * 1e6
+
+
+class Grid:
+    def __init__(self, values: dict):
+        self.by = {(u.variant, u.wave, u.corner, u.temp, u.vdd): v for u, v in values.items()}
+
+    def get(self, variant, wave, corner, temp, vdd) -> dict:
+        return self.by.get((variant, wave, corner, temp, vdd), {})
+
+
+def markdown(out_dir: Path, values: dict, record_id: str) -> str:
+    g = Grid(values)
+    corners = [c.name for c in run.resolve_corners([run.CORNER_SET])]
+    full = {u: v for u, v in values.items() if u.variant == "full"}
+    done = sum(v.get("ptat") is not None for v in values.values())
+    out = [f"# Record {record_id}: ptat_ctat_core characterization", ""]
+    if done < len(values):
+        missing = [u.uid for u, v in values.items() if v.get("ptat") is None]
+        out += [f"> **PARTIAL RECORD: {done} of {len(values)} units have results.** "
+                "`n/a` means no result (not run, or the run did not finish), not a "
+                "measured failure. Units without a result: "
+                + ", ".join(f"`{m}`" for m in missing[:40])
+                + (f" and {len(missing) - 40} more" if len(missing) > 40 else "") + ".", ""]
+    note = out_dir / "NOTE.md"
+    if note.is_file():
+        out += [note.read_text().rstrip(), ""]
+    sha = hashlib.sha256(run.NETLIST.read_bytes()).hexdigest()
+    jobs = []
+    for path in sorted(out_dir.glob("**/report.json")):
+        report = json.loads(path.read_text() or "{}")
+        jobs.append(f"{path.parent.relative_to(out_dir)}: `{report.get('backend', 'unknown')}`")
+    out += [
+        "Reported against **proposed** rows 5 and 6; no ratified pass or fail.",
+        "Schematic level. **Junction (`pnpMPA`) mismatch is not modelled** (spec "
+        "section 5), no device mismatch is sampled, and there are no layout "
+        "parasitics, so this record states no 3-sigma accuracy.",
+        "",
+        f"- DUT netlist: `design/ptat_ctat_core.spice`, sha256 `{sha}`",
+        f"- Corner set `{run.CORNER_SET}` (spec section 4 nine corners); temperatures "
+        f"{list(run.TEMPS)} C; supplies {list(run.SUPPLIES)} V",
+        "- `klt sim` deck-list runs and backend: " + ("; ".join(jobs) or "none"),
+        "- Start state: transient `uic` from 0 V; no `.ic`, `.nodeset` or forced "
+        "bias. Solver options, tried in order until the transient finishes (the "
+        "`pnpMPA` model otherwise aborts with \"timestep too small\"); units "
+        "finished per setting: " + "; ".join(
+            f"`{o}`: {sum(v.get('attempt') == k for v in values.values())}"
+            for k, o in enumerate(run.SOLVERS)) + ".",
+        f"- Clocks: ideal, rail-referenced; chop {1 / run.CHOP_S / 1e3:.0f} kHz, DEM "
+        f"sequence {run.SEQ_S * 1e6:.0f} us. **The on-die oscillator is budgeted in "
+        "the design note and not simulated.**",
+        "- Ramps: `fast10us` (0.12 V/us) and `slow100ms` (12 V/s), 2 ms hold. "
+        "**In `slow100ms` the clocks are held static (chop 0, DEM state 1) during "
+        "the ramp and start when the supply arrives**; a clocked 100 ms ramp is "
+        "not covered. `brownout`: released 300 us, 100 ns fall to 0.30 V, 100 us, "
+        "return at 0.12 V/us, 2 ms hold. These are startup checks, not the spec "
+        "section 3 dip grid (no dip-window step bound).",
+        f"- Averages are over {run.AVG_SEQS} whole cancellation sequences at the end "
+        "of the hold (more than 1 ms after the ramp).",
+        "- **Gain trim: ideal continuous gain** (not a finite code), one per corner "
+        "at 27 C / 1.20 V from the `fast10us` unit, held for every temperature "
+        "and supply: `E(T) = 300.15 * V(T) / V(27 C, 1.20 V) - T`. Code "
+        "quantisation and saturation are not included.",
+        "",
+        "## Startup",
+        "",
+        f"Active: |I_E(Q1)| >= {run.ACTIVE_A * 1e6:g} uA and |V(a) - V(b)| <= "
+        f"{LOOP_CLOSED_V * 1e3:g} mV in the final window.",
+        "",
+        "| waveform | units | with a result | bias active at end | not active |",
+        "|---|---|---|---|---|",
+    ]
+    for wave in run.WAVES:
+        units = {u: v for u, v in full.items() if u.group == wave}
+        ran = {u: v for u, v in units.items() if v.get("ptat") is not None}
+        bad = [f"{u.corner}/{u.temp}C/{u.vdd}V" for u, v in ran.items() if not active(v)]
+        out.append(f"| {wave} | {len(units)} | {len(ran)} "
+                   f"| {sum(active(v) for v in ran.values())} | {', '.join(bad) or 'none'} |")
+    dips = [v for u, v in full.items() if u.group == "brownout" and v.get("iq1_before") is not None]
+    out += ["", "Brown-out detail over the units that ran: I_E(Q1) before the dip "
+            f"{span([v.get('iq1_before') for v in dips], 1e6)} uA, at the 0.30 V bottom "
+            f"{span([v.get('iq1_dip') for v in dips], 1e6, 4)} uA.", "",
+            "## PTAT, CTAT and temperature error at every point", "",
+            "Values from `fast10us`. Slope is (V(125) - V(-40)) / 165 K at that supply. "
+            "`curv` is PTAT at 27 C minus the straight line through the -40 and "
+            "125 C points (CTAT likewise). Headroom is min(V, VDD - V) less half "
+            "the peak-to-peak ripple.", "",
+            "| corner | VDD | PTAT -40/27/125 (V) | slope (mV/K) | PTAT curv (mV) "
+            "| E -40 (K) | E 27 (K) | E 125 (K) | CTAT -40/27/125 (V) "
+            "| CTAT slope (mV/K) | CTAT curv (mV) | PTAT headroom (V) | CTAT headroom (V) |",
+            "|" + "---|" * 13]
+    errors, heads = [], {"ptat": [], "ctat": []}
+    slopes = []
+    for corner in corners:
+        trim = g.get("full", "fast10us", corner, 27, 1.2).get("ptat")
+        for vdd in run.SUPPLIES:
+            pts = {t: g.get("full", "fast10us", corner, t, vdd) for t in run.TEMPS}
+            cells, extra = [corner, f"{vdd}"], {}
+            for name in ("ptat", "ctat"):
+                v = [pts[t].get(name) for t in run.TEMPS]
+                slope = curv = None
+                if None not in v:
+                    slope = (v[2] - v[0]) / 165
+                    curv = v[1] - (v[0] + slope * 67)
+                room = []
+                for t in run.TEMPS:
+                    x, pp = pts[t].get(name), pts[t].get(f"{name}_pp")
+                    if x is not None and pp is not None:
+                        h = min(x, vdd - x) - pp / 2
+                        room.append(h)
+                        heads[name].append((h, corner, t, vdd))
+                extra[name] = ("/".join(fmt(x) for x in v), slope, curv,
+                               min(room) if len(room) == 3 else None)
+            errs = [error_k(pts[t].get("ptat"), trim, t) for t in run.TEMPS]
+            errors += [(e, corner, t, vdd) for e, t in zip(errs, run.TEMPS) if e is not None]
+            p, c = extra["ptat"], extra["ctat"]
+            if p[1] is not None:
+                slopes.append(p[1])
+            cells += [p[0], fmt(p[1], 1e3), fmt(p[2], 1e3, 2)]
+            cells += [fmt(e, 1, 2) for e in errs]
+            cells += [c[0], fmt(c[1], 1e3), fmt(c[2], 1e3, 2), fmt(p[3]), fmt(c[3])]
+            out.append("| " + " | ".join(cells) + " |")
+
+    def worst(items, key):
+        if not items:
+            return "n/a"
+        v, corner, t, vdd = key(items)
+        return f"{v:.3f} at {corner} / {t} C / {vdd} V"
+
+    out += ["", f"- Error range: {worst(errors, min)} to {worst(errors, max)} (K)",
+            f"- PTAT slope: {span(slopes, 1e3)} mV/K (proposed row 5: >= "
+            f"{SLOPE_MIN * 1e3:g})",
+            f"- Smallest PTAT headroom: {worst(heads['ptat'], min)}; smallest CTAT "
+            f"headroom: {worst(heads['ctat'], min)}; values are volts (proposed: >= {HEADROOM_V} V)",
+            "- Named points at 1.08 V, PTAT at +125 C: "
+            + ", ".join(f"{c} {fmt(g.get('full', 'fast10us', c, 125, 1.08).get('ptat'))}"
+                        for c in corners),
+            "- Named points at 1.08 V, CTAT at -40 C: "
+            + ", ".join(f"{c} {fmt(g.get('full', 'fast10us', c, -40, 1.08).get('ctat'))}"
+                        for c in corners),
+            "", "## Signed error at tt, 1.20 V", "",
+            "| T (C) | PTAT (V) | CTAT (V) | E (K) |", "|---|---|---|---|"]
+    trim = g.get("full", "fast10us", "tt", 27, 1.2).get("ptat")
+    for t in (-40, 0, 27, 50, 85, 125):
+        v = g.get("full", "fast10us", "tt", t, 1.2)
+        out.append(f"| {t} | {fmt(v.get('ptat'), 1, 4)} | {fmt(v.get('ctat'), 1, 4)} "
+                   f"| {fmt(error_k(v.get('ptat'), trim, t), 1, 2)} |")
+
+    def control(variant, t):
+        if variant == "full":
+            return g.get("full", "fast10us", "tt", t, 1.2)
+        return g.get(variant, "ctrl", "tt", t, 1.2)
+
+    def ctrl_error(variant, t):
+        # Each die is trimmed at 27 C with its own inserted error present.
+        return error_k(control(variant, t).get("ptat"), control(variant, 27).get("ptat"), t)
+
+    out += ["", "## Inserted-offset control (tt, 1.20 V)", "",
+            f"`{run.VOS_V * 1e3:+g} mV` in series with the core amplifier input, inside "
+            "the input chopper. Each die is trimmed at 27 C with the offset present. "
+            "Hand calculation: the loop forces `I*R1 = dVBE + Vos`, so "
+            "`E(T) = Vos*(T0 - T)/(s*T0 + Vos)` with `s = "
+            f"{run.DVBE_PER_K * 1e6:g} uV/K`. Offset-induced error = error with the "
+            "offset minus error without it, same clock state. "
+            f"**Agreement tolerance, set before the runs: +/-{run.AGREE_K} K.**", "",
+            "| T (C) | hand (K) | off, no offset E (K) | off, offset E (K) | off: induced (K) "
+            "| within tolerance | on, no offset E (K) | on, offset E (K) | on: remaining (K) |",
+            "|" + "---|" * 9]
+
+    def diff(a, b):
+        return None if a is None or b is None else a - b
+
+    for t in (-40, 125):
+        hand = run.hand_error(run.VOS_V, t)
+        off0, off1 = ctrl_error("off", t), ctrl_error("off_vos", t)
+        on0, on1 = ctrl_error("full", t), ctrl_error("on_vos", t)
+        induced = diff(off1, off0)
+        agree = "n/a" if induced is None else ("yes" if abs(induced - hand) <= run.AGREE_K else "**no**")
+        out.append(f"| {t} | {hand:.2f} | {fmt(off0, 1, 2)} | {fmt(off1, 1, 2)} "
+                   f"| {fmt(induced, 1, 2)} | {agree} | {fmt(on0, 1, 2)} | {fmt(on1, 1, 2)} "
+                   f"| {fmt(diff(on1, on0), 1, 2)} |")
+    out += ["", "## Buffer-offset and mirror-mismatch controls (tt, 1.20 V)", "",
+            f"`bvos`: {run.BUF_VOS_V * 1e3:+g} mV at the PTAT buffer input. `mm`: output "
+            f"mirror `M3` {run.MIRROR_MISMATCH:.0%} wider. A mirror error that is a "
+            "pure current ratio is mostly removed by the 27 C gain trim, so the "
+            "untrimmed shift of PTAT at 27 C is listed as well.", "",
+            "| case | untrimmed PTAT shift at 27 C (mV) | induced E at -40 C (K) "
+            "| induced E at 125 C (K) |", "|---|---|---|---|"]
+    for label, variant, base in (
+            ("buffer offset, cancellation off", "off_bvos", "off"),
+            ("buffer offset, cancellation on", "on_bvos", "full"),
+            ("mirror mismatch, cancellation off", "off_mm", "off"),
+            ("mirror mismatch, cancellation on", "on_mm", "full")):
+        shift = diff(control(variant, 27).get("ptat"), control(base, 27).get("ptat"))
+        out.append(f"| {label} | {fmt(shift, 1e3, 2)} "
+                   f"| {fmt(diff(ctrl_error(variant, -40), ctrl_error(base, -40)), 1, 2)} "
+                   f"| {fmt(diff(ctrl_error(variant, 125), ctrl_error(base, 125)), 1, 2)} |")
+    out += ["", "## Supply current, ripple and settling", "",
+            "`IDD` includes core, buffers, startup and clock-driven switches, with the "
+            "section 1 analog loads; it excludes the oscillator. Settling: time after "
+            "the supply arrives until every later sequence mean of PTAT stays within "
+            f"+/-{SETTLE_BAND_K} K of the final value (observed for "
+            f"{run.SETTLE_CYCLES * run.SEQ_S * 1e6:.0f} us).", "",
+            "| waveform | T (C) | IDD (uA) | PTAT ripple p-p (mV) | CTAT ripple p-p (mV) "
+            "| settling (us) | units not settled |", "|" + "---|" * 7]
+    for wave in run.WAVES:
+        for t in run.TEMPS:
+            rows = [v for u, v in full.items()
+                    if u.group == wave and u.temp == t and v.get("ptat") is not None]
+            settle = [settle_us(v) for v in rows]
+            out.append(f"| {wave} | {t} | {span([v.get('idd') for v in rows], 1e6, 2)} "
+                       f"| {span([v.get('ptat_pp') for v in rows], 1e3, 2)} "
+                       f"| {span([v.get('ctat_pp') for v in rows], 1e3, 2)} "
+                       f"| {span(settle, 1, 0)} | {sum(s is None for s in settle)} |")
+    q = g.get("full", "fast10us", "tt", 27, 1.2)
+    drift = [abs(v[f"{n}_x2"] / v[n] - 1) for v in full.values() for n in ("ptat", "idd")
+             if v.get(n) and v.get(f"{n}_x2") is not None]
+    out += ["", f"Nearest run to the row 6 quoted point (`tt`, 27 C rather than 25 C, "
+            f"1.20 V): **{fmt(q.get('idd'), 1e6, 2)} uA** over "
+            f"{run.AVG_SEQS * run.SEQ_S * 1e6:.0f} us. Largest change of a mean (PTAT "
+            f"or IDD) when the window is doubled, over all full-circuit units: "
+            f"{'n/a' if not drift else f'{max(drift):.3%}'}.",
+            "", "No unit is graded. Raw per-unit ngspice output is in "
+            f"`{record_id}/stdout.json.gz`; decks are regenerated by `run.py`.", ""]
+    return "\n".join(out)
+
+
+def write_record(out_dir: Path, record_id: str) -> None:
+    records = HERE / "records"
+    md, bundle = records / f"{record_id}.md", records / record_id
+    if md.exists() or bundle.exists():
+        raise SystemExit(f"record {record_id} already exists; records are append-only")
+    values, streams = collect(out_dir)
+    text = markdown(out_dir, values, record_id)
+    bundle.mkdir(parents=True)
+    for path in sorted(out_dir.glob("**/report.json")):
+        name = "-".join(path.parent.relative_to(out_dir).parts)
+        (bundle / f"{name}.report.json.gz").write_bytes(
+            gzip.compress(path.read_bytes(), mtime=0))
+    (bundle / "stdout.json.gz").write_bytes(
+        gzip.compress(json.dumps(streams, sort_keys=True).encode(), mtime=0))
+    md.write_text(text)
+    print(md)
