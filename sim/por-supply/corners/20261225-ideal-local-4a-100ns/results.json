@@ -1,0 +1,90 @@
+{
+ "label": "against proposed target",
+ "dut": "ideal_por_ptat.spice",
+ "params": {
+  "vrise": 1.0,
+  "vfall": 0.9,
+  "tglitch": 2.2e-06
+ },
+ "sample_trips_v": {
+  "rise": 0.9968533539219997,
+  "fall": 0.9031466460780002
+ },
+ "units": {
+  "4a-100ns@1.2": {
+   "samples": 4898,
+   "stimulus": {
+    "segments": [
+     {
+      "name": "ramp",
+      "v_start": 0.0,
+      "v_end": 1.2,
+      "duration_s": 0.0001,
+      "edge_10_90_s": 7.999999999833334e-05,
+      "slope_v_per_s": 12000.000000249998,
+      "declared_v_per_s": 11999.999999999998,
+      "resolution_s": 1.0000000000000108e-06
+     },
+     {
+      "name": "fall",
+      "v_start": 1.2,
+      "v_end": 0.6,
+      "duration_s": 1.25000000000125e-07,
+      "edge_10_90_s": 9.999997711493402e-08,
+      "slope_v_per_s": 4800001.098483418,
+      "declared_v_per_s": 4799999.999995199,
+      "resolution_s": 3.3785000001611276e-09
+     },
+     {
+      "name": "return",
+      "v_start": 0.6,
+      "v_end": 1.2,
+      "duration_s": 1.25000000000125e-07,
+      "edge_10_90_s": 1.000000036245445e-07,
+      "slope_v_per_s": 4799999.82602187,
+      "declared_v_per_s": 4799999.999995199,
+      "resolution_s": 4.2579999998994256e-09
+     }
+    ],
+    "matches": true,
+    "bottom_hold_s": 1.0000000041669385e-06,
+    "below_vfall_s": 1.1263106453091205e-06,
+    "at_overdrive_s": 1.1054782006218386e-06,
+    "window_max_step_s": 5.170100000027877e-09,
+    "window_step_limit_s": 1e-08
+   },
+   "releases": 1,
+   "assertions": 0,
+   "dips": [
+    {
+     "kind": "immune",
+     "start_s": 0.0021000618446574805,
+     "end_s": 0.0021011881553027897,
+     "vmin_v": 0.6,
+     "overdrive_entry_s": null,
+     "valid_low_s": null,
+     "assertions": 0
+    }
+   ],
+   "checks": {
+    "P1": {
+     "verdict": "PASS",
+     "codes": []
+    },
+    "P2": {
+     "verdict": "PASS",
+     "codes": []
+    },
+    "P3": {
+     "verdict": "PASS",
+     "codes": []
+    },
+    "P4": {
+     "verdict": "NOT_EVALUATED",
+     "codes": []
+    }
+   },
+   "verdict": "PASS"
+  }
+ }
+}
