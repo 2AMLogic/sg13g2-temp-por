@@ -1,8 +1,11 @@
 """The committed por_vref benches stay in step with the netlist and generator."""
 
+import json
 import sys
+import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 SIM = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(SIM), str(SIM / "por-vref-startup")]
@@ -46,6 +49,42 @@ class BenchTests(unittest.TestCase):
         self.assertEqual(record.lowest_in_tolerance(0.92), "0.925")
         self.assertEqual(record.lowest_in_tolerance(0.0), "<= 0.600")
         self.assertEqual(record.lowest_in_tolerance(1.32), "none")
+
+    def test_unit_whose_engine_failed_is_not_a_result(self):
+        good, bad = "full_slow100ms_tt_m40_108", "full_fast10us_tt_m40_120"
+        text = "vref_end            =  4.9e-01\nic1_end            =  4.3e-07\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            for uid in (good, bad):
+                (out / "artifacts" / uid).mkdir(parents=True)
+                (out / "artifacts" / uid / "stdout.bin").write_text(text)
+            (out / "report.json").write_text(json.dumps({"backend": "batch", "units": [
+                {"id": good, "status": "pass"},
+                {"id": bad, "status": "error",
+                 "diagnostics": [{"code": "engine_error"}]}]}))
+            report, results, streams, unfinished = record.collect(out)
+        self.assertEqual(results[("full", "slow100ms")][("tt", -40, 1.08)], record.parse(text))
+        self.assertEqual(results[("full", "fast10us")][("tt", -40, 1.2)], {})
+        self.assertEqual(streams[bad], text)
+        self.assertEqual(list(unfinished), [bad])
+        md = record.markdown(report, results, "t", unfinished)
+        self.assertIn("## Ran without finishing", md)
+        self.assertIn("error (engine_error): 1 unit(s): `full_fast10us_tt_m40_120`", md)
+        self.assertIn("or ran without the engine exiting 0", md)
+
+    def test_attach_collects_without_launching(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            with mock.patch.object(run.subprocess, "run", return_value=mock.Mock(returncode=0)) as run_:
+                self.assertEqual(run.attach(out, "klt-sim-0123456789ab", []), 0)
+            cmd = run_.call_args.args[0]
+            request = out / "request.json"
+            decks = len(json.loads(request.read_text())["decks"])
+        self.assertEqual(cmd[1:3], ["sim", str(request)])
+        self.assertEqual(cmd[cmd.index("--attach") + 1], "klt-sim-0123456789ab")
+        self.assertEqual(cmd[cmd.index("--backend") + 1], "batch")
+        self.assertNotIn("--wait-for-capacity", cmd)
+        self.assertEqual(decks, 513)
 
 
 if __name__ == "__main__":
