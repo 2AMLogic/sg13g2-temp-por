@@ -222,7 +222,8 @@ class CheckTests(unittest.TestCase):
         held = por_checks.check_supply(t, vdd, pin(t, vdd, deglitch=1.0), vc=1.2,
                                        vrise=VRISE, vfall=VFALL, lim=LIM)
         self.assertEqual(held[2].measurements["dips"][0]["kind"], "fault")
-        self.assertIn("missed_assertion", held[2].codes)
+        # The synthetic part only lets go when the rail passes 0.4 V: too late.
+        self.assertIn("late_assertion", held[2].codes)
 
     def test_too_few_samples_is_unresolved(self):
         stim = stimulus("W-100us")
