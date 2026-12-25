@@ -1,0 +1,164 @@
+#!/usr/bin/env python3
+"""Spec section 3 waveforms on the ideal stand-in, graded with P1-P4.
+
+    python3 sim/por-supply/run.py submit OUT [REGEX]  # one klt sim batch job
+    python3 sim/por-supply/run.py local OUT UNIT      # one-unit probe, here
+    python3 sim/por-supply/run.py grade OUT [REGEX]   # grade, write OUT/results.json
+
+A unit is ``<waveform>@<corner supply>``. The DUT is the behavioral
+``sim/decks/ideal_por_ptat.spice``: this exercises the bench and says nothing
+about a design. Put OUT under ``sim/por-supply/_build/`` (git-ignored).
+"""
+
+from __future__ import annotations
+
+import array
+import gzip
+import json
+import math
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+SIM = HERE.parent
+sys.path.insert(0, str(SIM))
+from harness import por_checks, supply  # noqa: E402
+
+IDEAL = SIM / "decks" / "ideal_por_ptat.spice"
+#: Deck parameters the bench passes the stand-in. tglitch: the 1 us default asserts on the 4a pulse; 2.2 us rejects it
+#: (ln 2 * tglitch = 1.52 us) and still meets the 3 us deadline.
+PARAMS = {"vrise": 1.0, "vfall": 0.9, "tglitch": 2.2e-6}
+
+
+def stand_in_trips(vrise: float, vfall: float, xm: float = 1e-3) -> tuple[float, float]:
+    """The stand-in's quasi-static trips: the fold points of its soft Schmitt
+    loop, a few mV inside its nominal ``vrise`` / ``vfall`` (``xm`` is the
+    deck's switch width). A design's trips are measured per die instead."""
+    span = vrise - vfall
+    h = 0.5 * (1 - math.sqrt(1 - 2 * xm / span))    # h (1 - h) = xm / (2 span)
+    offset = xm * math.atanh(2 * h - 1)
+    return vfall + span * (1 - h) + offset, vfall + span * h - offset
+
+
+VRISE, VFALL = stand_in_trips(PARAMS["vrise"], PARAMS["vfall"])
+SIGNALS = {"vdd": "v(vdd)", "rst_n": "v(rst_n)"}
+
+
+def circuit() -> list[str]:
+    params = " ".join(f"{k}={v:g}" for k, v in PARAMS.items())
+    return [IDEAL.read_text(),
+            f"Xdut vdd 0 por_raw rst_n ptat tset ideal_temp_por {params}",
+            "Vtset tset 0 27"]
+
+
+def units(pattern: str = "") -> dict[str, supply.Stimulus]:
+    out = {f"{s.wid}@{vc:g}": s for vc in supply.SUPPLIES
+           for s in supply.catalogue(vc, VFALL)}
+    return {k: s for k, s in out.items() if re.search(pattern, k)}
+
+
+def unit_dir(uid: str) -> str:
+    return uid.replace("@", "_at_")
+
+
+def write_request(out: Path, members: dict[str, supply.Stimulus]) -> Path:
+    (out / "decks").mkdir(parents=True, exist_ok=True)
+    entries = []
+    for uid, stim in members.items():
+        name = unit_dir(uid)
+        (out / "decks" / f"{name}.spice").write_text(supply.render_deck(stim, circuit(), SIGNALS))
+        entries.append({"id": name, "deck": f"decks/{name}.spice",
+                        "outputs": ["wave.txt.gz"], "timeout_s": 1500})
+    request = out / "request.json"
+    request.write_text(json.dumps({"models": {"pdk": "ihp-sg13g2"}, "decks": entries,
+                                   "options": {"mem_per_worker_mb": 2000}}, indent=1) + "\n")
+    return request
+
+
+def simulate(out: Path, members: dict[str, supply.Stimulus], backend: str) -> int:
+    request = write_request(out, members)
+    cmd = ["klt", "sim", str(request), "--backend", backend, "-o", str(out / "artifacts"),
+           "--report-out", str(out / "report.json"), "--format", "json"]
+    if backend == "batch":
+        cmd += ["--wait-for-capacity", os.environ.get("KLT_BATCH_CAPACITY_WAIT_S", "600")]
+    with open(out / "stdout.json", "w") as fh:
+        return subprocess.run(cmd, stdout=fh, check=False).returncode
+
+
+def load_wave(path: Path) -> list[array.array]:
+    """Columns of a gzipped ``wrdata`` file (compact: some have millions of rows)."""
+    with gzip.open(path, "rt") as fh:
+        columns = [array.array("d") for _ in fh.readline().split()]
+        if len(columns) != 1 + len(SIGNALS):
+            raise ValueError(f"{path}: unexpected header")
+        for line in fh:
+            for column, token in zip(columns, line.split(), strict=True):
+                column.append(float(token))
+    return columns
+
+
+def grade_unit(stim: supply.Stimulus, path: Path, lim: por_checks.PorLimits) -> dict:
+    t, vdd, rst = load_wave(path)
+    if not t or t[-1] < stim.tstop * (1 - 1e-6):
+        raise ValueError(f"{path}: transient stopped early")
+    measured = supply.measure_stimulus(stim, t, vdd, VFALL)
+    grades = por_checks.check_supply(t, vdd, rst, vc=stim.vc, vrise=VRISE, vfall=VFALL, lim=lim, window=stim.window)
+    grades.append(por_checks.check_bias(t, vdd, vc=stim.vc, lim=lim, bias={}, pins={}))
+    info = grades[0].measurements
+    row = {"samples": len(t), "stimulus": measured, "releases": info["releases"],
+           "assertions": info["assertions"], "dips": info["dips"]}
+    if not stim.scored:  # the 1 ns stress point: report the response, no verdict
+        row["verdict"] = "NOT_SCORED"
+        row["min_rst_over_vdd_in_window"] = min(
+            r / v for x, v, r in zip(t, vdd, rst)
+            if stim.window[0] <= x <= stim.window[1] + lim.post_dip_high_s)
+        return row
+    row["checks"] = {g.grader: {"verdict": g.verdict, "codes": g.codes} for g in grades}
+    row["verdict"] = por_checks.overall(grades) if measured["matches"] else "ERROR"
+    return row
+
+
+def grade(out: Path, pattern: str) -> int:
+    lim = por_checks.load_por_limits()
+    rows = {}
+    for uid, stim in units(pattern).items():
+        path = next(iter(sorted(
+            (out / "artifacts").rglob(f"{unit_dir(uid)}/**/wave.txt.gz"))), None)
+        if path is None:
+            continue
+        try:
+            rows[uid] = grade_unit(stim, path, lim)
+        except (OSError, ValueError) as exc:
+            rows[uid] = {"verdict": "ERROR", "detail": str(exc)}
+        checks = rows[uid].get("checks", {})
+        print(uid, rows[uid]["verdict"],
+              " ".join(f"{k}={v['verdict']}{v['codes'] or ''}" for k, v in checks.items()),
+              flush=True)
+    (out / "results.json").write_text(json.dumps(
+        {"label": por_checks.LABEL, "dut": IDEAL.name, "params": PARAMS,
+         "sample_trips_v": {"rise": VRISE, "fall": VFALL}, "units": rows},
+        indent=1) + "\n")
+    missing = sorted(set(units(pattern)) - set(rows))
+    counts: dict[str, int] = {}
+    for row in rows.values():
+        counts[row["verdict"]] = counts.get(row["verdict"], 0) + 1
+    print(f"graded {len(rows)} unit(s) {por_checks.LABEL}: {counts}; no waveform: {len(missing)}")
+    return 0 if rows and not missing and set(counts) <= {"PASS", "NOT_SCORED"} else 1
+
+
+def main(argv: list[str]) -> int:
+    if argv[:1] == ["submit"] and len(argv) in (2, 3):
+        return simulate(Path(argv[1]).resolve(), units(argv[2] if len(argv) == 3 else ""), "batch")
+    if argv[:1] == ["local"] and len(argv) == 3 and argv[2] in units():
+        return simulate(Path(argv[1]).resolve(), {argv[2]: units()[argv[2]]}, "local")
+    if argv[:1] == ["grade"] and len(argv) in (2, 3):
+        return grade(Path(argv[1]).resolve(), argv[2] if len(argv) == 3 else "")
+    print(__doc__, file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

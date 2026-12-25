@@ -1,0 +1,25 @@
+{
+  "_comment": [
+    "PROPOSED TARGET -- NOT A RATIFIED PASS/FAIL LIMIT.",
+    "Bounds of checks P1-P4 (spec/target-spec.md section 3), taken from the proposed rows 2-5.",
+    "Section 3 ratifies the waveforms and recorded quantities; these limits stay provisional",
+    "until a decision record ratifies the rows. Separate from sim/limits.json (smoke placeholders).",
+    "max_sample_gap_s is a bench resolution bound, not a spec value."
+  ],
+  "valid_low_max_v": 0.20,
+  "valid_from_vdd_v": 0.40,
+  "release_high_frac": 0.5,
+  "release_vdd_floor_v": 0.92,
+  "release_min_s": 1e-6,
+  "release_max_s": 1e-3,
+  "overdrive_v": 0.05,
+  "assert_deadline_s": 3e-6,
+  "immune_bottom_min_v": 0.60,
+  "immune_hold_max_s": 1e-6,
+  "immune_edge_max_s": 100e-9,
+  "post_dip_high_s": 10e-6,
+  "max_sample_gap_s": 2e-6,
+  "bias_tolerance_frac": 0.05,
+  "bias_settle_s": 1e-3,
+  "headroom_v": 0.10
+}
