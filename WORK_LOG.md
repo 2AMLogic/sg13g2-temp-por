@@ -10,8 +10,15 @@ _None yet._
 
 ## Entries
 
+### 2026-12-25
+
+- **PR #19**: feat(sim): register the spec §4 nine-corner set; add DR-0002
+- **Issue #16** (closed): Register the spec §4 nine-corner process set in the sim harness
+
 ### 2026-12-24
 
+- **PR #21**: refactor(sim): drop unused _is_valid_variant_dir and test-only Pdk.required_files
+- **Issue #20** (closed): Remove unused _is_valid_variant_dir wrapper and test-only Pdk.required_files from sim/harness/pdk.py
 - **PR #7**: docs: add target spec and ratifying decision record DR-0001
 - **Issue #1** (closed): Draft and ratify the target spec
 
