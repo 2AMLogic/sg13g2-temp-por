@@ -216,6 +216,14 @@ class CheckTests(unittest.TestCase):
                                        vrise=VRISE, vfall=VFALL, lim=LIM)
         self.assertIn("missed_assertion", held[2].codes)
 
+    def test_deadline_stands_when_a_slow_fall_ends_below_0v4(self):
+        t = [i * 1e-6 for i in range(3001)]
+        vdd = [min(1.2, x * 12000, max(0.2, 1.2 - (x - 1e-3) * 1000)) for x in t]
+        held = por_checks.check_supply(t, vdd, pin(t, vdd, deglitch=1.0), vc=1.2,
+                                       vrise=VRISE, vfall=VFALL, lim=LIM)
+        self.assertEqual(held[2].measurements["dips"][0]["kind"], "fault")
+        self.assertIn("missed_assertion", held[2].codes)
+
     def test_too_few_samples_is_unresolved(self):
         stim = stimulus("W-100us")
         t, vdd = sample(stim, coarse=5e-6)

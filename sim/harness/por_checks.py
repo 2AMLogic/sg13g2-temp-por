@@ -9,8 +9,9 @@ The checks read only the simulated supply and pin, the sample's own rising and
 falling trips and the corner supply -- never the waveform's name. A dip is
 classified from what the supply actually did:
 
-``restart``      it went below 0.4 V: startup rules 4c-4d apply on return.
-``fault``        continuously at or below ``vfall - 50 mV`` for 3 us (4b).
+``fault``        continuously at or below ``vfall - 50 mV`` for 3 us (4b), at or
+                 above 0.4 V until that deadline.
+``restart``      otherwise, below 0.4 V: startup rules 4c-4d apply on return.
 ``immune``       bottom >= 0.60 V, bottom hold <= 1 us, both edges <= 100 ns (4a).
 ``unspecified``  anything else: stay released, or assert once.
 
@@ -133,10 +134,14 @@ def classify_dips(t, vdd, vc: float, vfall: float, lim: PorLimits) -> list[_Dip]
                 since = None
         if t_od is None and since is not None and t[min(j, len(t) - 1)] - since >= lim.assert_deadline_s:
             t_od = since
-        if vmin < lim.valid_from_vdd_v - _EPS_V:
-            kind = "restart"
-        elif t_od is not None:
+        # The 4b deadline stands if the rail stays >= 0.4 V until it expires,
+        # whatever it does afterwards.
+        if t_od is not None and min(
+                vdd[i:bisect_right(t, t_od + lim.assert_deadline_s) + 1]
+        ) >= lim.valid_from_vdd_v - _EPS_V:
             kind = "fault"
+        elif vmin < lim.valid_from_vdd_v - _EPS_V:
+            kind = "restart"
         else:
             kind = "unspecified"
             if vmin >= lim.immune_bottom_min_v - _EPS_V:
