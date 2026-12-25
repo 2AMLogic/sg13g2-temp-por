@@ -506,8 +506,12 @@ typical MOS, so each axis is exercised on its own.
 - The junction corners carry the sensing device's parameters on their own
   axis (`sgp_mpa_is` 0.87 – 1.13 and `sgp_mpa_bf` 0.76 – 1.24 across
   `hbt_wcs` … `hbt_bcs`).
-- This is the same nine-corner shape as `gf180-temp-por`, so the sibling
-  benches port without re-indexing.
+- The count and the single-axis passive and junction corners follow
+  `gf180-temp-por`, but the coverage differs. There `ff` and `ss` skew every
+  device family together; here they skew MOS only, so no point in this grid
+  combines a MOS extreme with a resistor, capacitor or junction extreme. The
+  all-family `bcs` / `wcs` harness corners are outside it. A sibling bench
+  ported here needs its corner names and its reading of `ff` / `ss` remapped.
 
 **Axes.**
 
@@ -520,11 +524,6 @@ typical MOS, so each axis is exercised on its own.
 | Supply, dip | §3 dip grid | Row 4 |
 
 The electrical grid has **81 points**. Rows 7–8 use the same signed-off layout.
-
-**Harness gap.** `sim/harness/corners.py` does not yet register `res_bcs`,
-`res_wcs`, `hbt_bcs` or `hbt_wcs` as tabulated (its `bcs` / `wcs` skew every
-family together), so no record can yet claim this grid
-([issue #16](https://github.com/2AMLogic/sg13g2-temp-por/issues/16)).
 
 **Scalar mismatch statistics [P].** Use the PDK's `<corner>_mismatch` sections
 and enable `mm_ok = 1` on devices that support it. Sample rows 2, 3 and 5 at

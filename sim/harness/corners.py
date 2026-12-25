@@ -3,8 +3,8 @@
 GENERIC CORE:
 
 - The classic five-corner MOS process sweep (``tt``, ``ff``, ``ss``, ``fs``,
-  ``sf``) most open PDKs ship a ``.lib`` section for, registered below as the
-  default ``CORNER_SETS["mos"]``. ``CORNER_SETS["tt"]`` is the reduced,
+  ``sf``) most open PDKs ship a ``.lib`` section for, registered below as
+  ``CORNER_SETS["mos"]``. ``CORNER_SETS["tt"]`` is the reduced,
   single-corner smoke-test set (not a valid evidence matrix on its own).
 - :class:`Corner`, :class:`PvtPoint`, :func:`build_grid`, :func:`supply_points`,
   :func:`resolve_corners` -- the PVT-grid arithmetic itself (a corner ×
@@ -46,6 +46,15 @@ The pairing of the all-family ``bcs`` / ``wcs`` corners mirrors
 ``2AMLogic/sg13g2-bandgap``'s ``sim/harness/klt_corner_bundle.py``
 (``typ``/``bcs``/``wcs``/``sf``/``fs``; its ``typ`` is this module's
 ``tt``), so records from the two repos name the same section triples.
+
+The target spec's corner matrix (``spec/target-spec.md`` §4) exercises each
+device axis on its own, so besides the five MOS corners this block registers
+``res_bcs`` / ``res_wcs`` (resistor and capacitor skewed together, MOS and
+HBT typical) and ``hbt_bcs`` / ``hbt_wcs`` (HBT alone skewed). Corner set
+``spec`` is those nine in the spec table's order -- the selection a record
+against the §4 grid names -- and ``spec_mm`` their mismatch twins. ``spec``
+is this block's :data:`DEFAULT_CORNER_SET`, and a run holding neither set in
+full is a subset of the mandated matrix (:data:`REQUIRED_CORNER_SETS`).
 
 Each deterministic corner has a ``_mm`` twin that selects the PDK's
 ``*_mismatch`` sections -- the same skews with the per-instance
@@ -113,15 +122,25 @@ CORNERS: dict[str, Corner] = {
 SG13G2_BCS_SECTIONS: tuple[str, ...] = ("mos_ff", "mos_ff", *_BCS)
 SG13G2_WCS_SECTIONS: tuple[str, ...] = ("mos_ss", "mos_ss", *_WCS)
 #: Deterministic corners that have a mismatch-enabled twin.
-SG13G2_DETERMINISTIC: tuple[str, ...] = ("tt", "ff", "ss", "fs", "sf", "bcs", "wcs")
+SG13G2_DETERMINISTIC: tuple[str, ...] = (
+    "tt", "ff", "ss", "fs", "sf",
+    "bcs", "wcs",
+    "res_bcs", "res_wcs", "hbt_bcs", "hbt_wcs",
+)
 
 CORNER_SETS: dict[str, tuple[str, ...]] = {
     # Minimum bar for a quick smoke run. Not a valid evidence matrix on its own.
     "tt": ("tt",),
-    # The five classic MOS corners -- the default.
+    # The five classic MOS corners. A subset of the §4 grid, for iteration.
     "mos": ("tt", "ff", "ss", "fs", "sf"),
 }
-DEFAULT_CORNER_SET = "mos"
+#: Registered below. Not ``mos``: the §4 passive and junction corners move the
+#: devices that set the spec, so the whole grid is what a run gets unasked
+#: (``spec/decision-records/DR-0002-spec-corner-set.md``).
+DEFAULT_CORNER_SET = "spec"
+#: A run covers the process axis of the mandated matrix only if it holds every
+#: corner of at least one of these sets (see report.matrix_conformance).
+REQUIRED_CORNER_SETS: tuple[str, ...] = ("spec", "spec_mm")
 
 
 def mismatch_sections(sections: tuple[str, ...]) -> tuple[str, ...]:
@@ -130,18 +149,28 @@ def mismatch_sections(sections: tuple[str, ...]) -> tuple[str, ...]:
 
 
 def register_sg13g2_corners() -> None:
-    """Register the all-family and Monte Carlo corners of IHP SG13G2.
+    """Register the all-family, single-axis and Monte Carlo corners of IHP SG13G2.
 
     Idempotent; called once at import so a block never has to remember to.
-    Adds ``bcs`` / ``wcs`` (every family skewed together), one ``<name>_mm``
-    mismatch twin per deterministic corner, ``tt_stat``, and the sets
-    ``sg13g2`` (``tt``/``bcs``/``wcs``/``fs``/``sf``), ``mos_mm`` and
-    ``sg13g2_mm``.
+    Adds ``bcs`` / ``wcs`` (every family skewed together), the target spec §4
+    single-axis corners ``res_bcs`` / ``res_wcs`` / ``hbt_bcs`` / ``hbt_wcs``,
+    one ``<name>_mm`` mismatch twin per deterministic corner, ``tt_stat``, and
+    the sets ``sg13g2`` (``tt``/``bcs``/``wcs``/``fs``/``sf``), ``mos_mm``,
+    ``sg13g2_mm``, ``spec`` (the spec §4 nine-corner grid, in its table's
+    order) and ``spec_mm``.
     """
     register_corner("bcs", SG13G2_BCS_SECTIONS,
                     "best case: fast MOS (lv, hv) / best-case HBT / resistor / capacitor")
     register_corner("wcs", SG13G2_WCS_SECTIONS,
                     "worst case: slow MOS (lv, hv) / worst-case HBT / resistor / capacitor")
+    register_corner("res_bcs", ("mos_tt", "mos_tt", "hbt_typ", "res_bcs", "cap_bcs"),
+                    "best-case resistor / capacitor at typical MOS (lv, hv) and typical HBT")
+    register_corner("res_wcs", ("mos_tt", "mos_tt", "hbt_typ", "res_wcs", "cap_wcs"),
+                    "worst-case resistor / capacitor at typical MOS (lv, hv) and typical HBT")
+    register_corner("hbt_bcs", ("mos_tt", "mos_tt", "hbt_bcs", "res_typ", "cap_typ"),
+                    "best-case HBT at typical MOS (lv, hv) / typical resistor / typical capacitor")
+    register_corner("hbt_wcs", ("mos_tt", "mos_tt", "hbt_wcs", "res_typ", "cap_typ"),
+                    "worst-case HBT at typical MOS (lv, hv) / typical resistor / typical capacitor")
     for name in SG13G2_DETERMINISTIC:
         base = CORNERS[name]
         register_corner(f"{name}_mm", mismatch_sections(base.sections),
@@ -152,6 +181,9 @@ def register_sg13g2_corners() -> None:
     register_corner_set("sg13g2", ("tt", "bcs", "wcs", "fs", "sf"))
     register_corner_set("mos_mm", tuple(f"{name}_mm" for name in CORNER_SETS["mos"]))
     register_corner_set("sg13g2_mm", tuple(f"{name}_mm" for name in CORNER_SETS["sg13g2"]))
+    register_corner_set("spec", ("tt", "ss", "ff", "sf", "fs",
+                                 "res_bcs", "res_wcs", "hbt_bcs", "hbt_wcs"))
+    register_corner_set("spec_mm", tuple(f"{name}_mm" for name in CORNER_SETS["spec"]))
 
 
 def register_corner(

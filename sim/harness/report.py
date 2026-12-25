@@ -42,7 +42,12 @@ from collections import defaultdict
 from pathlib import Path
 
 from . import HARNESS_VERSION, UPSTREAM_PATTERN
-from .corners import DEFAULT_SUPPLY_TOLERANCE, DEFAULT_TEMPERATURES_C
+from .corners import (
+    CORNER_SETS,
+    DEFAULT_SUPPLY_TOLERANCE,
+    DEFAULT_TEMPERATURES_C,
+    REQUIRED_CORNER_SETS,
+)
 from .evidence import BaseExtensions
 from .pdk import Pdk
 from .runner import PointResult
@@ -57,9 +62,6 @@ EVIDENCE_DIR = "corners"
 #: Present in a bundle until its record is written; see reserve_record_id.
 INCOMPLETE_MARKER = "INCOMPLETE"
 
-#: Minimum number of distinct process corners for the matrix to count as
-#: "full" without a written justification.
-MIN_PROCESS_CORNERS = 3
 
 #: Maximum number of absent tuples listed in coverage metadata; the exact
 #: total is always reported separately.
@@ -558,11 +560,15 @@ def matrix_conformance(tb: Testbench, points) -> dict:
         missing.append(
             "supply: missing " + ", ".join(f"{v:.2f} V" for v in sorted(required_supplies - supplies))
         )
-    if len(process) < MIN_PROCESS_CORNERS:
-        missing.append(
-            f"process: only {len(process)} corner(s) ({', '.join(sorted(process))}); "
-            f"at least {MIN_PROCESS_CORNERS} expected"
-        )
+    # A corner count is not enough: the five MOS corners never move a
+    # resistor, capacitor or junction. Require a whole §4 set, and report the
+    # gap against the one this run comes closest to.
+    absent_corners = min(
+        ([c for c in CORNER_SETS[name] if c not in process] for name in REQUIRED_CORNER_SETS),
+        key=len,
+    )
+    if absent_corners:
+        missing.append("process: missing " + ", ".join(absent_corners))
 
     # Tuple coverage: every observed process must appear at every required
     # temperature/supply, and the observed axes must form a full Cartesian
