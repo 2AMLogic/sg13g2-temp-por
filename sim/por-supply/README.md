@@ -6,13 +6,19 @@ Every result from this bench is a result **against a proposed target**
 about a design.
 
 ```
-python3 sim/por-supply/run.py submit sim/por-supply/_build/all     # klt sim batch job
+python3 sim/por-supply/run.py submit sim/por-supply/_build/all     # klt sim --batch-set, 10 units a job
 python3 sim/por-supply/run.py grade  sim/por-supply/_build/all     # P1-P4, results.json
 ```
 
 `submit` and `grade` take a regular expression over unit names
 (`<waveform>@<corner supply>`). Never run a set of units locally; `local` runs
-exactly one.
+exactly one. Both leave out the long units (below) unless `--long` is given.
+Each artifact is named after the hash of its deck, so a waveform simulated with
+other parameters, trips or stimulus is not graded.
+
+`_build/` is git-ignored scratch. To record a run as evidence, copy its
+`results.json` (deck parameters, sample trips, verdicts) to a new directory
+`sim/por-supply/corners/<run-id>/` and commit it.
 
 ## Waveforms (`sim/harness/supply.py`)
 
@@ -31,7 +37,8 @@ The fine step (a tenth of the falling-edge time) holds only inside the dip
 window, set by an unconnected `PULSE` source whose corners ngspice must step
 on. A 12 V/s return stretches that window to tens of milliseconds, so those
 units (`*-12Vps`, `4c-step`) produce about 2.5 × 10⁷ samples and 300 MB each.
-Time and size them before asking for all of them across a PVT grid.
+These are the long units: time and size them before passing `--long` across a
+PVT grid.
 
 ## Checks (`sim/harness/por_checks.py`)
 

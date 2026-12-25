@@ -7,6 +7,7 @@ negative control plants exactly one defect.
 
 from __future__ import annotations
 
+import importlib.util
 import unittest
 
 from testutil import SIM_DIR  # noqa: F401  (puts sim/ on sys.path)
@@ -275,6 +276,29 @@ class BiasTests(unittest.TestCase):
             self.T[:500], self.VDD[:500], vc=1.2, lim=LIM,
             bias={"i": ([1.0] * 500, 1.0)}, pins={"ptat": [0.5] * 500, "ctat": [0.5] * 500})
         self.assertEqual(grade_.verdict, "UNRESOLVED")
+
+def load_bench():
+    """``sim/por-supply/run.py`` under its own module name (other benches have a ``run.py``)."""
+    spec = importlib.util.spec_from_file_location("por_supply_run", SIM_DIR / "por-supply" / "run.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class BenchRunner(unittest.TestCase):
+    def test_long_units_are_opt_in(self):
+        bench = load_bench()
+        left_out = set(bench.units()) - set(bench.select("", False))
+        self.assertEqual(left_out, {k for k in bench.units()
+                                    if "-12Vps@" in k or k.startswith("4c-step@")})
+        self.assertEqual(set(bench.select("", True)), set(bench.units()))
+
+    def test_artifact_name_changes_with_the_deck_parameters(self):
+        bench = load_bench()
+        uid, stim = next(iter(bench.units("^W-fast@1.2$").items()))
+        before = bench.unit_dir(uid, bench.deck_text(stim))
+        bench.PARAMS = {**bench.PARAMS, "tglitch": 1e-6}
+        self.assertNotEqual(bench.unit_dir(uid, bench.deck_text(stim)), before)
 
 
 if __name__ == "__main__":

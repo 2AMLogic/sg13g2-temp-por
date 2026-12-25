@@ -1,9 +1,13 @@
 #!/usr/bin/env python3
 """Spec section 3 waveforms on the ideal stand-in, graded with P1-P4.
 
-    python3 sim/por-supply/run.py submit OUT [REGEX]  # one klt sim batch job
+    python3 sim/por-supply/run.py submit OUT [REGEX] [--long]  # klt sim batch jobs, in shards
     python3 sim/por-supply/run.py local OUT UNIT      # one-unit probe, here
-    python3 sim/por-supply/run.py grade OUT [REGEX]   # grade, write OUT/results.json
+    python3 sim/por-supply/run.py grade OUT [REGEX] [--long]   # grade, write OUT/results.json
+
+``submit`` and ``grade`` leave out the long 12 V/s units unless ``--long`` is
+given. An artifact is named after the hash of its deck, so ``grade`` never
+reads a waveform simulated with other parameters, trips or stimulus.
 
 A unit is ``<waveform>@<corner supply>``. The DUT is the behavioral
 ``sim/decks/ideal_por_ptat.spice``: this exercises the bench and says nothing
@@ -14,6 +18,7 @@ from __future__ import annotations
 
 import array
 import gzip
+import hashlib
 import json
 import math
 import os
@@ -60,30 +65,57 @@ def units(pattern: str = "") -> dict[str, supply.Stimulus]:
     return {k: s for k, s in out.items() if re.search(pattern, k)}
 
 
-def unit_dir(uid: str) -> str:
-    return uid.replace("@", "_at_")
+#: Units per batch job: one request for the whole set is more likely to be refused for fleet capacity.
+SHARD_UNITS = 10
+#: A dip window holding more fine steps than this is a "long" unit (~300 MB).
+LONG_WINDOW_STEPS = 1e6
 
 
-def write_request(out: Path, members: dict[str, supply.Stimulus]) -> Path:
+def is_long(stim: supply.Stimulus) -> bool:
+    if not stim.window:
+        return False
+    start, end, max_step = stim.window
+    return (end - start) / max_step > LONG_WINDOW_STEPS
+
+
+def select(pattern: str, long: bool) -> dict[str, supply.Stimulus]:
+    return {k: s for k, s in units(pattern).items() if long or not is_long(s)}
+
+
+def deck_text(stim: supply.Stimulus) -> str:
+    return supply.render_deck(stim, circuit(), SIGNALS)
+
+
+def unit_dir(uid: str, deck: str) -> str:
+    digest = hashlib.sha256(deck.encode()).hexdigest()[:8]
+    return f"{uid.replace('@', '_at_')}-{digest}"
+
+
+def write_request(out: Path, members: dict[str, supply.Stimulus], stem: str = "request") -> Path:
     (out / "decks").mkdir(parents=True, exist_ok=True)
     entries = []
     for uid, stim in members.items():
-        name = unit_dir(uid)
-        (out / "decks" / f"{name}.spice").write_text(supply.render_deck(stim, circuit(), SIGNALS))
+        deck = deck_text(stim)
+        name = unit_dir(uid, deck)
+        (out / "decks" / f"{name}.spice").write_text(deck)
         entries.append({"id": name, "deck": f"decks/{name}.spice",
                         "outputs": ["wave.txt.gz"], "timeout_s": 1500})
-    request = out / "request.json"
+    request = out / f"{stem}.json"
     request.write_text(json.dumps({"models": {"pdk": "ihp-sg13g2"}, "decks": entries,
                                    "options": {"mem_per_worker_mb": 2000}}, indent=1) + "\n")
     return request
 
 
 def simulate(out: Path, members: dict[str, supply.Stimulus], backend: str) -> int:
-    request = write_request(out, members)
-    cmd = ["klt", "sim", str(request), "--backend", backend, "-o", str(out / "artifacts"),
-           "--report-out", str(out / "report.json"), "--format", "json"]
+    wait = ["--wait-for-capacity", os.environ.get("KLT_BATCH_CAPACITY_WAIT_S", "600")]
+    cmd = ["klt", "sim", "--backend", backend, "-o", str(out / "artifacts"), "--format", "json"]
     if backend == "batch":
-        cmd += ["--wait-for-capacity", os.environ.get("KLT_BATCH_CAPACITY_WAIT_S", "600")]
+        items = list(members.items())
+        requests = [str(write_request(out, dict(items[i:i + SHARD_UNITS]), f"shard{i // SHARD_UNITS:02d}"))
+                    for i in range(0, len(items), SHARD_UNITS)]
+        cmd += ["--batch-set", *requests, "--max-in-flight", "3", "--capacity-retries", "1", *wait]
+    else:
+        cmd += [str(write_request(out, members)), "--report-out", str(out / "report.json")]
     with open(out / "stdout.json", "w") as fh:
         return subprocess.run(cmd, stdout=fh, check=False).returncode
 
@@ -121,12 +153,14 @@ def grade_unit(stim: supply.Stimulus, path: Path, lim: por_checks.PorLimits) -> 
     return row
 
 
-def grade(out: Path, pattern: str) -> int:
+def grade(out: Path, pattern: str, long: bool = False) -> int:
     lim = por_checks.load_por_limits()
     rows = {}
-    for uid, stim in units(pattern).items():
+    selected = select(pattern, long)
+    for uid, stim in selected.items():
+        name = unit_dir(uid, deck_text(stim))
         path = next(iter(sorted(
-            (out / "artifacts").rglob(f"{unit_dir(uid)}/**/wave.txt.gz"))), None)
+            (out / "artifacts").rglob(f"{name}/**/wave.txt.gz"))), None)
         if path is None:
             continue
         try:
@@ -141,7 +175,7 @@ def grade(out: Path, pattern: str) -> int:
         {"label": por_checks.LABEL, "dut": IDEAL.name, "params": PARAMS,
          "sample_trips_v": {"rise": VRISE, "fall": VFALL}, "units": rows},
         indent=1) + "\n")
-    missing = sorted(set(units(pattern)) - set(rows))
+    missing = sorted(set(selected) - set(rows))
     counts: dict[str, int] = {}
     for row in rows.values():
         counts[row["verdict"]] = counts.get(row["verdict"], 0) + 1
@@ -150,12 +184,21 @@ def grade(out: Path, pattern: str) -> int:
 
 
 def main(argv: list[str]) -> int:
+    long = "--long" in argv
+    argv = [a for a in argv if a != "--long"]
     if argv[:1] == ["submit"] and len(argv) in (2, 3):
-        return simulate(Path(argv[1]).resolve(), units(argv[2] if len(argv) == 3 else ""), "batch")
+        pattern = argv[2] if len(argv) == 3 else ""
+        members = select(pattern, long)
+        skipped = len(units(pattern)) - len(members)
+        if skipped:
+            print(f"left out {skipped} long unit(s); add --long to run them", file=sys.stderr)
+        if not members:
+            return 2
+        return simulate(Path(argv[1]).resolve(), members, "batch")
     if argv[:1] == ["local"] and len(argv) == 3 and argv[2] in units():
         return simulate(Path(argv[1]).resolve(), {argv[2]: units()[argv[2]]}, "local")
     if argv[:1] == ["grade"] and len(argv) in (2, 3):
-        return grade(Path(argv[1]).resolve(), argv[2] if len(argv) == 3 else "")
+        return grade(Path(argv[1]).resolve(), argv[2] if len(argv) == 3 else "", long)
     print(__doc__, file=sys.stderr)
     return 2
 
