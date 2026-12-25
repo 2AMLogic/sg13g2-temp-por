@@ -1,19 +1,19 @@
 #!/usr/bin/env python3
 """Startup and DC characterization of design/por_vref (issue #24), via `klt sim`.
 
-    python3 sim/por-vref-startup/run.py generate     # testbench/ bodies + requests
-    python3 sim/por-vref-startup/run.py submit OUT   # whole grid on the batch fleet
+    python3 sim/por-vref-startup/run.py generate     # testbench/ circuit bodies
+    python3 sim/por-vref-startup/run.py submit OUT   # whole grid as one batch job
     python3 sim/por-vref-startup/run.py record OUT ID  # append records/ID*
 
+The grid is one `klt sim` deck-list request (one fleet launch for all units).
 Characterization against proposed spec rows: no pass/fail limit is applied.
 Standard library only; PVT sections come from sim/harness/corners.py.
 """
 
 from __future__ import annotations
 
-import gzip
-import hashlib
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -79,89 +79,93 @@ def body(variant: str, kind: str) -> str:
             + variant_netlist(variant, NETLIST.read_text()))
 
 
-def process_axis() -> list[dict]:
-    axis = []
-    for corner in resolve_corners([CORNER_SET]):
-        sections = dict(zip(FAMILIES, corner.sections))
-        axis.append({"name": corner.name, "sections": [
-            {"lib": f"libs.tech/ngspice/models/{lib}", "section": sections[fam]}
-            for fam, lib in FAMILY_LIBS.items()]})
-    return axis
-
-
-def request(variant: str, kind: str) -> dict:
-    osdi = [{"pdk_relative": f"libs.tech/ngspice/osdi/{name}.osdi"}
-            for name in ("psp103", "psp103_nqs", "r3_cmc")]
-    save = ["v(vdd)", "v(vref)", "v(xdut.na)", "v(xdut.ne)", "v(xdut.vg)",
-            "i(vdd)", Q1, Q2]
-    corners = {"process": process_axis(), "temperature_c": TEMPS}
-    meas = []
-
-    def card(name, text, unit):
-        meas.append({"name": name, "unit": unit, "spice": f".meas {text}"})
-
+def measurements(variant: str, kind: str) -> list[str]:
+    """ngspice control-block commands that produce one unit's numbers."""
+    cmds = [f"let ic1 = {Q1}", f"let ic2 = {Q2}"]
     if kind == "dc":
-        analysis = {"kind": "dc", "args": f"Vdd {DC_TOP} {DC_BOTTOM} -{DC_STEP}"}
-        nom = round((DC_TOP - 1.2) / DC_STEP)
         for v in (0.92, 1.08, 1.2, 1.32):
-            card(f"vref_{round(v * 100)}", f"dc vref_{round(v * 100)} FIND v(vref) AT={v}", "V")
-        card("idd_120", "dc idd_120 FIND i(vdd) AT=1.2", "A")
-        card("ic1_120", f"dc ic1_120 FIND {Q1} AT=1.2", "A")
-        # Highest swept supply that is out of tolerance (0 when none is).
-        meas.append({"name": "vdd_out_max", "unit": "V", "expr":
-                     f"vecmax(v(vdd) * (abs(v(vref) / v(vref)[{nom}] - 1) gt {TOLERANCE}))"})
+            cmds.append(f"meas dc vref_{round(v * 100)} FIND v(vref) AT={v}")
+        nom = round((DC_TOP - 1.2) / DC_STEP)
+        cmds += ["meas dc idd_120 FIND i(vdd) AT=1.2", "meas dc ic1_120 FIND ic1 AT=1.2",
+                 # Highest swept supply that is out of tolerance (0 when none is).
+                 f"let vdd_out_max = vecmax(v(vdd) * (abs(v(vref) / v(vref)[{nom}] - 1) "
+                 f"gt {TOLERANCE}))",
+                 "print vdd_out_max"]
+        return cmds
+    at = f"{RAMPS[kind][2] * 0.999:g}"
+    for name, vec in (("vref_end", "v(vref)"), ("vbe_q1", "v(xdut.na)"),
+                      ("vbe_q2", "v(xdut.ne)"), ("ic1_end", "ic1"), ("ic2_end", "ic2"),
+                      ("idd_end", "i(vdd)"), ("vg_end", "v(xdut.vg)")):
+        cmds.append(f"meas tran {name} FIND {vec} AT={at}")
+    cmds += ["meas tran vref_peak MAX v(vref)", "meas tran ic1_peak MAX ic1"]
+    if variant == "full":
+        cmds.append(f"meas tran t_active WHEN ic1={ACTIVE_IC_A:g} RISE=1")
+    return cmds
+
+
+def deck(variant: str, kind: str, corner, temp: int, vdd: float | None) -> str:
+    """One complete ngspice deck; PDK paths resolve on the executing host."""
+    pdk = "$PDK_ROOT/ihp-sg13g2/libs.tech/ngspice"
+    sections = dict(zip(FAMILIES, corner.sections))
+    lines = [f"* por_vref {variant} {kind} {corner.name} {temp}C"]
+    lines += [f".lib {pdk}/models/{lib} {sections[fam]}" for fam, lib in FAMILY_LIBS.items()]
+    lines.append(f".temp {temp}")
+    netlist = body(variant, kind)
+    if vdd is not None:
+        netlist = netlist.replace(".param vddf=1.2\n", f".param vddf={vdd}\n")
+    lines.append(netlist.rstrip("\n"))
+    lines += [".control", "set numdgt=10", "set measureprec=10"]
+    lines += [f"pre_osdi {pdk}/osdi/{n}.osdi" for n in ("psp103", "psp103_nqs", "r3_cmc")]
+    lines.append(f"save v(vdd) v(vref) v(xdut.na) v(xdut.ne) v(xdut.vg) i(vdd) {Q1} {Q2}")
+    if kind == "dc":
+        lines.append(f"dc Vdd {DC_TOP} {DC_BOTTOM} -{DC_STEP}")
     else:
-        _, args, end = RAMPS[kind]
-        analysis = {"kind": "tran", "args": args}
-        corners["params"] = {"vddf": SUPPLIES}
-        at = f"{end * 0.999:g}"
-        for name, vec, unit in (("vref_end", "v(vref)", "V"), ("vbe_q1", "v(xdut.na)", "V"),
-                                ("vbe_q2", "v(xdut.ne)", "V"), ("ic1_end", Q1, "A"),
-                                ("ic2_end", Q2, "A"), ("idd_end", "i(vdd)", "A"),
-                                ("vg_end", "v(xdut.vg)", "V")):
-            card(name, f"tran {name} FIND {vec} AT={at}", unit)
-        card("vref_peak", "tran vref_peak MAX v(vref)", "V")
-        card("ic1_peak", f"tran ic1_peak MAX {Q1}", "A")
-        if variant == "full":
-            card("t_active", f"tran t_active WHEN {Q1}={ACTIVE_IC_A:g} RISE=1", "s")
-    return {
-        "netlist": f"{variant}_{kind}.spice",
-        "engine": "ngspice",
-        "models": {"pdk": "ihp-sg13g2"},
-        "corners": corners,
-        "analysis": analysis,
-        "measurements": meas,
-        "options": {"osdi_preload": osdi, "save_vectors": save, "timeout_s": 300,
-                    "ngspice_init": ["set numdgt=10", "set measureprec=10"]},
-    }
+        lines.append(f"tran {RAMPS[kind][1]}")
+    lines += measurements(variant, kind) + [".endc", ".end", ""]
+    return "\n".join(lines)
 
 
 def plan() -> list[tuple[str, str]]:
     return [(v, k) for v in VARIANTS for k in RAMPS] + [("full", "dc")]
 
 
+def units():
+    """(unit id, variant, kind, corner, temperature, final supply or None)."""
+    for variant, kind in plan():
+        for corner in resolve_corners([CORNER_SET]):
+            for temp in TEMPS:
+                for vdd in ([None] if kind == "dc" else SUPPLIES):
+                    tail = "" if vdd is None else f"_{round(vdd * 100)}"
+                    uid = f"{variant}_{kind}_{corner.name}_{str(temp).replace('-', 'm')}{tail}"
+                    yield uid, variant, kind, corner, temp, vdd
+
+
 def generated() -> dict[str, str]:
     """File name -> content of everything under testbench/."""
-    files = {}
-    for variant, kind in plan():
-        files[f"{variant}_{kind}.spice"] = body(variant, kind)
-        files[f"{variant}_{kind}.request.json"] = json.dumps(
-            request(variant, kind), indent=1) + "\n"
-    return files
+    return {f"{v}_{k}.spice": body(v, k) for v, k in plan()}
 
 
-def submit(out: Path) -> int:
-    reqs = [str(BENCH / f"{v}_{k}.request.json") for v, k in plan()]
-    cmd = ["klt", "sim", "--batch-set", *reqs, "--wait-for-capacity", "600", "--max-in-flight", "2",
-           "--capacity-retries", "3", "--retry-interrupted", "2",
-           "-o", str(out), "--portable-paths", "--format", "json"]
-    with open(out.parent / f"{out.name}.aggregate.json", "w") as fh:
+def write_campaign(out: Path) -> Path:
+    """Write every unit deck and the one deck-list request into ``out``."""
+    (out / "decks").mkdir(parents=True, exist_ok=True)
+    entries = []
+    for uid, variant, kind, corner, temp, vdd in units():
+        (out / "decks" / f"{uid}.spice").write_text(deck(variant, kind, corner, temp, vdd))
+        entries.append({"id": uid, "deck": f"decks/{uid}.spice", "timeout_s": 300})
+    request = out / "request.json"
+    request.write_text(json.dumps(
+        {"models": {"pdk": "ihp-sg13g2"}, "decks": entries}, indent=1) + "\n")
+    return request
+
+
+def submit(out: Path, extra: list[str]) -> int:
+    wait = os.environ.get("KLT_BATCH_CAPACITY_WAIT_S", "600")
+    request = write_campaign(out)
+    cmd = ["klt", "sim", str(request), "--backend", "batch",
+           "--wait-for-capacity", wait, "-o", str(out / "artifacts"),
+           "--report-out", str(out / "report.json"), "--format", "json", *extra]
+    with open(out / "stdout.json", "w") as fh:
         return subprocess.run(cmd, stdout=fh, check=False).returncode
-
-
-def load_units(out: Path, variant: str, kind: str) -> tuple[dict, list[dict]]:
-    report = json.loads((out / f"{variant}_{kind}" / "report.json").read_text())
-    return report, report["corners"]
 
 
 def main(argv: list[str]) -> int:
@@ -170,10 +174,8 @@ def main(argv: list[str]) -> int:
         for name, text in generated().items():
             (BENCH / name).write_text(text)
         return 0
-    if argv[:1] == ["submit"] and len(argv) == 2:
-        out = Path(argv[1]).resolve()
-        out.parent.mkdir(parents=True, exist_ok=True)
-        return submit(out)
+    if argv[:1] == ["submit"] and len(argv) >= 2:
+        return submit(Path(argv[1]).resolve(), argv[2:])
     if argv[:1] == ["record"] and len(argv) == 3:
         from record import write_record
         write_record(Path(argv[1]).resolve(), argv[2])

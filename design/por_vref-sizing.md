@@ -61,6 +61,13 @@ This shows up as the reference rising by about 2 % at 0.92 V in the DC sweep.
 A second cut should buy this back (lower-threshold input arrangement, a
 folded or level-shifted stage, or less PMOS overdrive).
 
+## At +125 °C (typical, local debug probe)
+
+VBE is about **0.512 V (Q1)** and **0.438 V (Q2)**, both below the model
+card's 0.65 V floor, at about 0.75 µA each. **Every +125 °C result is an
+extrapolation of the model.** These two values come from a typical-corner
+operating-point probe; the other corners have not been run.
+
 ## Current budget
 
 About 6.5 µA total at 1.2 V, 27 °C, typical: **about 65 % of the proposed

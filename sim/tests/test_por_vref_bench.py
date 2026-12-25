@@ -17,8 +17,16 @@ class BenchTests(unittest.TestCase):
             self.assertEqual((run.BENCH / name).read_text(), text,
                              f"{name} is stale: run.py generate")
 
-    def test_no_bench_forces_the_bias(self):
-        for name, text in run.generated().items():
+    def test_parse_reads_meas_and_print_lines(self):
+        text = ("vref_end            =  4.9e-01\nvref_peak           =  8.0e-01 at=  1.0e-06\n"
+                "vdd_out_max = 9.2e-01\nError: measure t_active when(WHEN) : out of interval\n")
+        self.assertEqual(record.parse(text),
+                         {"vref_end": 0.49, "vref_peak": 0.8, "vdd_out_max": 0.92})
+
+    def test_no_deck_forces_the_bias(self):
+        decks = {uid: run.deck(v, k, c, t, s) for uid, v, k, c, t, s in run.units()}
+        self.assertEqual(len(decks), 513)
+        for name, text in decks.items():
             for card in (".ic", ".nodeset", "initial_conditions", "nodeset"):
                 self.assertNotIn(card, text.lower().replace("@q.", ""), name)
 
