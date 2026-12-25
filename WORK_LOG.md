@@ -12,6 +12,7 @@ _None yet._
 
 ### 2026-12-25
 
+- **PR #30**: Add first-cut npn13G2 sub-1 V reference and startup benches (PVT grid still pending)
 - **PR #19**: feat(sim): register the spec §4 nine-corner set; add DR-0002
 - **Issue #16** (closed): Register the spec §4 nine-corner process set in the sim harness
 

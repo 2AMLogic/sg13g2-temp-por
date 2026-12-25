@@ -7,7 +7,7 @@ The body below is a snapshot of GitHub label state as of the last merged docs-ma
 <!-- Maintained automatically by the Guide triage agent. Manual edits are fine but may be overwritten. -->
 
 <!-- guide:plan-body:start -->
-_Generated: 2026-12-25T08:30:12Z (snapshot; compare against live labels)_
+_Generated: 2026-12-25T14:27:00Z (snapshot; compare against live labels)_
 ## Operator Attention: Merge-Risk-Hold Pileup
 
 Judge-approved PRs under a hold (`loom:blocked` or `loom:operator`) — a human merge decision, or the prerequisite shown, is missing.
@@ -30,9 +30,9 @@ _None._
 
 Human-approved issues (`loom:issue`) ready for implementation — excluding held (`loom:blocked`/`loom:operator`/`loom:frozen`), `loom:building`, and issues with an open linked PR (native admission `OPEN_PR`; listed under Issues with Open PRs).
 
+- **#23**: Generate the spec section 3 supply ramps and dips and grade them with checks P1 to P4
 - **#24**: Design a first-cut sub-1 V npn13G2 reference and test its startup from a discharged supply
 - **#25**: Design a first-cut reset path: divider, hysteresis comparator, deglitch latch and RST_N driver
-- **#26**: Design a first-cut offset-cancelled PTAT/CTAT core on the pnpMPA junction pair
 
 ## Issues with Open PRs (Not Dispatchable)
 
@@ -44,7 +44,7 @@ _None._
 
 Issues currently being built (`loom:building`).
 
-_None._
+- **#26**: Design a first-cut offset-cancelled PTAT/CTAT core on the pnpMPA junction pair
 
 ## PRs Awaiting Review
 
@@ -69,7 +69,7 @@ Issues carrying `loom:curated`.
 
 ## Proposed (Architect / Hermit)
 
-_None._
+- **#29**: Remove four never-passed optional parameters from the sim harness report and runner *(hermit)* *(held)*
 
 ## Epics
 
@@ -83,11 +83,11 @@ _None._
 | Very important | 0 |
 | Important | 1 |
 | Ready (`loom:issue`, net of holds/building/open-linked-PRs) | 3 |
-| In Progress (`loom:building`) | 0 |
+| In Progress (`loom:building`) | 1 |
 | Held, no other bucket | 2 |
 | PRs awaiting review | 0 |
 | Approved PRs awaiting merge | 0 |
 | Curated | 4 |
-| Architect / Hermit proposals | 0 |
+| Architect / Hermit proposals | 1 |
 | Active epics | 0 |
 <!-- guide:plan-body:end -->
