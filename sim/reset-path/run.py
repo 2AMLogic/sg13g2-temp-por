@@ -1,0 +1,659 @@
+#!/usr/bin/env python3
+"""Characterization of design/por_reset (issue #25), via `klt sim`.
+
+    python3 sim/reset-path/run.py generate            # testbench/ circuit bodies
+    python3 sim/reset-path/run.py submit OUT [REGEX]  # batch job(s), one per group
+    python3 sim/reset-path/run.py local OUT REGEX     # one-point probes, here
+    python3 sim/reset-path/run.py record OUT ID [--subset-reason TEXT]
+
+Every unit is a set of transients from a discharged rail (`uic`; no `.ic`,
+`.nodeset` or forced bias) with an **ideal** reference source: its level and
+its arrival time are bench parameters, not a designed circuit. One deck per
+(corner, temperature, supply) holds every bench of a variant, so each unit's
+4b fault bottom is that sample's own measured falling trip minus 50 mV.
+Results are reported against proposed spec rows 2 to 4; nothing here applies
+a ratified pass or fail. Standard library only; PVT sections come from
+sim/harness/corners.py.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+from textwrap import dedent
+from typing import NamedTuple
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[1]
+sys.path.insert(0, str(ROOT / "sim"))
+from harness.corners import FAMILIES, resolve_corners  # noqa: E402
+
+NETLIST = ROOT / "design" / "por_reset.spice"
+BENCH = HERE / "testbench"
+CORNER_SET = "spec"
+#: The all-family corners beside the nine section 4 corners: the filter timing
+#: depends on resistor and capacitor extremes together with the MOS corners,
+#: which the single-axis section 4 points never combine.
+JOINT_CORNERS = ("bcs", "wcs")
+TEMPS = (-40, 27, 125)
+SUPPLIES = (1.08, 1.2, 1.32)
+
+# Bench parameters of the ideal reference (not a designed circuit).
+VREF_V = 0.75               # level at the vref pin
+T_REF_S = 0.0               # the reference rises from t = 0 ...
+T_REF_RISE_S = 1e-6         # ... in 1 us, and then stays
+
+# Written-down criteria of the benches (spec rows 2 to 4, all proposed).
+BISECT_LO_V, BISECT_HI_V = 0.60, 1.30   # 8 halvings -> 2.7 mV, finer than the 5 mV resolution
+BISECT_ITERS = 8
+T_REL_MIN_S = 1e-6          # row 4d: earliest a latched pin may leave valid low
+T_REL_MAX_S = 1e-3          # row 4d: a hold level releases within this
+QS_RATE = 12.0              # V/s: quasi-static ramp and sweep (section 3)
+RATE_100US = 1.2 / 100e-6   # V/s: W-100us, brings a dip waveform to its released state
+RATE_FAST = 0.12e6          # V/s: W-fast
+HOLD_S = 2e-3               # hold after a ramp or a recovery (section 3)
+PAUSE_S = 100e-6            # 4c pause / hold at 0.4 V
+EDGE_S = 100e-9             # dip edges, 10-90 %
+IMMUNITY_V = 0.60           # 4a bottom
+REJECT_S = 1e-6             # 4a bottom hold
+FAULT_S = 3e-6              # 4b bottom holds run here
+VALID_V = 0.40              # 4c supply
+VALID_LOW_V = 0.20          # 4c: RST_N <= 0.20 V
+OVERDRIVE_V = 0.05          # 4b: bottom at the falling trip - 50 mV
+DEADLINE_S = 3e-6           # 4b
+AFTER_REJECT_S = 10e-6      # 4a: stay high for 10 us after recovery
+FINE_S = 10e-9              # time step for 100 ns edges and adjacent holds
+SLOW_RETURN_S = 200e-9      # about 1/8 of the nominal 1.52 us RF || RPD, CF time constant
+DIP_MAX_STEP_S = 2e-6       # ordinary ngspice tmax on the dip transient
+PAD_S = 100e-9              # dip window: 100 ns before the fall, 100 ns after the return
+NPU_HOLD_S = T_REL_MAX_S + 20e-6    # no-pull-up bench: past the release deadline
+
+FAMILY_LIBS = {"mos_lv": "cornerMOSlv.lib", "hbt": "cornerHBT.lib",
+               "res": "cornerRES.lib", "cap": "cornerCAP.lib"}
+OSDI = ("psp103", "psp103_nqs", "r3_cmc")
+#: variant -> benches it runs
+VARIANTS = {"full": ("trips", "dips", "cold", "npu"),
+            "nocap": ("dips",),      # deglitch capacitor removed
+            "nohys": ("trips",)}     # switched divider resistor removed
+CONTROL_VARIANTS = ("nocap", "nohys")
+
+
+def corners() -> list[str]:
+    return [c.name for c in resolve_corners([CORNER_SET])] + list(JOINT_CORNERS)
+
+
+class Unit(NamedTuple):
+    uid: str
+    group: str     # batch job it belongs to
+    variant: str
+    corner: str
+    temp: int
+    vdd: float
+
+
+def unit(variant: str, corner: str, temp: int, vdd: float) -> Unit:
+    uid = f"{variant}_{corner}_{str(temp).replace('-', 'm')}_{round(vdd * 100)}"
+    return Unit(uid, variant, variant, corner, temp, vdd)
+
+
+def units() -> list[Unit]:
+    out = [unit("full", c, t, v) for c in corners() for t in TEMPS for v in SUPPLIES]
+    out += [unit(variant, c, t, 1.2) for variant in CONTROL_VARIANTS
+            for c in corners() for t in TEMPS]
+    return out
+
+
+class Wave:
+    """A piecewise-linear stimulus and the (start, end) of its named edges."""
+
+    def __init__(self) -> None:
+        self.points: list[tuple[float, float]] = [(0.0, 0.0)]
+        self.marks: dict[str, tuple[float, float]] = {}
+
+    @property
+    def t(self) -> float:
+        return self.points[-1][0]
+
+    def hold(self, duration: float) -> None:
+        self.points.append((self.t + duration, self.points[-1][1]))
+
+    def to(self, level: float, *, edge: float | None = None, rate: float | None = None,
+           name: str | None = None) -> None:
+        t0, v0 = self.points[-1]
+        duration = edge / 0.8 if edge is not None else abs(level - v0) / rate
+        self.points.append((t0 + duration, level))
+        if name:
+            self.marks[name] = (t0, t0 + duration)
+
+
+def trips_wave(vc: float = 1.2) -> Wave:
+    """12 V/s to the corner supply, 2 ms hold, 12 V/s down to 0.4 V, 2 ms hold."""
+    w = Wave()
+    w.to(vc, rate=QS_RATE, name="ramp")
+    w.hold(HOLD_S)
+    w.to(VALID_V, rate=QS_RATE, name="sweep")
+    w.hold(HOLD_S)
+    return w
+
+
+def dips_wave(vc: float) -> Wave:
+    """Released at vc, then 4a, 4b at 0.60 V, 4b at the sample's overdrive
+    bottom (added by the gate source), and the 4c step; 2 ms between."""
+    w = Wave()
+    w.to(vc, rate=RATE_100US, name="ramp")
+    w.hold(HOLD_S)
+    w.to(IMMUNITY_V, edge=EDGE_S, name="fall1")
+    w.hold(REJECT_S)
+    w.to(vc, edge=EDGE_S, name="rise1")
+    w.hold(HOLD_S)
+    w.to(IMMUNITY_V, edge=EDGE_S, name="fall2")
+    w.hold(FAULT_S)
+    w.to(vc, edge=EDGE_S, name="rise2")
+    w.hold(HOLD_S)
+    w.to(0.0, edge=EDGE_S, name="fall3")
+    w.hold(FAULT_S)
+    w.to(vc, edge=EDGE_S, name="rise3")
+    w.hold(HOLD_S)
+    w.to(VALID_V, edge=EDGE_S, name="fall4")
+    w.hold(PAUSE_S)
+    w.to(vc, rate=QS_RATE, name="rise4")
+    w.hold(HOLD_S)
+    return w
+
+
+def gate_wave(marks: dict[str, tuple[float, float]]) -> Wave:
+    """1 during the third dip's bottom, ramping over its edges."""
+    w = Wave()
+    (f0, f1), (r0, r1) = marks["fall3"], marks["rise3"]
+    w.points += [(f0, 0.0), (f1, 1.0), (r0, 1.0), (r1, 0.0)]
+    return w
+
+
+def cold_wave(vc: float, rate: float, hold: float = HOLD_S) -> Wave:
+    """4c at cold start: ramp to 0.4 V, pause 100 us, resume to vc, hold."""
+    w = Wave()
+    w.to(VALID_V, rate=rate, name="ramp")
+    w.hold(PAUSE_S)
+    w.to(vc, rate=rate, name="resume")
+    w.hold(hold)
+    return w
+
+
+def npu_wave(vc: float) -> Wave:
+    """Startup, sustained dip and recovery with only the 10 pF load. Both holds
+    outlast the latest permitted release (row 4d)."""
+    w = Wave()
+    w.to(vc, rate=RATE_FAST, name="ramp")
+    w.hold(NPU_HOLD_S)
+    w.to(IMMUNITY_V, edge=EDGE_S, name="fall")
+    w.hold(10e-6)
+    w.to(vc, edge=EDGE_S, name="rise")
+    w.hold(NPU_HOLD_S)
+    return w
+
+
+def pwl(name: str, points: list[tuple[float, float]]) -> str:
+    body = " ".join(f"{t:.12g} {v:.9g}" for t, v in points)
+    return f"V{name} {name} 0 PWL({body})"
+
+
+def dip_clock(vc: float) -> list[str]:
+    """Use the ngspice triangle model's temporary breakpoints in dip windows.
+
+    A compact gate waveform selects the clock only on the dip transient.
+    Driving an isolated resistor leaves the DUT and its supply untouched.
+    """
+    points = [(0., 0.)]
+    windows = dip_windows(vc)
+    for i in (1, 2, 3):
+        start, stop = windows[f"dip{i}"]
+        points += [(start - 2 * FINE_S, 0.), (start - FINE_S, 1.),
+                   (stop + FINE_S, 1.), (stop + 2 * FINE_S, 0.)]
+    start, resume = windows["4c_hold"]
+    _, stop = windows["rel4"]
+    # Keep the clock fine across the falling edge and hold, then switch
+    # directly to the slower clock across the smooth return.
+    points += [(start - 2 * FINE_S, 0.), (start - FINE_S, 1.),
+               (resume + FINE_S, 1.), (resume + 2 * FINE_S, 2.),
+               (stop + SLOW_RETURN_S, 2.), (stop + 2 * SLOW_RETURN_S, 0.)]
+    return [pwl("windows", points), "Bclock_en clock_en 0 V = v(d)*v(windows)",
+            "Aclock clock_en tick dip_clock", "Rtick tick 0 1k",
+            f".model dip_clock triangle(cntl_array=[0 1 2] "
+            f"freq_array=[1 {_f(1.01 / FINE_S)} {_f(1.01 / SLOW_RETURN_S)}])"]
+
+
+def dut_netlist(variant: str, text: str) -> list[str]:
+    """The exported netlist with the variant's one change."""
+    lines = [ln for ln in text.splitlines() if not ln.startswith(("**", "*."))]
+    if variant == "nocap":
+        lines = [ln for ln in lines if not ln.startswith("XCF ")]
+    elif variant == "nohys":
+        # RB2 and the switch go; RB then reaches vss directly in both states.
+        lines = [ln for ln in lines if not ln.startswith(("XRB2 ", "XNSW "))]
+        hits = [i for i, ln in enumerate(lines) if ln.startswith("XRB vsense rb2 vss ")]
+        if len(hits) != 1:
+            raise SystemExit("cannot rewire XRB: the divider bottom line was not found")
+        lines[hits[0]] = lines[hits[0]].replace(" vsense rb2 vss ", " vsense vss vss ")
+    elif variant != "full":
+        raise ValueError(variant)
+    return lines
+
+
+def sources(vc: float) -> list[str]:
+    """Select a supply waveform or clamp a search ramp at the hold level."""
+    dips = dips_wave(vc)
+    return ["* waveform gains (altered between transients)",
+            "Vh h 0 0", "Vl l 0 1", "Vd d 0 0", "Vb b 0 0", "Vc1 c1 0 0", "Vc2 c2 0 0", "Vn n 0 0",
+            f"Vrate search_rate 0 {QS_RATE}", "Vpause search_pause 0 0",
+            f"Bsearch search 0 V = min(v(h), v(search_rate) * (time - "
+            f"min(max(time - {VALID_V}/v(search_rate), 0), v(search_pause))))",
+            "Vrl rl 0 100k",
+            pwl("ptri", trips_wave(vc).points),
+            pwl("pdip", dips.points),
+            pwl("pgate", gate_wave(dips.marks).points),
+            pwl("pcold1", cold_wave(vc, RATE_100US).points),
+            pwl("pcold2", cold_wave(vc, RATE_FAST).points),
+            pwl("pnpu", npu_wave(vc).points),
+            "Bv vddx 0 V = v(search) + v(l)*v(ptri) + v(d)*v(pdip) + v(b)*v(pgate) "
+            "+ v(c1)*v(pcold1) + v(c2)*v(pcold2) + v(n)*v(pnpu)",
+            "Vsense vdd vddx 0",
+            pwl("vref", [(0.0, 0.0)] + ([(T_REF_S, 0.0)] if T_REF_S else [])
+                + [(T_REF_S + T_REF_RISE_S, VREF_V)])]
+
+
+def body(variant: str, vc: float) -> str:
+    """Everything between the models and the control block, at one supply."""
+    lines = [f"* por_reset bench, variant '{variant}', VDD {vc:g} V (generated by run.py)",
+             *sources(vc),
+             "Xdut vdd 0 vref rst_n por_reset",
+             "* spec section 1 reset load: 10 pF to VSS and 100 kΩ to VDD (the "
+             "pull-up is a behavioural resistor so a transient can remove it)",
+             "Cload rst_n 0 10p",
+             "Bload vdd rst_n I = v(vdd, rst_n) / v(rl)"]
+    lines += dut_netlist(variant, NETLIST.read_text())
+    return "\n".join(lines) + "\n"
+
+
+def _f(x: float) -> str:
+    return f"{x:.12g}"
+
+
+def transient(step: str, stop: float) -> list[str]:
+    """Reject an aborted analysis before measuring a partial window."""
+    # An analysis that dies at its first point leaves no `time` vector, and a
+    # failed expression does not stop the script. Drop earlier plots and
+    # require positive evidence that this transient reached its stop time.
+    return ["destroy all", "let const.reached = 0",
+            f"tran {step} {_f(stop)} 0 {step} uic",
+            f"let const.reached = time[length(time)-1] ge {_f(stop - 1e-12)}",
+            "if const.reached eq 0", "  quit 1", "end"]
+
+
+def rising_search(key: str, rate: float, step: str, pause: float = 0.) -> list[str]:
+    """Bracket release using the applicable ramp and optional 0.4 V pause."""
+    # const survives new transient plots. Record each completed endpoint even
+    # when the other endpoint fails to bracket or its simulation stops early.
+    return dedent(f"""
+        setplot const
+        alter vrate = {rate:g}
+        alter vpause = {_f(pause)}
+        let lo = {BISECT_LO_V}
+        let hi = {BISECT_HI_V}
+        let it = 0
+        let bracket = 1
+        while it lt 2 or (it lt {2 + BISECT_ITERS} and bracket)
+          if it eq 0
+            let level = lo
+          else
+            if it eq 1
+              let level = hi
+            else
+              let level = (hi + lo) / 2
+            end
+          end
+          let check = level / {rate:g} + {_f(pause + T_REL_MAX_S)}
+          let stop = check + {step}
+          alter vh = level
+          let reached = 0
+          let pin = -1e9
+          tran {step} $&stop 0 {step} uic
+          let const.reached = time[length(time)-1] ge const.check
+          if const.reached
+            let since_check = time - const.check
+            meas tran held_pin FIND v(rst_n) WHEN since_check=0 RISE=1
+            let const.pin = held_pin
+          end
+          if const.pin lt -1e8
+            * No completed hold, or no pin value: this trial moves no bound.
+            setplot const
+            let bracket = 0
+          else
+            let released = (const.pin ge (0.5 * const.level))
+            if const.it lt 2
+              let const.bracket = const.bracket and (released eq const.it)
+              if const.it eq 0
+                let {key}_lo_pin = const.pin
+                print {key}_lo_pin
+              else
+                let {key}_hi_pin = const.pin
+                print {key}_hi_pin
+              end
+            else
+              if released
+                let const.hi = const.level
+              else
+                let const.lo = const.level
+              end
+            end
+          end
+          destroy $curplot
+          setplot const
+          let it = it + 1
+        end
+        alter vh = 0
+        if bracket
+          let {key}_lo = lo
+          let {key}_hi = hi
+          let {key} = (lo + hi) / 2
+          print {key}_lo {key}_hi {key}
+        end
+    """).strip().splitlines()
+
+
+def trips_script(vc: float) -> list[str]:
+    """Bracket the quasi-static rising trip and sweep down for its paired trip."""
+    w = trips_wave(vc)
+    a, b = w.marks["sweep"]
+    sweep = f"FROM={_f(a)} TO={_f(b)}"
+    valid_start = _f(VALID_V / QS_RATE)
+    lines = [
+        "alter vl = 0", *rising_search("vrise", QS_RATE, "20u"),
+        "alter vl = 1", *transient("10u", w.t),
+        "let cmp_margin = v(xdut.cmp) - 0.5 * v(vdd)",
+        "let pin_margin = v(rst_n) - 0.5 * v(vdd)",
+        f"meas tran m_rst_hi FIND v(rst_n) AT={_f(a)}",
+        "let last = length(time) - 1", "let prior = last - 1",
+        f"let in_range = time[1,last] gt {valid_start}",
+        f"let prior_valid = time[0,prior] ge {valid_start}",
+    ]
+    # A valid round trip is low at 0.4 V, high at the crest and low at
+    # the end of the bottom hold, with exactly two half-rail transitions.
+    for node in ("cmp", "pin"):
+        margin = f"{node}_margin"
+        lines += [
+            f"meas tran {node}_initial FIND {margin} AT={valid_start}",
+            f"let high = ({margin} gt 0) or (({margin} eq 0) and (v(vdd) gt {VALID_V}))",
+            # For the interval straddling 0.4 V, count from the state at
+            # that boundary. An earlier transition is outside the pin spec.
+            f"let before = high[0,prior] * prior_valid + ({node}_initial gt 0) * (1 - prior_valid)",
+            "let edges = abs(high[1,last] - before) * in_range",
+            f"let m_{node}_edges = nint(mean(edges) * last)",
+            f"meas tran {node}_crest FIND {margin} AT={_f(a)}",
+            f"let m_{node}_cycle = (m_{node}_edges eq 2) and ({node}_initial le 0) "
+            f"and ({node}_crest ge 0) and (high[last] eq 0)",
+            f"print m_{node}_edges m_{node}_cycle",
+        ]
+    return lines + [
+        "if m_cmp_cycle and m_pin_cycle",
+        f"  meas tran m_vfall FIND v(vdd) WHEN cmp_margin=0 FALL=1 {sweep}",
+        f"  let const.fault_bottom = m_vfall - {OVERDRIVE_V}", "end",
+        f"meas tran m_vpin FIND v(vdd) WHEN v(rst_n)=0.2 FALL=1 FROM={_f(a)} TO={_f(w.t)}",
+        f"meas tran m_vrise_sweep FIND v(vdd) WHEN cmp_margin=0 RISE=1 FROM={_f(VALID_V/QS_RATE)} TO={_f(a)}",
+        *release_measures("ramp", VALID_V/QS_RATE, a),
+        "meas tran m_rst_start MAX v(rst_n) FROM=0 TO=80m",
+        "let idd = -i(vsense)", f"meas tran m_idd AVG idd FROM={_f(a-1.5e-3)} TO={_f(a-0.5e-3)}",
+        f"meas tran m_tail FIND v(xdut.tail) AT={_f(a)}",
+        f"meas tran m_vsense FIND v(xdut.vsense) AT={_f(a)}",
+    ]
+
+
+def release_measures(tag: str, start: float, stop: float) -> list[str]:
+    """Leaving valid low and first/extra high crossings on this recovery only."""
+    window = f"FROM={_f(start)} TO={_f(stop)}"
+    return [
+        f"meas tran m_{tag}_start FIND v(rst_n) AT={_f(start)}",
+        f"meas tran m_{tag}_t WHEN v(rst_n)={VALID_LOW_V} RISE=1 {window}",
+        f"meas tran m_{tag}_low_again WHEN v(rst_n)={VALID_LOW_V} FALL=1 {window}",
+        f"meas tran m_{tag}_high WHEN pin_margin=0 RISE=1 {window}",
+        f"meas tran m_{tag}_again WHEN pin_margin=0 FALL=1 {window}",
+        f"meas tran m_{tag}_end FIND pin_margin AT={_f(stop - 1e-12)}",
+    ]
+
+
+def dip_windows(vc: float) -> dict[str, tuple[float, float]]:
+    """Measurement windows, including both halves of the fourth dip."""
+    m = dips_wave(vc).marks
+    windows = {f"dip{i}": (m[f"fall{i}"][0] - PAD_S, m[f"rise{i}"][1] + PAD_S + AFTER_REJECT_S)
+               for i in range(1, 4)}
+    resume, recovered = m["rise4"]
+    windows["4c_hold"] = (m["fall4"][0] - PAD_S, resume)
+    windows["rel4"] = (resume, recovered + PAD_S)
+    return windows
+
+
+def hold_ticks(window: tuple[float, float] | None = None) -> str:
+    """Point the hold tick source at a 0.4 V hold, or park it beyond any stop
+    time. A pulse train costs nothing in the transients that do not use it,
+    which matters for the many bisection trials."""
+    start, stop = window or (1e3, 1e3)
+    start, stop = start - PAD_S, stop + PAD_S
+    count = max(1, round((stop - start) / (4 * FINE_S)) + 1)
+    return (f"alter @vhold[pulse] = [ 0 1 {_f(start)} {_f(FINE_S)} {_f(FINE_S)} "
+            f"{_f(FINE_S)} {_f(4 * FINE_S)} {count} ]")
+
+
+def max_step(key: str, start: float, stop: float) -> list[str]:
+    """The largest time step the trace took anywhere in [start, stop]."""
+    return ["let last = length(time) - 1", "let prior = last - 1",
+            "let t_from = time[0, prior]", "let t_to = time[1, last]",
+            f"let steps = (t_to - t_from) * (t_to gt {_f(start)}) * (t_from lt {_f(stop)})",
+            f"let {key} = vecmax(steps)", f"print {key}"]
+
+
+def dips_script(vc: float, with_trips: bool) -> list[str]:
+    w = dips_wave(vc)
+    m = w.marks
+    # With no eligible falling decision, make the third slot a flat rail.
+    lines = ["alter vd = 1", "alter vl = 0", f"alter vb = {vc}"]
+    if with_trips:
+        lines += [f"if const.fault_bottom ge {VALID_V} and const.fault_bottom lt {vc}",
+                  "  alter vb = floor(const.fault_bottom * 1e6) / 1e6", "end"]
+    lines += [*transient(_f(DIP_MAX_STEP_S), w.t),
+              "let pin_margin = v(rst_n) - 0.5 * v(vdd)"]
+    for key, (start, stop) in dip_windows(vc).items():
+        lines += max_step(f"m_{key}_step", start, stop)
+    a, b = m["fall1"][0], m["rise1"][1]
+    lines += [f"meas tran m_4a_start FIND pin_margin AT={_f(a)}",
+              f"meas tran m_4a_margin MIN pin_margin FROM={_f(a)} TO={_f(b + AFTER_REJECT_S)}",
+              f"meas tran m_4a_min MIN v(rst_n) FROM={_f(a)} TO={_f(b + AFTER_REJECT_S)}",
+              f"meas tran m_4a_cmp MIN v(xdut.cmp) FROM={_f(a)} TO={_f(b)}",
+              f"meas tran m_4a_flt MIN v(xdut.flt) FROM={_f(a)} TO={_f(b + AFTER_REJECT_S)}",
+              f"meas tran m_4a_after MIN v(rst_n) FROM={_f(b + AFTER_REJECT_S)} TO={_f(m['fall2'][0] - 1e-6)}"]
+    for i, tag in ((2, "4b60"), (3, "4bod"), (4, "4c")):
+        a, b = m[f"fall{i}"][0], m[f"rise{i}"][0]
+        if i == 3:
+            lines.append(f"if const.fault_bottom ge {VALID_V} and const.fault_bottom lt {vc}")
+        lines.append(f"let m_{tag}_t = -1")
+        lines += [f"meas tran m_{tag}_start FIND pin_margin AT={_f(a)}",
+                  f"meas tran m_{tag}_t WHEN v(rst_n)={VALID_LOW_V} FALL=1 FROM={_f(a)} TO={_f(b)}",
+                  f"meas tran m_{tag}_lo MIN v(rst_n) FROM={_f(a)} TO={_f(b)}",
+                  f"meas tran m_{tag}_vdd MIN v(vdd) FROM={_f(a)} TO={_f(b)}"]
+        # The pin starts released, so any rise through valid low in this
+        # window follows an assertion. ngspice finds the crossing on the
+        # samples; a printed assertion time is too coarse to mask them with.
+        lines.append(f"meas tran m_{tag}_relapse WHEN v(rst_n)={VALID_LOW_V} RISE=1 "
+                     f"FROM={_f(a)} TO={_f(b)}")
+        if i == 4:
+            lines += [f"if const.fault_bottom ge {VALID_V} and const.fault_bottom lt {vc}",
+                      f"  let deadline = {_f(a)} + {_f(EDGE_S/0.8)} * ({vc} - const.fault_bottom) / ({vc} - {VALID_V}) + {_f(DEADLINE_S)}",
+                      "  let elapsed = time - deadline",
+                      "  meas tran pin_at_deadline FIND v(rst_n) WHEN elapsed=0 RISE=1",
+                      "  let hold_pin = (time lt deadline)*pin_at_deadline + (time ge deadline)*v(rst_n)",
+                      f"  meas tran m_4c_max MAX hold_pin FROM={_f(a)} TO={_f(b)}",
+                      "end"]
+        stop = m[f"fall{i+1}"][0] if i < 4 else w.t
+        lines += release_measures(f"rel{i}", b, stop)
+        if i == 3:
+            lines.append("end")
+    return lines
+
+
+def cold_script(vc: float) -> list[str]:
+    lines = ["alter vd = 0", "alter vb = 0"]
+    for i, rate, step in ((1, RATE_100US, "0.5u"), (2, RATE_FAST, "50n")):
+        w = cold_wave(vc, rate)
+        a, b = w.marks["ramp"][1], w.marks["resume"][0]
+        lines += [*rising_search(f"vrise_cold{i}", rate, step, PAUSE_S),
+                  f"alter vc{i} = 1", hold_ticks((a, b)), *transient(step, w.t), hold_ticks(),
+                  f"meas tran m_cold{i}_max MAX v(rst_n) FROM={_f(a)} TO={_f(b)}",
+                  *max_step(f"m_cold{i}_hold_step", a, b),
+                  "let pin_margin = v(rst_n) - 0.5 * v(vdd)",
+                  *release_measures(f"cold{i}", b, w.t),
+                  f"meas tran m_cold{i}_pin FIND v(rst_n) AT={_f(w.t - 1e-12)}",
+                  f"alter vc{i} = 0"]
+    return lines
+
+
+def npu_script(vc: float) -> list[str]:
+    """The rising crossing lies on the supply edge, so the release deadline is
+    between T_REL_MAX after the edge starts and T_REL_MAX after it ends."""
+    w = npu_wave(vc)
+    lines = ["alter vn = 1", "alter vrl = 1e15", *transient("10n", w.t),
+             f"meas tran m_npu_low FIND v(rst_n) AT={_f(w.marks['rise'][0])}"]
+    for key, edge in (("m_npu", "ramp"), ("m_npu_recovered", "rise")):
+        a, b = w.marks[edge]
+        lines += [f"meas tran {key} FIND v(rst_n) AT={_f(a + T_REL_MAX_S)}",
+                  f"meas tran {key}_late FIND v(rst_n) AT={_f(b + T_REL_MAX_S)}"]
+    return lines
+
+
+def control(variant: str, vc: float) -> list[str]:
+    # The OSDI modules load at the top of the control block: on ngspice 47 a
+    # top-level `pre_osdi` card fails and inside `.control` they must precede
+    # the first analysis (sim/harness/README.md, SG13G2 layer).
+    pdk = "$PDK_ROOT/ihp-sg13g2/libs.tech/ngspice"
+    lines = ["set num_threads=1", "set numdgt=12", "set measureprec=12", "let fault_bottom = -1"]
+    lines += [f"pre_osdi {pdk}/osdi/{n}.osdi" for n in OSDI]
+    benches = VARIANTS[variant]
+    if "trips" in benches:
+        lines += trips_script(vc)
+    if "dips" in benches:
+        lines += dips_script(vc, "trips" in benches)
+    if "cold" in benches:
+        lines += cold_script(vc)
+    if "npu" in benches:
+        lines += npu_script(vc)
+    return lines
+
+
+def deck(u: Unit) -> str:
+    """One complete ngspice deck; PDK paths resolve on the executing host."""
+    pdk = "$PDK_ROOT/ihp-sg13g2/libs.tech/ngspice"
+    corner = resolve_corners([u.corner])[0]
+    sections = dict(zip(FAMILIES, corner.sections))
+    lines = [f"* por_reset {u.uid}"]
+    lines += [f".lib {pdk}/models/{lib} {sections[fam]}" for fam, lib in FAMILY_LIBS.items()]
+    lines.append(f".temp {u.temp}")
+    lines.append(body(u.variant, u.vdd).rstrip("\n"))
+    # Retain only the vectors used by measurements and diagnostics.
+    lines.append(".save v(vdd) v(rst_n) v(xdut.cmp) v(xdut.flt) "
+                 "v(xdut.tail) v(xdut.vsense) i(vsense)")
+    if "dips" in VARIANTS[u.variant]:
+        lines += dip_clock(u.vdd)
+        lines += [f"Vhold hold 0 PULSE(0 1 1000 {_f(FINE_S)} {_f(FINE_S)} {_f(FINE_S)} "
+                  f"{_f(4 * FINE_S)} 1)", "Rhold hold 0 1k"]
+    lines += [".control", *control(u.variant, u.vdd)]
+    # klt reports can omit the stdout digest. Bind the final output marker to
+    # all simulation inputs, including the exported DUT and the control script.
+    fingerprint = hashlib.sha256("\n".join(lines).encode()).hexdigest()
+    lines += [f"echo reset_path_complete {fingerprint}", ".endc", ".end", ""]
+    return "\n".join(lines)
+
+
+def generated() -> dict[str, str]:
+    """File name -> content of everything under testbench/ (at VDD = 1.2 V)."""
+    return {f"{v}.spice": body(v, 1.2) for v in VARIANTS}
+
+
+def write_campaign(out: Path, group: str, members: list[Unit]) -> Path:
+    directory = out / group
+    (directory / "decks").mkdir(parents=True, exist_ok=True)
+    entries = []
+    for u in members:
+        (directory / "decks" / f"{u.uid}.spice").write_text(deck(u))
+        entries.append({"id": u.uid, "deck": f"decks/{u.uid}.spice", "timeout_s": 2400})
+    request = directory / "request.json"
+    payload = {"models": {"pdk": "ihp-sg13g2"}, "decks": entries}
+    request.write_text(json.dumps(payload, indent=1) + "\n")
+    return request
+
+
+def submit(out: Path, pattern: str, backend: str = "batch") -> int:
+    """One `klt sim` deck-list request per group. Batch groups are submitted
+    concurrently; local ones run one after another, two units at a time."""
+    wait = os.environ.get("KLT_BATCH_CAPACITY_WAIT_S", "600")
+    groups: dict[str, list[Unit]] = {}
+    for u in units():
+        if re.search(pattern, u.uid):
+            groups.setdefault(u.group, []).append(u)
+    # Reports and unit directories belong to one invocation. Refuse reuse even
+    # when an earlier attempt crashed before writing a report.
+    reserved = []
+    try:
+        for group in groups:
+            directory = out / group
+            directory.mkdir(parents=True, exist_ok=False)
+            reserved.append(directory)
+    except FileExistsError as exc:
+        for directory in reserved:
+            directory.rmdir()
+        raise SystemExit(f"{exc.filename} already exists: use a fresh output directory") from exc
+    jobs = []
+    for group, members in groups.items():
+        request = write_campaign(out, group, members)
+        extra = (["--wait-for-capacity", wait] if backend == "batch"
+                 else ["--max-workers", "2"])
+        cmd = ["klt", "sim", str(request), "--backend",
+               "batch" if backend == "batch" else "local-parallel", *extra,
+               "-o", str(out / group / "artifacts"),
+               "--report-out", str(out / group / "report.json"), "--format", "json"]
+        # klt prints its progress and a refused launch to stderr: keep both.
+        with open(out / group / "stdout.json", "w") as out_fh, \
+                open(out / group / "stderr.log", "w") as err_fh:
+            jobs.append((group, subprocess.Popen(cmd, stdout=out_fh, stderr=err_fh)))
+        if backend != "batch":
+            jobs[-1][1].wait()
+    status = 0
+    for group, job in jobs:
+        code = job.wait()
+        print(f"{group}: klt exit {code}")
+        status = status or code
+    return status
+
+
+def main(argv: list[str]) -> int:
+    if argv[:1] == ["generate"]:
+        BENCH.mkdir(exist_ok=True)
+        for name, text in generated().items():
+            (BENCH / name).write_text(text)
+        return 0
+    if argv[:1] == ["submit"] and len(argv) in (2, 3):
+        return submit(Path(argv[1]).resolve(), argv[2] if len(argv) == 3 else "")
+    if argv[:1] == ["local"] and len(argv) == 3:
+        return submit(Path(argv[1]).resolve(), argv[2], "local")
+    if argv[:1] == ["record"] and (len(argv) == 3 or
+                                  (len(argv) == 5 and argv[3] == "--subset-reason")):
+        from record import write_record
+        write_record(Path(argv[1]).resolve(), argv[2], argv[4] if len(argv) == 5 else None)
+        return 0
+    print(__doc__, file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))

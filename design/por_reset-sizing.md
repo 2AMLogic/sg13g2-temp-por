@@ -1,0 +1,203 @@
+# `por_reset` — first-cut reset path (issue #25)
+
+Divider, comparator with hysteresis, deglitch filter and push-pull `RST_N`
+driver on `sg13_lv` devices, for the 1.2 V core rail. **First cut**: nothing
+here is optimised, mismatch-checked or laid out, and no spec row is claimed.
+Schematic: `por_reset.sch`; netlist: `por_reset.spice` (regenerate or check
+from `design/`):
+
+```
+klt netlist por_reset.sch -o por_reset.spice --block --pdk ihp-sg13g2 \
+    --rcfile xschemrc --relative-paths        # add --check to test for drift
+```
+
+Benches and the record: `sim/reset-path/` (`run.py`, `records/`). Every number
+quoted below is a hand estimate at `tt`, 27 °C, 1.2 V unless a record is cited.
+
+## Topology
+
+- **Divider.** `RTP` (192 kΩ) from `vdd` to `vsense`; `RB` (600 kΩ) from
+  `vsense` to `rb2`; `RB2` (360 kΩ) from `rb2` to ground. `NSW` shunts `RB2`
+  when the first buffer output `cmp_b` is high (asserted). With the switch
+  closed, the ratio is approximately `RB / (RTP + RB)` = 0.758. On release
+  the switch opens and the ratio rises to `(RB + RB2) / (RTP + RB + RB2)`
+  = 0.833, reinforcing the decision. Both states have a DC return to ground.
+  On a TT/27 °C DC sweep, the asserted node measured 0.45461 V at a 0.60 V
+  rail (ratio 0.75769, switch gate 0.59967 V). Released, it measured 0.99994 V
+  at 1.20 V (ratio 0.83328, switch gate below 1 µV).
+- **Comparator.** NMOS pair `NL`/`NR` (2 µm / 2 µm) with `vsense` on the
+  diode side and `vref` on the output side `oa`, PMOS mirror load `P1`/`P2`
+  (10 µm / 1 µm), NMOS tail `NT` (4 µm / 2 µm) mirrored from the diode `NB`
+  (2 µm / 2 µm) with `RBIAS` (670 kΩ) to `vdd`. `oa` high means `vsense > vref`
+  (released). Two CMOS inverters buffer `oa` to `cmp` (high = released). The first
+  inverter uses 1 µm NMOS and 9 µm PMOS widths, the second 1 µm and 3 µm.
+  Both have 0.5 µm gates. The narrower differential pair lowers its common
+  source voltage for a given tail current. The stronger first-stage PMOS
+  raises the input voltage needed to switch the buffer. With the earlier
+  10 µm pair and 3 µm first-stage PMOS, the buffer released while `vsense`
+  was still below `vref` (0.708 V rising rail in the TT probe).
+- **Deglitch.** `RF` (330 kΩ) from `cmp` to `flt`, `CF` (MIM 58 µm square,
+  5.06 pF) to `vss`, `RPD` (3.3 MΩ) to `vss`. `flt` above the inverter
+  `IBN`/`IBP` threshold is released; `rst_i` (high = asserted) drives the
+  output inverter `ON`/`OP` (100 µm / 0.15 µm NMOS, 20 µm / 0.5 µm PMOS).
+- **Low-voltage assertion path.** A low comparator output discharges `flt`
+  through `RF`. If the comparator stops driving, `RPD` discharges `flt`
+  with a longer time constant. Reaching valid low during a step depends
+  on the comparator, filter and loaded driver together. The 4c bench checks
+  the pin from the 4b deadline through the end of the hold.
+
+**Why NMOS inputs and a 0.75 V reference.** An NMOS pair needs its inputs at
+`Vgs + Vdsat` above ground, 0.6 to 0.75 V at the cold slow corner, so the
+reference sits at 0.75 V and the divider ratio near 0.76. A PMOS pair would
+take a lower reference but its sources must sit `|Vgs|` below `VDD`, which a
+0.6 V dip removes, and by analysis its undriven output reads as released
+at power-up (the "zero-current degenerate operating point" that
+`CLAUDE.md` names); the PMOS-input alternative was not simulated. The consequence is for the reference: the #24 first cut
+delivers 0.50 V, and a later cut of either block has to move that to 0.75 V
+(`R3` in `por_vref`), with less headroom for its own amplifier at 0.92 V.
+
+## Trip and hysteresis
+
+| Item | Expression | Value |
+|---|---|---|
+| Rising trip (asserted ratio) | `vref / 0.758` | 0.990 V |
+| Falling trip (released ratio) | `vref / 0.833` | 0.900 V |
+| Hysteresis | `vref · (1/0.758 − 1/0.833)` | 90 mV |
+
+The ratio calculation assumes an ideal comparator. The input pair's common
+mode and the first inverter's switching threshold also affect the measured
+trips. The switch is sized 20 µm / 0.15 µm to keep its estimated on-resistance
+(about 0.5 kΩ) small compared with RB2 (360 kΩ).
+
+## Filter timing
+
+`flt` charges through `RF` (τ = 1.67 µs) to 0.909 · `VDD` and discharges
+through `RF ∥ RPD` (τ = 1.52 µs); the inverter threshold is near `VDD / 2`,
+so the fraction of swing it must cross is the same at every `VDD` except for
+the NMOS / PMOS threshold mismatch.
+
+| Event | Hand estimate |
+|---|---|
+| Release after the rising crossing (`flt` 0 → `VDD / 2`) | 1.3 µs |
+| Assertion, fault at trip − 50 mV from 1.2 V (`flt` 1.09 V → 0.425 V) | 1.4 µs |
+| Assertion, fault at 0.60 V from 1.2 V (`flt` 1.09 V → 0.30 V) | 2.0 µs |
+| `flt` after a 1 µs dip to 0.60 V (raw assert pulse about 1.3 µs) | 0.48 V, against a 0.30 V threshold |
+
+**Joint extremes.** The harness corners `bcs` and `wcs` skew resistor,
+capacitor and MOS together, so they carry both ends: `wcs` is the slowest
+comparator (bias `(VDD − Vgs) / RBIAS` falls as `Vgs` rises) with the
+longest filter (τ +21 % at R and C both +10 %), giving about 1.7 µs of filter
+plus a slower comparator; `bcs` is the fastest pair with the shortest filter
+(τ −17 %), where the 1 µs dip is closest to asserting. The nine section 4
+corners exercise neither combination on its own. The benches cover all eleven.
+
+The timing window is narrow by construction: between a 1 µs pulse plus the
+edge and comparator time (about 1.3 µs) and the 3 µs deadline, a single RC
+with a `VDD`-ratiometric threshold has room for about ±35 %, which the R and
+C corners (±10 % each) and the inverter threshold mismatch (±25 % in time)
+use up. A second cut should either shorten the raw pulse (decide the dip on
+the reference side rather than the divider) or time the assertion on a second,
+faster path for deep faults.
+
+## Output at 0.4 V
+
+`ON` is 100 µm / 0.15 µm (W / L = 667) so that it can hold `RST_N` low at
+`VDD = 0.4 V`, where its gate is at most 0.4 V.
+
+**Steady-state sink.** A DC operating point of `XON` alone at `mos_ss`,
+−40 °C, `Vgs` = 0.4 V and `Vds` = 0.2 V gives 43.18 µA, against the 2 µA the
+100 kΩ pull-up supplies at 0.4 V / 0.20 V. An earlier estimate here of about
+10 nA at that point was wrong, and it does not support a low-threshold device
+or a change to row 4c.
+
+**Startup transient.** Sink capability once the gate has followed the rail is
+not the whole of row 4c. With the DUT and specified load in isolated
+cold-pause transients at `mos_ss` with `res_typ`/`cap_typ`, as in the `ss`
+corner, −40 °C, both ramps were at about 3.3 mV by the end of the 0.4 V pause.
+The 10 µs ramp was at 0.278 V on entering the pause, above the 0.20 V limit:
+a transient miss. The full `full_ss_m40_120` unit has not completed (ngspice
+"Timestep too small" at `xdut.vsense`), so there is no record for this point;
+these figures are probes, not campaign results.
+
+Released, `OP` charges 10 pF in well under a microsecond and `RST_N` sits at
+`VDD` with no pull-up; the benches report that level (`m_npu`) beside the
+loaded one.
+
+## Supply current
+
+About 4.6 µA released at 1.2 V: divider 1.0 µA, tail 2.2 µA, bias branch
+1.1 µA, `RPD` 0.33 µA. Asserted, the divider takes 1.5 µA. Against the
+proposed 10 µA combined, the #24 reference's 6.5 µA leaves no room; the
+first saving is the divider (a 0.4 µA divider costs 2.5× the resistor area).
+
+## Area (not laid out)
+
+Resistor bodies about 10,200 µm² (divider 4.5 mm of 1 µm `rppd`, `RPD` 6.4 mm
+and `RBIAS` 1.3 mm of 0.5 µm), the MIM 3,400 µm², MOS about 1,500 µm²: near 15,000 µm² before
+spacing, about 38 % of the proposed 0.04 mm² for the whole macro.
+
+## Known limits of this cut
+
+- **The reference is ideal in every bench**: 0.75 V, present from t = 0,
+  immune to `VDD`. A reference that collapses or starts late at a 0.6 V
+  bottom turns the comparator towards "released", and nothing here detects
+  that; the backstop in DR-0001 §4b for that case is not exercised.
+- No mismatch analysis: the comparator offset multiplies into the trip by
+  1 / 0.76, the divider ratio and `RB2` set the trips and hysteresis, and
+  none of their spreads is sampled.
+- The input pair's tail is in triode below about 0.7 V; the decision survives
+  but slows, which the 0.60 V fault delay bench shows.
+- Only the section 3 waveforms the issue names are benched: the five ramp
+  rates for row 2, the 10 ns and 1 ns edges and the ramp-recovery set are not.
+- The divider resistors are 1 µm wide, below the 2 µm the process
+  specification recommends for precision resistors (DR-0001 §5b), to keep
+  this cut's area down.
+
+## Corrected typical-point characterization
+
+With the ideal 0.75 V reference at TT, 27 °C and 1.20 V, the rising
+bracket was 0.97734–0.98008 V. Its midpoint and the 0.88012 V falling
+decision give 98.59 mV hysteresis. Disabling the switched leg reduced
+the paired difference to −0.28 mV, within the 5 mV measurement resolution.
+The released circuit drew 6.35 µA.
+
+The full circuit held high through the 1 µs dip and its recovery with a
+minimum half-rail margin of +0.290 V. Removing CF produced a false assertion.
+The 3 µs faults reached valid low 2.648 µs after entering overdrive for the
+0.60 V bottom and 1.909 µs for the measured 0.83012 V bottom. Without the
+pull-up, the 10 pF pin released to 1.19999 V, asserted below 1 µV on a
+sustained dip to 0.60 V and recovered to 1.19999 V.
+
+One proposed timing condition was missed at this point. Cold-start pins
+stayed below 0.48 mV during both 0.4 V holds, but the step from release to
+0.4 V took 4.312 µs from overdrive entry to valid low (3 µs allowed).
+Release timing after the two 100 ns returns is unresolved: neither has a
+rising-trip bracket at its own rate, and bounded by the recovery edge the
+pin left valid low 0.931–1.076 µs and 0.889–1.034 µs after the crossing,
+both straddling the 1 µs minimum. The 12 V/s return from 0.4 V is traced with a largest
+step of 198.020 ns, coarser than the 10 ns that section 3 requires, so its
+coverage is outstanding under issue #25 and it counts no pass. The sampled
+trace showed the pin high by 1 ms at or above 1.06 V. All three units
+completed within the 2,400 s deck timeout. The other PVT points remain open.
+[Typical-point record and raw results](../sim/reset-path/records/2026-12-26-shared-crossing-tt.md).
+
+Replay all three variants at this point with a fresh output directory:
+
+```sh
+python3 sim/reset-path/run.py local OUT '^(full|nocap|nohys)_tt_27_120$'
+```
+
+## What the first record shows (2026-12-26)
+
+`sim/reset-path/records/2026-12-26-partial-nocap-on-fleet.md`: the batch fleet
+admitted one of the three jobs. The 33 `nocap` units (every corner, 1.20 V)
+ran; `full` and `nohys` were refused (`batch_no_capacity`, 8 launch attempts
+each) and were not run locally.
+
+**The comparator did not assert.** In all 33 units `cmp` stayed within 15 mV
+of `VDD` through the 1 µs dip to 0.60 V, the 3 µs faults and the 0.4 V step,
+so `RST_N` followed `VDD` up and down. The deglitch capacitor's absence
+changed nothing because nothing asked for an assertion. The trips were not
+measured (the bisection sits in the refused `full` group). That run predates the
+inverter pin and switched-divider corrections. Its measurements apply only to
+the netlist hash in the dated record.
