@@ -319,7 +319,8 @@ class BenchTests(unittest.TestCase):
         crossing = start + (.98 - .4) / run.QS_RATE
         v = {"m_4c_vdd": .4, "m_rel4_start": 0., "m_rel4_end": .6,
              "vrise_rel4_lo": .98, "vrise_rel4_hi": .980001,
-             "m_rel4_t": crossing + 2e-6, "m_rel4_high": crossing + 3e-6}
+             "m_rel4_t": crossing + 2e-6, "m_rel4_high": crossing + 3e-6,
+             "m_4c_hold_step": run.FINE_S}
         # A step above the section 3 limit, or no measured step at all (the
         # transient stopped before the window was traced), never counts within.
         untraced = {k: x for k, x in v.items() if k != "m_rel4_step"}
@@ -330,12 +331,22 @@ class BenchTests(unittest.TestCase):
         coarse = dict(v, m_rel4_step=200e-9, m_rel4_t=crossing + .5e-6)
         self.assertIs(record.release_score(coarse, 1.2, "rel4"), False)
         self.assertIs(record.release_score(dict(v, m_rel4_step=run.FINE_S), 1.2, "rel4"), True)
+        # The hold is the other half of the same window: a fine return cannot
+        # qualify a pass over a coarse or untraced hold.
+        fine = dict(v, m_rel4_step=run.FINE_S)
+        no_hold = {k: x for k, x in fine.items() if k != "m_4c_hold_step"}
+        self.assertIsNone(record.release_score(no_hold, 1.2, "rel4"))
+        for step in (200e-9, 2e-6, run.DIP_MAX_STEP_S):
+            self.assertIsNone(record.release_score(dict(fine, m_4c_hold_step=step), 1.2, "rel4"))
+        # An observed miss under coarse hold sampling still counts.
+        miss = dict(fine, m_4c_hold_step=2e-6, m_rel4_t=crossing + .5e-6)
+        self.assertIs(record.release_score(miss, 1.2, "rel4"), False)
 
     def test_return_release_needs_its_own_bracket_and_a_resolved_interval(self):
         start = run.dips_wave(1.2).marks["rise4"][0]
         crossing = start + (.98 - .4) / run.QS_RATE
         v = {"m_4c_vdd": .4, "m_rel4_start": 0., "m_rel4_end": .6, "m_rel4_step": run.FINE_S,
-             "m_rel4_t": crossing + 2e-6, "m_rel4_high": crossing + 3e-6}
+             "m_4c_hold_step": run.FINE_S, "m_rel4_t": crossing + 2e-6, "m_rel4_high": crossing + 3e-6}
         # Without a bracket the whole 66.7 ms edge stands in for the crossing,
         # so both intervals straddle their limits and nothing counts within.
         leaving, high, observed = record.release_bounds(v, 1.2, "rel4")

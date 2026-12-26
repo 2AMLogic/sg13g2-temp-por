@@ -29,6 +29,10 @@ HYS_MIN, HYS_MAX = 0.05, 0.15
 RESOLUTION_V = 0.005
 FAULT_RECOVERIES = {"4b60": "rel2", "4bod": "rel3", "4c": "rel4"}
 RELEASE_WINDOWS = {"rel2": "dip2", "rel3": "dip3", "rel4": "rel4"}
+#: The measured steps a release pass needs. The fourth dip window is measured in
+#: two halves (run.dip_windows), and both must meet the section 3 bound.
+RELEASE_STEPS = {"rel2": ("m_dip2_step",), "rel3": ("m_dip3_step",),
+                 "rel4": ("m_4c_hold_step", "m_rel4_step")}
 #: The falling decision is interpolated on the sweep's 10 µs time step.
 FALL_STEP_V = run.QS_RATE * 10e-6
 
@@ -314,7 +318,7 @@ def release_score(v, vc, tag):
             and rail and rail[0] >= RISE_MIN:
         # Section 3's step bound. An edge traced above the limit can show a
         # miss above but cannot qualify a pass.
-        if tag in RELEASE_WINDOWS and not resolved(v, f"m_{RELEASE_WINDOWS[tag]}_step"):
+        if not all(resolved(v, key) for key in RELEASE_STEPS.get(tag, ())):
             return None
         if vc >= RISE_MAX and by_deadline is None:
             return None
