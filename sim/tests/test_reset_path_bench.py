@@ -424,6 +424,10 @@ class BenchTests(unittest.TestCase):
             self.assertEqual(unfinished, {})
             self.assertEqual(backends, {"full": "batch", "nocap": "batch"})
             self.assertEqual(aborted, {second.uid: [trouble, "tran simulation(s) aborted"]})
+            results[second]["recoveries_0"] = 1
+            md = record.markdown(results, streams, unfinished, backends, "t", aborted=aborted)
+            self.assertIn(f"; recovered 1 at `{run.RECOVERY[0]}`", md)
+            del results[second]["recoveries_0"]
             self.assertEqual(jobs["full/00"], {"job": "klt-sim-0123456789ab", "instance": "m6i.4xlarge",
                                                "pool": 8, "elapsed_s": 412, "state": "done"})
             with mock.patch.object(record, "HERE", out / "archive"), mock.patch("builtins.print"):
@@ -432,13 +436,53 @@ class BenchTests(unittest.TestCase):
                 md = (record.HERE / "records" / "slices.md").read_text()
             self.assertIn("- Job `full/00`: klt-sim-0123456789ab, m6i.4xlarge, pool of 8, 412 s.", md)
             # A unit that passed can still carry an aborted analysis: it is named with ngspice's line.
-            self.assertIn(f"- `{second.uid}`: {trouble} | tran simulation(s) aborted", md)
+            self.assertIn(f"- `{second.uid}`: {trouble} | tran simulation(s) aborted; no rung completed it", md)
             self.assertIn("- Job `full/01`: on this host, pool of None, None s.", md)
             self.assertIn("- `full/02` submission: batch_no_capacity (3 launch attempts). "
                           "Diagnostic in `slices/full-02-stderr.log.gz`.", md)
             self.assertEqual(sorted(p.name for p in bundle.iterdir()),
                              ["full-00-report.json.gz", "full-01-report.json.gz", "full-02-stderr.log.gz",
                               "nocap-00-report.json.gz", "nocap-01-report.json.gz", "stdout.json.gz"])
+
+    def test_an_aborted_analysis_is_retried_on_the_ladder_and_counted(self):
+        u = run.unit("full", "tt", 27, 1.2)
+        lines = run.deck(u).splitlines()
+        self.assertEqual(lines[-8:-4], [f"let recoveries_{i} = const.rec{i}" for i in range(4)])
+        self.assertEqual(lines[-4], "print recoveries_0 recoveries_1 recoveries_2 recoveries_3")
+        # Every transient analysis site (three bisection loops, five single transients) is
+        # prepared by dropping earlier plots, followed by one retry per rung gated on the one
+        # before not reaching its stop time, and ends by restoring the default tolerance.
+        def prepare_of(i):
+            k = i - 1
+            while lines[k].strip() in ("let const.reached = 0", "setplot const", "destroy all"):
+                k -= 1
+            return [ln.strip() for ln in lines[k + 1:i]], lines[k].strip()
+
+        sites = [i for i, ln in enumerate(lines) if ln.strip().startswith("tran ")
+                 and not prepare_of(i)[1].startswith("option ")]
+        self.assertEqual(len(sites), 8)
+        for i in sites:
+            tran, check = lines[i].strip(), lines[i + 1].strip()
+            indent = lines[i][:len(lines[i]) - len(lines[i].lstrip())]
+            prepare, before = prepare_of(i)
+            if "$&stop" in tran:
+                self.assertEqual(before, "let pin = -1e9")
+                self.assertEqual(prepare, run.SEARCH)
+            else:
+                self.assertEqual(prepare, run.FRESH)
+            self.assertIn("let const.reached = time[length(time)-1] ge", check)
+            block = lines[i + 2:i + 2 + (8 + len(prepare)) * len(run.RECOVERY)]
+            expected = []
+            for n, option in enumerate(run.RECOVERY):
+                expected += [f"{indent}if const.reached eq 0", f"{indent}  option {option}",
+                             *[f"{indent}  {ln}" for ln in prepare],
+                             f"{indent}  {tran}", f"{indent}  {check}", f"{indent}  if const.reached",
+                             f"{indent}    let const.rec{n} = const.rec{n} + 1", f"{indent}  end", f"{indent}end"]
+            self.assertEqual(block, expected, lines[i] + "\n" + "\n".join(lines[i + 1:i + 44]))
+            self.assertEqual(lines[i + 2 + (8 + len(prepare)) * len(run.RECOVERY)],
+                             f"{indent}option reltol=1e-3 method=trap")
+        self.assertEqual(sum("$&stop" in lines[i] for i in sites), 3)
+        self.assertEqual(lines.count("let const.rec0 = 0"), 1)
 
     def test_control_interpretation_follows_measurements(self):
         u = run.unit("nocap", "tt", 27, 1.2)
