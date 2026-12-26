@@ -463,8 +463,6 @@ class ManifestWaveformTests(unittest.TestCase):
     def test_smoke_manifests_load_with_ordered_waveforms(self):
         expected = {
             "smoke-por-slow": ["vdd", "por_raw", "rst_n"],
-            "smoke-por-fast": ["vdd", "por_raw", "rst_n"],
-            "smoke-por-brownout": ["vdd", "por_raw", "rst_n"],
             "smoke-temp-transfer": ["tset", "ptat"],
         }
         for slug, names in expected.items():
@@ -481,7 +479,7 @@ class ManifestWaveformTests(unittest.TestCase):
         self.assertEqual([p.name for p in cli.discover(testutil.SIM_DIR)], sorted(expected))
 
     def test_waveform_block_validation(self):
-        base = json.loads((testutil.SIM_DIR / "smoke-por-fast" / "testbench" / "tb.json").read_text())
+        base = json.loads((testutil.SIM_DIR / "smoke-por-slow" / "testbench" / "tb.json").read_text())
         cases = {
             "must be a JSON object": None,
             "unknown signal name\\(s\\) 'rstn'": {"rstn": "v(rstn)"},
@@ -501,8 +499,7 @@ class ManifestWaveformTests(unittest.TestCase):
 
     def test_smoke_scenarios_name_loaded_testbenches(self):
         self.assertEqual([s.slug for s in smoke.SCENARIOS],
-                         ["smoke-por-slow", "smoke-por-fast", "smoke-por-brownout",
-                          "smoke-temp-transfer"])
+                         ["smoke-por-slow", "smoke-temp-transfer"])
         self.assertTrue(all(s.directory.is_dir() for s in smoke.SCENARIOS))
         self.assertTrue(smoke.IDEAL_DECK.is_file())
         text = smoke.IDEAL_DECK.read_text()
@@ -532,7 +529,7 @@ class CliSmokeTests(unittest.TestCase):
                     contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
                 code = cli.main(["smoke", "--limits", str(bad)])
             self.assertEqual(code, 1)
-            self.assertIn("section 'levels' is missing 'rst_n_vih_frac'", err.getvalue())
+            self.assertIn("section 'levels' is missing 'por_mid_frac'", err.getvalue())
 
     def test_missing_limits_file_is_an_error_even_without_a_pdk(self):
         with tempfile.TemporaryDirectory() as tmp:
