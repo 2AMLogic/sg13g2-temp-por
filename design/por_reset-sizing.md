@@ -177,7 +177,8 @@ both straddling the 1 µs minimum. The 12 V/s return from 0.4 V is traced with a
 step of 198.020 ns, coarser than the 10 ns that section 3 requires, so its
 coverage is outstanding under issue #25 and it counts no pass. The sampled
 trace showed the pin high by 1 ms at or above 1.06 V. All three units
-completed within the 2,400 s deck timeout. The other PVT points remain open.
+completed within the 2,400 s deck timeout. The other PVT points are in the
+fleet records below.
 [Typical-point record and raw results](../sim/reset-path/records/2026-12-26-shared-crossing-tt.md).
 
 Replay all three variants at this point with a fresh output directory:
@@ -256,6 +257,75 @@ outside 4b. For the trip-relative fault, the unscored units reached valid
 low, but their measured supply minima were just above the overdrive
 threshold. Only the six units with a verified entry contribute to that
 delay range.
+
+## What the remaining corners show (2026-12-26)
+
+[`sim/reset-path/records/2026-12-26-remaining-corners-and-nohys.md`](../sim/reset-path/records/2026-12-26-remaining-corners-and-nohys.md)
+holds the 63 `full` units at `tt`, `ff`, `fs`, `hbt_bcs`, `hbt_wcs`, `bcs`
+and `wcs` and all 33 `nohys` controls, which completes the 165-unit grid:
+every unit now has a verified result in a committed record. Every number
+below is from that record.
+
+- **The HBT corners are the TT corner.** `hbt_bcs` and `hbt_wcs` reproduce
+  every TT measurement to the printed digit. The netlist has no bipolar
+  device, so those 18 units carry no independent information about this
+  block.
+- **The fast MOS corners lose the hysteresis at 125 °C, and the rising trip
+  leaves row 2.** The rising midpoint falls below the 0.92 V floor in `ff`,
+  `fs` and `bcs`, while the falling decision stays within 2 to 8 mV of it
+  in `fs` and `bcs`. In `ff` the comparator crossed half-rail 6 to 10 times
+  on the 12 V/s sweep, so no falling decision qualifies; `bcs` at 1.20 V did
+  the same with 4 crossings. At `tt` and `wcs` the 125 °C units stay inside
+  both rows. The `nohys` control releases at the same voltage as the full
+  circuit in every corner (`0.91035 V` in `ff` at 125 °C too), so the low
+  rising trip is the comparator's decision level, not the switch's. Through
+  the 0.758 asserted ratio that level is 0.742 V at TT and 27 °C, 0.719 V
+  at TT and 125 °C and 0.663 V in `fs` at 125 °C, against the 0.75 V
+  reference. The offset is systematic (no mismatch is sampled); whether it
+  comes from the pair's common mode or from the buffer is not established
+  here.
+
+| 125 °C, 1.20 V | Rising midpoint (V) | Falling decision (V) | Rising − falling (mV) | Within row 2 | Within 50 to 150 mV |
+|---|---:|---:|---:|---|---|
+| `tt` | 0.94863 | 0.89173 | 56.90 | yes | yes |
+| `ff` | 0.91035 | n/a | n/a | no | n/a |
+| `fs` | 0.87480 | 0.86695 | 7.86 | no | no |
+| `bcs` | 0.91855 | n/a | n/a | no | n/a |
+| `wcs` | 0.96777 | 0.87964 | 88.13 | yes | yes |
+
+- **The 1 µs dip asserts in every `bcs` unit** (nine of nine outside 4a,
+  margins −0.54 to −0.66 V). `tt` and both HBT corners assert at −40 °C at
+  1.08 and 1.20 V and at 27 °C and 1.08 V (six of nine within), `ff` at −40 °C
+  and at 125 °C, both at 1.08 V (seven of nine; the 125 °C miss is 3 mV).
+  `fs` and `wcs` hold in all nine. With `res_bcs` (nine of nine asserted)
+  every short-filter corner is now outside 4a.
+- **3 µs faults.** At trip − 50 mV, 59 of 63 are within 4b (1.384 to
+  2.528 µs after overdrive entry); the four without a falling decision are
+  unscored. At 0.60 V the pin never reaches 0.20 V inside the window in
+  eight `wcs` units (every temperature) and in `fs` at −40 °C and 1.32 V:
+  minima 0.542 to 0.600 V.
+- **The step to 0.4 V is within 4c only in `bcs`**, at 27 °C and 1.08 V and
+  at 125 °C and 1.08 V and 1.32 V (2.725 to 2.983 µs from overdrive entry).
+  The other 56 take 3.110 to 11.231 µs, longest in `wcs` at −40 °C (10.4 to
+  11.2 µs), with the pin at the 0.4 V rail at the deadline.
+- **Cold start**: the 100 µs ramp holds in all 63 (at most 3.3 mV); the
+  10 µs ramp reaches 0.2776 V at −40 °C in `wcs`, as it does in `ss`.
+- **Release timing**: the 10 µs paused startup is within 4d in all 63 (the
+  pin leaves valid low 1.014 to 1.879 µs after the crossing). After the
+  return from trip − 50 mV the pin leaves valid low 0.762 to 0.994 µs after
+  the edge starts in every `fs` unit, eight `bcs` and two `ff`, below the
+  1 µs minimum, so those 19 are outside; it is within in three `wcs` units
+  at 1.08 V. The 100 µs paused startup is within in the six `wcs` units at
+  27 and 125 °C.
+- **Without the pull-up** all 63 release and recover (within).
+- **`nohys`** gives a paired difference within 5 mV in 33 of 33 (−1.25 to
+  +1.12 mV), so the control discriminates at every corner.
+- **Current**: 4.82 to 9.90 µA released, except at 125 °C in `ff` and
+  `bcs`, where the circuit draws 10.28 to 13.08 µA against the proposed
+  10 µA for the whole macro.
+- **Solver**: at −40 °C in `wcs`, "Timestep too small" at `xdut.vsense`
+  stopped 5 and 6 analyses; every one completed at `reltol=1.2e-3`, as did
+  the one in `wcs` at 27 °C and 1.08 V.
 
 ## What the first record shows (2026-12-26)
 
