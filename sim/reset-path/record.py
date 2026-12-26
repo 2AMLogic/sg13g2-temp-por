@@ -26,9 +26,9 @@ RISE_MIN, RISE_MAX = 0.92, 1.06
 HYS_MIN, HYS_MAX = 0.05, 0.15
 RESOLUTION_V = 0.005
 FAULT_RECOVERIES = {"4b60": "rel2", "4bod": "rel3", "4c": "rel4"}
+RELEASE_WINDOWS = {"rel2": "dip2", "rel3": "dip3", "rel4": "rel4"}
 #: The falling decision is interpolated on the sweep's 10 µs time step.
 FALL_STEP_V = run.QS_RATE * 10e-6
-DIP_MAX_STEP_S = 2e-6  # ngspice tmax outside the fine windows
 
 
 def parse(text: str) -> dict:
@@ -156,8 +156,9 @@ def fault_score(v, vc, tag):
         return None
     latched = fault_latch_score(v, tag)
     delay = event - start
-    window = f"m_dip{FAULT_RECOVERIES[tag][-1]}_step"
-    step = v.get(window, DIP_MAX_STEP_S)
+    hold_window = "4c_hold" if tag == "4c" else RELEASE_WINDOWS[FAULT_RECOVERIES[tag]]
+    window = f"m_{hold_window}_step"
+    step = v.get(window, run.DIP_MAX_STEP_S)
     if latched is False or delay - step > run.DEADLINE_S:
         return False
     if latched and resolved(v, window) and delay + step <= run.DEADLINE_S:
@@ -190,15 +191,13 @@ def rising_key(tag):
 
 def event_step(v, vc, tag, event):
     """Time step the trace used around a release event."""
-    if tag.startswith("rel"):
-        i = int(tag[-1])
-        end = run.dip_windows(vc)[i - 1][1]
-        step = v.get(f"m_dip{i}_step", DIP_MAX_STEP_S)
-        if event + step <= end:
+    if tag in RELEASE_WINDOWS:
+        window = RELEASE_WINDOWS[tag]
+        end = run.dip_windows(vc)[window][1]
+        step = v.get(f"m_{window}_step")
+        if step is not None and step > 0 and event + step <= end:
             return step
-        if i < 4 and event + run.FINE_S < end + run.AFTER_REJECT_S:
-            return run.FINE_S
-        return DIP_MAX_STEP_S
+        return run.DIP_MAX_STEP_S
     return {"ramp": 10e-6, "cold1": 0.5e-6, "cold2": 50e-9}[tag]
 
 
@@ -271,8 +270,10 @@ def release_score(v, vc, tag):
         return False
     if leaving and leaving[0] >= run.T_REL_MIN_S and high and high[1] <= run.T_REL_MAX_S and final >= 0 \
             and rail and rail[0] >= RISE_MIN:
-        if tag.startswith("rel") and not resolved(v, f"m_dip{tag[-1]}_step"):
-            return None
+        if tag in RELEASE_WINDOWS:
+            limit = run.SLOW_RETURN_S if tag == "rel4" else run.FINE_S
+            if not resolved(v, f"m_{RELEASE_WINDOWS[tag]}_step", limit):
+                return None
         if vc >= RISE_MAX and by_deadline is None:
             return None
         return True
@@ -313,11 +314,11 @@ def immunity_score(v):
     return None
 
 
-def resolved(v, key):
-    """The largest observed interval met the section 3 fine-step bound."""
+def resolved(v, key, limit=run.FINE_S):
+    """The largest observed interval met the bound for its window."""
     step = v.get(key)
     # Adjacent timestamps near 0.1 s lose a few bits on subtraction.
-    return step is not None and 0 < step <= run.FINE_S + 1e-16
+    return step is not None and 0 < step <= limit + 1e-16
 
 
 def cold_score(v, i):
@@ -346,7 +347,7 @@ def step_score(v):
     held = within(v.get("m_4c_max"), -float("inf"), run.VALID_LOW_V)
     if latched is False or held is False:
         return False
-    return True if latched and held and resolved(v, "m_dip4_step") else None
+    return True if latched and held and resolved(v, "m_4c_hold_step") else None
 
 
 def hysteresis(v):
@@ -456,11 +457,12 @@ def measurement_tables(results):
                    f"| {fmt(v.get('m_4a_cmp'), digits=5)} | {fmt(v.get('m_4a_margin'))} "
                    f"| {label[immunity_score(v)]} |")
     out += ["", "## Largest step in each dip window (ns)", "",
-            "| Unit | 1 µs dip | 0.60 V fault | Trip − 50 mV fault | Step and 12 V/s return |",
-            "|---|---:|---:|---:|---:|"]
+            "| Unit | 1 µs dip | 0.60 V fault | Trip − 50 mV fault | 0.4 V step and hold | 12 V/s return |",
+            "|---|---:|---:|---:|---:|---:|"]
     for u, v in dipping:
         steps = [fmt(v.get(f"m_dip{i}_step"), 1e9, 3)
-                 if i != 3 or "m_4bod_vdd" in v else "n/a" for i in range(1, 5)]
+                 if i != 3 or "m_4bod_vdd" in v else "n/a" for i in range(1, 4)]
+        steps += [fmt(v.get(key), 1e9, 3) for key in ("m_4c_hold_step", "m_rel4_step")]
         out.append(f"| {u.uid} | " + " | ".join(steps) + " |")
     out += ["", "## 3 µs faults", "",
             "| Unit | Fault | Measured bottom (V) | Min pin (V) | Assertion from start "
@@ -575,8 +577,11 @@ def markdown(results: dict, streams: dict, unfinished: dict, backends: dict, rec
         "- 4c uses the maximum pin voltage throughout each 100 µs cold pause at 0.4 V, and "
         "from the 4b deadline to the end of the 100 µs step hold. The step must also stay at "
         "or below 0.20 V from its first assertion to the recovery. Each 0.4 V hold counts "
-        f"within only with a largest time step of at most {run.FINE_S*1e9:g} ns. Each scored dip window "
-        "extends from 100 ns before the fall through 100 ns after the return ends, including the 12 V/s return.",
+        f"within only with a largest time step of at most {run.FINE_S*1e9:g} ns. The fourth dip uses "
+        "that limit from 100 ns before the fall to the end of the hold. Its smooth 12 V/s return "
+        f"uses a {run.SLOW_RETURN_S*1e9:g} ns characterization limit through 100 ns after the return ends, "
+        "about one eighth of the nominal 1.52 µs deglitch discharge time constant. The measured "
+        "step bounds timing uncertainty. Excursions shorter than that step can go undetected.",
         "- The no-pull-up bench counts both the startup and the recovery: within if the pin "
         "is half-rail or more 1 ms after the supply edge starts, outside if it is below "
         "half-rail 1 ms after the edge ends.",

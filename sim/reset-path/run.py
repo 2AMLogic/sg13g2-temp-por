@@ -67,7 +67,9 @@ VALID_LOW_V = 0.20          # 4c: RST_N <= 0.20 V
 OVERDRIVE_V = 0.05          # 4b: bottom at the falling trip - 50 mV
 DEADLINE_S = 3e-6           # 4b
 AFTER_REJECT_S = 10e-6      # 4a: stay high for 10 us after recovery
-FINE_S = 10e-9              # time step inside a dip window (edge / 10)
+FINE_S = 10e-9              # time step for 100 ns edges and adjacent holds
+SLOW_RETURN_S = 200e-9      # about 1/8 of the nominal 1.52 us RF || RPD, CF time constant
+DIP_MAX_STEP_S = 2e-6       # ordinary ngspice tmax on the dip transient
 PAD_S = 100e-9              # dip window: 100 ns before the fall, 100 ns after the return
 NPU_HOLD_S = T_REL_MAX_S + 20e-6    # no-pull-up bench: past the release deadline
 
@@ -207,15 +209,22 @@ def dip_clock(vc: float) -> list[str]:
     Driving an isolated resistor leaves the DUT and its supply untouched.
     """
     points = [(0., 0.)]
-    for i, (start, stop) in enumerate(dip_windows(vc), 1):
-        # Also resolve 4a's post-return check and the two fast 4b releases.
-        if i < 4:
-            stop += AFTER_REJECT_S
+    windows = dip_windows(vc)
+    for i in (1, 2, 3):
+        start, stop = windows[f"dip{i}"]
         points += [(start - 2 * FINE_S, 0.), (start - FINE_S, 1.),
                    (stop + FINE_S, 1.), (stop + 2 * FINE_S, 0.)]
+    start, resume = windows["4c_hold"]
+    _, stop = windows["rel4"]
+    # Keep the clock fine across the falling edge and hold, then switch
+    # directly to the slower clock across the smooth return.
+    points += [(start - 2 * FINE_S, 0.), (start - FINE_S, 1.),
+               (resume + FINE_S, 1.), (resume + 2 * FINE_S, 2.),
+               (stop + SLOW_RETURN_S, 2.), (stop + 2 * SLOW_RETURN_S, 0.)]
     return [pwl("windows", points), "Bclock_en clock_en 0 V = v(d)*v(windows)",
             "Aclock clock_en tick dip_clock", "Rtick tick 0 1k",
-            f".model dip_clock triangle(cntl_array=[0 1] freq_array=[1 {_f(1.01 / FINE_S)}])"]
+            f".model dip_clock triangle(cntl_array=[0 1 2] "
+            f"freq_array=[1 {_f(1.01 / FINE_S)} {_f(1.01 / SLOW_RETURN_S)}])"]
 
 
 def dut_netlist(variant: str, text: str) -> list[str]:
@@ -416,10 +425,15 @@ def release_measures(tag: str, start: float, stop: float) -> list[str]:
     ]
 
 
-def dip_windows(vc: float) -> list[tuple[float, float]]:
+def dip_windows(vc: float) -> dict[str, tuple[float, float]]:
+    """Measurement windows, including both halves of the fourth dip."""
     m = dips_wave(vc).marks
-    return [(m[f"fall{i}"][0] - PAD_S, m[f"rise{i}"][1] + PAD_S)
-            for i in range(1, 5)]
+    windows = {f"dip{i}": (m[f"fall{i}"][0] - PAD_S, m[f"rise{i}"][1] + PAD_S + AFTER_REJECT_S)
+               for i in range(1, 4)}
+    resume, recovered = m["rise4"]
+    windows["4c_hold"] = (m["fall4"][0] - PAD_S, resume)
+    windows["rel4"] = (resume, recovered + PAD_S)
+    return windows
 
 
 def hold_ticks(window: tuple[float, float] | None = None) -> str:
@@ -449,11 +463,10 @@ def dips_script(vc: float, with_trips: bool) -> list[str]:
     if with_trips:
         lines += [f"if const.fault_bottom ge {VALID_V} and const.fault_bottom lt {vc}",
                   "  alter vb = floor(const.fault_bottom * 1e6) / 1e6", "end"]
-    windows = dip_windows(vc)
-    lines += [*transient("2u", w.t),
+    lines += [*transient(_f(DIP_MAX_STEP_S), w.t),
               "let pin_margin = v(rst_n) - 0.5 * v(vdd)"]
-    for i, (start, stop) in enumerate(windows, 1):
-        lines += max_step(f"m_dip{i}_step", start, stop)
+    for key, (start, stop) in dip_windows(vc).items():
+        lines += max_step(f"m_{key}_step", start, stop)
     a, b = m["fall1"][0], m["rise1"][1]
     lines += [f"meas tran m_4a_start FIND pin_margin AT={_f(a)}",
               f"meas tran m_4a_margin MIN pin_margin FROM={_f(a)} TO={_f(b + AFTER_REJECT_S)}",
@@ -477,7 +490,6 @@ def dips_script(vc: float, with_trips: bool) -> list[str]:
                   f"  meas tran m_{tag}_latched_max MAX latched_pin FROM={_f(a)} TO={_f(b)}",
                   "end"]
         if i == 4:
-            lines += max_step("m_4c_hold_step", a, b)
             lines += [f"if const.fault_bottom ge {VALID_V} and const.fault_bottom lt {vc}",
                       f"  let deadline = {_f(a)} + {_f(EDGE_S/0.8)} * ({vc} - const.fault_bottom) / ({vc} - {VALID_V}) + {_f(DEADLINE_S)}",
                       "  let elapsed = time - deadline",
@@ -549,8 +561,7 @@ def deck(u: Unit) -> str:
     lines += [f".lib {pdk}/models/{lib} {sections[fam]}" for fam, lib in FAMILY_LIBS.items()]
     lines.append(f".temp {u.temp}")
     lines.append(body(u.variant, u.vdd).rstrip("\n"))
-    # The slow return spans millions of samples. Retain only the vectors
-    # that the measurements use, including the diagnostics on the trip run.
+    # Retain only the vectors used by measurements and diagnostics.
     lines.append(".save v(vdd) v(rst_n) v(xdut.cmp) v(xdut.flt) "
                  "v(xdut.tail) v(xdut.vsense) i(vsense)")
     if "dips" in VARIANTS[u.variant]:

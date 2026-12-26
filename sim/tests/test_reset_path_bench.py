@@ -103,12 +103,20 @@ class BenchTests(unittest.TestCase):
     def test_bisection_bracket_is_finer_than_the_resolution(self):
         self.assertLess((run.BISECT_HI_V - run.BISECT_LO_V) / 2 ** run.BISECT_ITERS, 5e-3)
 
-    def test_fine_step_only_inside_the_dip_windows(self):
+    def test_dip_windows_cover_fast_edges_holds_and_slow_return(self):
         for vc in run.SUPPLIES:
             m = run.dips_wave(vc).marks
-            for i, (a, b) in enumerate(run.dip_windows(vc), 1):
+            windows = run.dip_windows(vc)
+            for i in (1, 2, 3):
+                a, b = windows[f"dip{i}"]
                 self.assertAlmostEqual(m[f"fall{i}"][0] - a, 100e-9)
-                self.assertAlmostEqual(b - m[f"rise{i}"][1], 100e-9)
+                self.assertAlmostEqual(b - m[f"rise{i}"][1], 100e-9 + run.AFTER_REJECT_S)
+            a, b = windows["4c_hold"]
+            self.assertAlmostEqual(m["fall4"][0] - a, 100e-9)
+            self.assertEqual(b, m["rise4"][0])
+            start, stop = windows["rel4"]
+            self.assertEqual(start, b)
+            self.assertAlmostEqual(stop - m["rise4"][1], 100e-9)
         self.assertNotIn("Aclock", run.deck(run.unit("nohys", "tt", 27, 1.2)))
 
     def test_parse_keeps_the_printed_value(self):
@@ -200,11 +208,11 @@ class BenchTests(unittest.TestCase):
 
     def test_step_latch_is_checked_from_the_first_assertion(self):
         v = {"m_4c_start": .6, "m_4c_max": 0.0, "m_4c_latched_max": .2, "m_rel4_start": 0.0,
-             "m_dip4_step": run.FINE_S}
+             "m_4c_hold_step": run.FINE_S, "m_rel4_step": run.SLOW_RETURN_S}
         self.assertIs(record.step_score(v), True)
         # A coarse trace cannot claim a hold, but a sampled excursion still counts.
-        self.assertIsNone(record.step_score(dict(v, m_dip4_step=2e-6)))
-        self.assertIs(record.step_score(dict(v, m_dip4_step=2e-6, m_4c_max=.4)), False)
+        self.assertIsNone(record.step_score(dict(v, m_4c_hold_step=2e-6)))
+        self.assertIs(record.step_score(dict(v, m_4c_hold_step=2e-6, m_4c_max=.4)), False)
         cold = {"m_cold1_max": .001, "m_cold1_hold_step": run.FINE_S}
         self.assertIs(record.cold_score(cold, 1), True)
         self.assertIsNone(record.cold_score(dict(cold, m_cold1_hold_step=.5e-6), 1))
@@ -227,11 +235,21 @@ class BenchTests(unittest.TestCase):
         rise = run.dips_wave(1.2).marks["rise4"][0]
         deadline = rise + (record.RISE_MAX - .4) / run.QS_RATE + run.T_REL_MAX_S
         values = {"m_4c_vdd": .4, "m_rel4_start": 0., "m_rel4_end": .6,
-                  "m_rel4_t": deadline - 50e-9, "m_dip4_step": run.FINE_S}
+                  "m_rel4_t": deadline - 50e-9, "m_rel4_step": run.FINE_S}
         for delta, expected in ((-20e-9, None), (5e-9, None), (20e-9, False)):
             measured = dict(values, m_rel4_high=deadline + delta)
             self.assertIs(record.release_score(measured, 1.2, "rel4"), expected)
         self.assertIs(record.release_score(dict(values, m_rel4_end=-.6), 1.2, "rel4"), False)
+
+    def test_slow_return_scoring_requires_measured_resolution(self):
+        start = run.dips_wave(1.2).marks["rise4"][0]
+        crossing = start + (.98 - .4) / run.QS_RATE
+        v = {"m_4c_vdd": .4, "m_rel4_start": 0., "m_rel4_end": .6,
+             "vrise_rel4_lo": .98, "vrise_rel4_hi": .980001,
+             "m_rel4_t": crossing + 2e-6, "m_rel4_high": crossing + 3e-6}
+        self.assertIsNone(record.release_score(v, 1.2, "rel4"))
+        self.assertIsNone(record.release_score(dict(v, m_rel4_step=250e-9), 1.2, "rel4"))
+        self.assertIs(record.release_score(dict(v, m_rel4_step=150e-9), 1.2, "rel4"), True)
 
     def test_no_pull_up_counts_both_states_at_the_deadline(self):
         v = {key: 1.2 for key in ("m_npu", "m_npu_late", "m_npu_recovered", "m_npu_recovered_late")}
@@ -534,7 +552,9 @@ Rsense vsense vdd 100k
                  "Blate late 0 V = v(vdd) > 1.15 ? v(vdd) : 0",
                  ".save v(vdd) v(rst_n) v(late)", ".control", "set numdgt=12", "set measureprec=12",
                  *run.transient("2u", wave.t),
-                 *run.max_step("m_dip4_step", *run.dip_windows(vc)[3]),
+                 "let points = length(time)", "print points",
+                 *run.max_step("m_4c_hold_step", *run.dip_windows(vc)["4c_hold"]),
+                 *run.max_step("m_rel4_step", *run.dip_windows(vc)["rel4"]),
                  "let pin_margin = v(rst_n) - v(vdd)/2", *run.release_measures("rel4", start, wave.t),
                  "let pin_margin = v(late) - v(vdd)/2"]
         lines += [line.replace("v(rst_n)", "v(late)") for line in run.release_measures("late", start, wave.t)]
@@ -544,13 +564,17 @@ Rsense vsense vdd 100k
             result = subprocess.run(["ngspice", "-b", str(path)], cwd=tmp, capture_output=True,
                                     text=True, timeout=180, check=True)
         v = dict(record.parse(result.stdout), m_4c_vdd=.4)
-        self.assertTrue(record.resolved(v, "m_dip4_step"), v.get("m_dip4_step"))
-        self.assertAlmostEqual(v["m_rel4_high"] - start, 61e-6, delta=run.FINE_S)
-        self.assertAlmostEqual(v["m_rel4_again"] - start, 61.5e-6, delta=run.FINE_S)
+        self.assertTrue(record.resolved(v, "m_4c_hold_step"), v.get("m_4c_hold_step"))
+        self.assertTrue(record.resolved(v, "m_rel4_step", run.SLOW_RETURN_S), v.get("m_rel4_step"))
+        # One million samples leaves room for adaptive steps and catches
+        # accidental activation of the 10 ns grid along the whole return.
+        self.assertLess(v["points"], 1_000_000)
+        self.assertAlmostEqual(v["m_rel4_high"] - start, 61e-6, delta=run.SLOW_RETURN_S)
+        self.assertAlmostEqual(v["m_rel4_again"] - start, 61.5e-6, delta=run.SLOW_RETURN_S)
         self.assertIs(record.release_score(v, vc, "rel4"), False)
-        late = {k.replace("m_late_", "m_rel4_"): val for k, val in v.items()
-                if not k.startswith("m_rel4_")}
-        self.assertAlmostEqual(late["m_rel4_high"] - start - (1.06-.4)/12, .0075, delta=run.FINE_S)
+        late = {k.replace("m_late_", "m_rel4_"): val for k, val in v.items() if k.startswith("m_late_")}
+        late.update(m_rel4_step=v["m_rel4_step"], m_4c_vdd=v["m_4c_vdd"])
+        self.assertAlmostEqual(late["m_rel4_high"] - start - (1.06-.4)/12, .0075, delta=run.SLOW_RETURN_S)
         self.assertNotIn("m_rel4_again", late)
         self.assertIs(record.release_score(late, vc, "rel4"), False)
 
