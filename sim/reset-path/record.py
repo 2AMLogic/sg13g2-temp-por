@@ -1,7 +1,8 @@
 """Turn the `klt sim` reports of one campaign into an append-only record.
 
 Writes records/<ID>.md plus records/<ID>/{report,stdout}.json.gz, and
-refuses to overwrite either. A unit with a missing measurement stays visible
+refuses to overwrite either. A group submitted as slices (run.submit with
+--units-per-job) is read one slice at a time and archived one job per file. A unit with a missing measurement stays visible
 as such; nothing here grades a result against a ratified bound -- every
 comparison is with a **proposed** spec row and is reported as within or
 outside that proposal.
@@ -12,6 +13,7 @@ from __future__ import annotations
 import gzip
 import hashlib
 import json
+import os
 import re
 from pathlib import Path
 
@@ -41,77 +43,117 @@ def parse(text: str) -> dict:
     return found
 
 
-def find_stdout(out_dir: Path, u: run.Unit) -> bytes:
-    path = out_dir / u.group / "artifacts" / u.uid / "stdout.bin"
+def job_label(out_dir: Path, directory: Path) -> str:
+    return str(directory.relative_to(out_dir)).replace(os.sep, "/")
+
+
+def find_stdout(directory: Path, u: run.Unit) -> bytes:
+    """The unit's ngspice stdout as collected under its own job directory."""
+    path = directory / "artifacts" / u.uid / "stdout.bin"
     return path.read_bytes() if path.is_file() else b""
 
 
+def aborted_analyses(directory: Path, u: run.Unit) -> list[str]:
+    """ngspice's own abort lines from a unit that finished its deck anyway."""
+    path = directory / "artifacts" / u.uid / "stderr.bin"
+    if not path.is_file():
+        return []
+    return [line.strip() for line in path.read_text(errors="replace").splitlines()
+            if line.startswith("doAnalyses") or "simulation(s) aborted" in line]
+
+
+def job_facts(report: dict) -> dict:
+    """Identity of one fleet job: what ran the units, and on which instance."""
+    environment = report.get("environment", {})
+    remote = environment.get("remote") or {}
+    return {"job": remote.get("job_id"), "instance": remote.get("instance_type"),
+            "pool": environment.get("max_workers"), "elapsed_s": remote.get("elapsed_seconds"),
+            "state": remote.get("state")}
+
+
+def bundle_name(out_dir: Path, path: Path) -> str:
+    """An archive member per job file; a slice keeps its group and index."""
+    return f"{job_label(out_dir, path)}.gz".replace("/", "-")
+
+
 def fleet_refusals(out_dir: Path) -> dict:
-    """Group -> the `klt sim` diagnostic that kept its job from running, when
-    the group has no report."""
+    """Job -> the `klt sim` diagnostic that kept it from running, when the job
+    has no report."""
     out = {}
     for group in run.VARIANTS:
-        if (out_dir / group / "report.json").is_file():
-            continue
-        for name in ("stdout.json", "stderr.log"):
-            path = out_dir / group / name
-            if not path.is_file():
+        for directory in run.job_dirs(out_dir, group):
+            if (directory / "report.json").is_file():
                 continue
-            data = path.read_text(errors="replace")
-            code = re.search(r'"code":\s*"(batch_[a-z_]+)"|^\[(batch_[a-z_]+)\] batch backend failed:',
-                             data, re.MULTILINE)
-            if code:
-                tries = re.search(r"after (\d+) launch attempt", data)
-                out[group] = {"code": code.group(1) or code.group(2),
-                              "attempts": tries.group(1) if tries else "?",
-                              "path": path}
-                break
+            for name in ("stdout.json", "stderr.log"):
+                path = directory / name
+                if not path.is_file():
+                    continue
+                data = path.read_text(errors="replace")
+                code = re.search(r'"code":\s*"(batch_[a-z_]+)"|^\[(batch_[a-z_]+)\] batch backend failed:',
+                                 data, re.MULTILINE)
+                if code:
+                    tries = re.search(r"after (\d+) launch attempt", data)
+                    out[job_label(out_dir, directory)] = {
+                        "code": code.group(1) or code.group(2),
+                        "attempts": tries.group(1) if tries else "?",
+                        "path": path, "file": bundle_name(out_dir, path)}
+                    break
     return out
 
 
-def collect(out_dir: Path) -> tuple[dict, dict, dict, dict]:
-    """Accept only a completed transcript named by a unique, matching report entry."""
+def collect(out_dir: Path) -> tuple[dict, dict, dict, dict, dict, dict]:
+    """Accept only a completed transcript named by a unique, matching report entry.
+
+    A group split into slice jobs is read slice by slice. A verified result from
+    an earlier slice stands; a unit that failed there is read again from a
+    later slice that re-ran it."""
     units = run.units()
     results = {u: {} for u in units}
-    streams, unfinished, backends = {}, {}, {}
+    streams, unfinished, backends, jobs, aborted = {}, {}, {}, {}, {}
     for group in run.VARIANTS:
-        path = out_dir / group / "report.json"
-        if not path.is_file():
-            continue
-        report = json.loads(path.read_text())
-        backends[group] = report.get("backend", "unknown")
-        by_id = {}
-        for entry in report.get("units", []):
-            by_id.setdefault(entry["id"], []).append(entry)
-        for u in (u for u in units if u.group == group and u.uid in by_id):
-            entries = by_id[u.uid]
-            entry = entries[0]
-            data = find_stdout(out_dir, u)
-            stream = data.decode("utf-8", errors="replace")
-            streams[u.uid] = stream
-            if entry.get("status") != "pass":
-                unfinished[u.uid] = entry
+        for directory in run.job_dirs(out_dir, group):
+            path = directory / "report.json"
+            if not path.is_file():
                 continue
-            expected = run.deck(u)
-            digest = hashlib.sha256(expected.encode()).hexdigest()
-            marker = next(line[5:] for line in expected.splitlines() if line.startswith("echo reset_path_complete "))
-            transcript = stream.splitlines()
-            output_digest = entry.get("stdout_sha256")
-            if (len(entries) != 1 or entry.get("deck") != f"{u.uid}.spice"
-                    or entry.get("deck_sha256") != digest):
-                reason = "ambiguous_or_stale_deck"
-            elif entry.get("stdout") != f"{u.uid}/stdout.bin" or (
-                output_digest and hashlib.sha256(data).hexdigest() != output_digest
-            ):
-                reason = "wrong_stdout"
-            elif (f"Circuit: * por_reset {u.uid}" not in transcript
-                  or marker not in transcript):
-                reason = "incomplete_or_wrong_transcript"
-            else:
-                results[u] = parse(stream)
-                continue
-            unfinished[u.uid] = {"status": "unverified", "diagnostics": [{"code": reason}]}
-    return results, streams, unfinished, backends
+            report = json.loads(path.read_text())
+            backends[group] = report.get("backend", "unknown")
+            jobs[job_label(out_dir, directory)] = job_facts(report)
+            by_id = {}
+            for entry in report.get("units", []):
+                by_id.setdefault(entry["id"], []).append(entry)
+            for u in (u for u in units if u.group == group and u.uid in by_id and not results[u]):
+                entries = by_id[u.uid]
+                entry = entries[0]
+                data = find_stdout(directory, u)
+                stream = data.decode("utf-8", errors="replace")
+                streams[u.uid] = stream
+                errors = aborted_analyses(directory, u)
+                if errors:
+                    aborted.setdefault(u.uid, errors)
+                if entry.get("status") != "pass":
+                    unfinished[u.uid] = entry
+                    continue
+                expected = run.deck(u)
+                digest = hashlib.sha256(expected.encode()).hexdigest()
+                marker = next(line[5:] for line in expected.splitlines() if line.startswith("echo reset_path_complete "))
+                transcript = stream.splitlines()
+                output_digest = entry.get("stdout_sha256")
+                if (len(entries) != 1 or entry.get("deck") != f"{u.uid}.spice"
+                        or entry.get("deck_sha256") != digest):
+                    reason = "ambiguous_or_stale_deck"
+                elif entry.get("stdout") != f"{u.uid}/stdout.bin" or (
+                        output_digest and hashlib.sha256(data).hexdigest() != output_digest
+                ):
+                    reason = "wrong_stdout"
+                elif (f"Circuit: * por_reset {u.uid}" not in transcript
+                        or marker not in transcript):
+                    reason = "incomplete_or_wrong_transcript"
+                else:
+                    results[u] = parse(stream)
+                    unfinished.pop(u.uid, None)
+                    continue
+                unfinished[u.uid] = {"status": "unverified", "diagnostics": [{"code": reason}]}
+    return results, streams, unfinished, backends, jobs, aborted
 
 
 def fmt(value, scale=1.0, digits=3):
@@ -530,6 +572,39 @@ def measurement_tables(results):
     return out
 
 
+def aborted_lines(results: dict, aborted: dict) -> list[str]:
+    """Units in which ngspice aborted an analysis, and what the retry ladder recovered."""
+    rows = []
+    for u, v in results.items():
+        if not v:
+            continue
+        rungs = [f"{int(v[f'recoveries_{i}'])} at `{option}`"
+                 for i, option in enumerate(run.RECOVERY) if v.get(f"recoveries_{i}")]
+        if aborted.get(u.uid) or rungs:
+            rows.append((u.uid, aborted.get(u.uid, []), rungs))
+    if not rows:
+        return []
+    ladder = ", ".join(f"`{option}`" for option in run.RECOVERY)
+    out = ["", "## Aborted analyses inside completed units", "",
+           "ngspice aborted an analysis in each of these units; the deck then retried it on "
+           f"{ladder}, in that order, and restored the default tolerance afterwards. An analysis "
+           "no rung completed leaves the measurements it owed as `n/a` above, never counted as "
+           "within: the bisected rising trip needs its 1.30 V search endpoint, and without it "
+           "the sweep crossing is the only rising trip measured.", ""]
+    for uid, lines, rungs in sorted(rows):
+        out.append(f"- `{uid}`: {abort_summary(lines)}; "
+                   + ("recovered " + ", ".join(rungs) if rungs else "no rung completed it"))
+    return out
+
+
+def abort_summary(lines: list[str]) -> str:
+    """Count ngspice's abort lines, quote the first, and name any other message once."""
+    errors = [ln for ln in lines if ln.startswith("doAnalyses")]
+    others = sorted({ln for ln in lines if not ln.startswith("doAnalyses")})
+    text = f"{len(errors)} abort line(s), the first: {errors[0]}" if errors else "no abort line kept"
+    return text + ("; " + "; ".join(others) if others else "")
+
+
 def unfinished_lines(unfinished: dict) -> list[str]:
     if not unfinished:
         return []
@@ -547,8 +622,18 @@ def unfinished_lines(unfinished: dict) -> list[str]:
     return out
 
 
+def job_lines(jobs: dict) -> list[str]:
+    """One line per job that returned a report."""
+    out = []
+    for label, facts in jobs.items():
+        ran = f"{facts['job']}, {facts['instance']}" if facts["job"] else "on this host"
+        out.append(f"- Job `{label}`: {ran}, pool of {facts['pool']}, {facts['elapsed_s']} s.")
+    return out
+
+
 def markdown(results: dict, streams: dict, unfinished: dict, backends: dict, record_id: str,
-             refusals: dict | None = None, subset_reason: str | None = None) -> str:
+             refusals: dict | None = None, subset_reason: str | None = None,
+             jobs: dict | None = None, aborted: dict | None = None) -> str:
     netlist_sha = hashlib.sha256(run.NETLIST.read_bytes()).hexdigest()
     ran = sum(bool(v) for v in results.values())
     total = len(results)
@@ -558,10 +643,9 @@ def markdown(results: dict, streams: dict, unfinished: dict, backends: dict, rec
     if subset_reason:
         out += [subset_reason, ""]
     if refusals:
-        for group, detail in sorted(refusals.items()):
-            diagnostic = f"{record_id}/{group}-{detail['path'].name}.gz"
-            out.append(f"- {group} submission: {detail['code']} ({detail['attempts']} launch attempts). "
-                       f"Diagnostic in `{diagnostic}`.")
+        for job, detail in refusals.items():
+            out.append(f"- `{job}` submission: {detail['code']} ({detail['attempts']} launch attempts). "
+                       f"Diagnostic in `{record_id}/{detail['file']}`.")
         out.append("")
     out += [
         "Characterization against proposed spec rows 2–4. Schematic devices, ideal reference, "
@@ -575,6 +659,7 @@ def markdown(results: dict, streams: dict, unfinished: dict, backends: dict, rec
         "- Campaign grid: nine §4 corners plus bcs/wcs, −40/27/125 °C and 1.08/1.20/1.32 V. "
         "Negative controls use 1.20 V. Tables list the units with verified output.",
         "- ngspice via `klt sim`: " + ", ".join(f"{g} ({b})" for g, b in backends.items()),
+        *job_lines(jobs or {}),
         "",
         "## Measurement criteria",
         "",
@@ -616,11 +701,15 @@ def markdown(results: dict, streams: dict, unfinished: dict, backends: dict, rec
         "- The nocap control removes CF. A negative 4a margin from a released state shows a "
         "false assertion. The nohys control bypasses RB2 permanently; compare its paired "
         "difference with the 5 mV resolution.",
+        "- An analysis ngspice aborts is retried on " + ", ".join(f"`{o}`" for o in run.RECOVERY) +
+        ", in that order, and the default tolerance is restored afterwards. Each retry that "
+        "reached its stop time is counted under the unit below.",
         "",
         "## Counts against the proposed targets",
         "",
     ]
     out += summary(results) + [""] + measurement_tables(results)
+    out += aborted_lines(results, aborted or {})
     out += unfinished_lines(unfinished)
     out += ["", "No unit is graded against a ratified bound. Raw per-unit ngspice output is in "
             f"`{record_id}/stdout.json.gz` and the `klt sim` reports (deck hashes, job ids) "
@@ -636,7 +725,7 @@ def write_record(out_dir: Path, record_id: str, subset_reason: str | None = None
         raise SystemExit(f"record {record_id} already exists; records are append-only")
     if not out_dir.is_dir():
         raise SystemExit(f"campaign directory does not exist: {out_dir}")
-    results, streams, unfinished, backends = collect(out_dir)
+    results, streams, unfinished, backends, jobs, aborted = collect(out_dir)
     refusals = fleet_refusals(out_dir)
     ran = sum(bool(v) for v in results.values())
     failed = any(entry.get("status") in ("error", "timeout") for entry in unfinished.values())
@@ -645,11 +734,12 @@ def write_record(out_dir: Path, record_id: str, subset_reason: str | None = None
     subset_reason = (subset_reason or "").strip()
     if ran < len(results) and not subset_reason:
         raise SystemExit(f"partial campaign ({ran} of {len(results)} units): provide --subset-reason")
-    text = markdown(results, streams, unfinished, backends, record_id, refusals, subset_reason)
-    paths = [out_dir / group / "report.json" for group in backends]
+    text = markdown(results, streams, unfinished, backends, record_id, refusals, subset_reason,
+                    jobs, aborted)
+    paths = [directory / "report.json" for group in backends
+             for directory in run.job_dirs(out_dir, group) if (directory / "report.json").is_file()]
     paths += [detail["path"] for detail in refusals.values()]
-    files = {f"{path.parent.name}-{path.name}.gz": gzip.compress(path.read_bytes(), mtime=0)
-             for path in paths}
+    files = {bundle_name(out_dir, path): gzip.compress(path.read_bytes(), mtime=0) for path in paths}
     files["stdout.json.gz"] = gzip.compress(json.dumps(streams, sort_keys=True).encode(), mtime=0)
     bundle.mkdir(parents=True)
     for name, data in files.items():
