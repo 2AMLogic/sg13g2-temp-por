@@ -166,12 +166,15 @@ The 3 µs faults reached valid low 2.643 µs after entering overdrive for the
 pull-up, the 10 pF pin released to 1.19999 V, asserted below 1 µV on a
 sustained dip to 0.60 V and recovered to 1.19999 V.
 
-Two proposed timing conditions were missed at this point. Cold-start pins
+One proposed timing condition was missed at this point. Cold-start pins
 stayed below 0.48 mV during both 0.4 V holds, but the step from release to
-0.4 V took 4.329 µs from overdrive entry to valid low (3 µs allowed). On
-both 100 ns returns the pin left valid low before 1 µs. The slow-ramp
-release intervals straddle that limit. The other PVT points remain open.
-[Typical-point record and raw results](../sim/reset-path/records/2026-12-26-corrected-tt.md).
+0.4 V took 4.329 µs from overdrive entry to valid low (3 µs allowed).
+Release timing after the two 100 ns returns is unresolved: neither has a
+rising-trip bracket at its own rate, and bounded by the recovery edge the
+pin left valid low 0.930–1.075 µs and 0.889–1.034 µs after the crossing,
+both straddling the 1 µs minimum. The 12 V/s release intervals also
+straddle it. The other PVT points remain open.
+[Typical-point record and raw results](../sim/reset-path/records/2026-12-26-bracket-scored-tt.md).
 
 Replay all three variants at this point with a fresh output directory:
 
