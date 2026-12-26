@@ -7,17 +7,22 @@ Vb b 0 0
 Vc1 c1 0 0
 Vc2 c2 0 0
 Vn n 0 0
+Vl4 l4 0 0
+Vs s 0 1
 Vrate search_rate 0 12.0
 Vpause search_pause 0 0
-Bsearch search 0 V = min(v(h), v(search_rate) * (time - min(max(time - 0.4/v(search_rate), 0), v(search_pause))))
+Bsearch search 0 V = v(s) * min(v(h), v(search_rate) * (time - min(max(time - 0.4/v(search_rate), 0), v(search_pause))))
+* the 12 V/s return's own bracket search, which replaces the plain ramp search (vs = 0): the dips through the 0.4 V hold (the fault bottom still arrives through v(b)*v(pgate)), then a 12 V/s rise from 0.4 V to the level
+Bsearch4 search4 0 V = v(l4) * (v(pdip4) + min(max(v(h) - 0.4, 0), v(search_rate) * max(time - 0.008207875, 0)))
 Vrl rl 0 100k
 Vptri ptri 0 PWL(0 0 0.1 1.2 0.102 1.2 0.168666666667 0.4 0.170666666667 0.4)
 Vpdip pdip 0 PWL(0 0 0.0001 1.2 0.0021 1.2 0.002100125 0.6 0.002101125 0.6 0.00210125 1.2 0.00410125 1.2 0.004101375 0.6 0.004104375 0.6 0.0041045 1.2 0.0061045 1.2 0.006104625 0 0.006107625 0 0.00610775 1.2 0.00810775 1.2 0.008107875 0.4 0.008207875 0.4 0.0748745416667 1.2 0.0768745416667 1.2)
+Vpdip4 pdip4 0 PWL(0 0 0.0001 1.2 0.0021 1.2 0.002100125 0.6 0.002101125 0.6 0.00210125 1.2 0.00410125 1.2 0.004101375 0.6 0.004104375 0.6 0.0041045 1.2 0.0061045 1.2 0.006104625 0 0.006107625 0 0.00610775 1.2 0.00810775 1.2 0.008107875 0.4 0.008207875 0.4)
 Vpgate pgate 0 PWL(0 0 0.0061045 0 0.006104625 1 0.006107625 1 0.00610775 0)
 Vpcold1 pcold1 0 PWL(0 0 3.33333333333e-05 0.4 0.000133333333333 0.4 0.0002 1.2 0.0022 1.2)
 Vpcold2 pcold2 0 PWL(0 0 3.33333333333e-06 0.4 0.000103333333333 0.4 0.00011 1.2 0.00211 1.2)
 Vpnpu pnpu 0 PWL(0 0 1e-05 1.2 0.00103 1.2 0.001030125 0.6 0.001040125 0.6 0.00104025 1.2 0.00206025 1.2)
-Bv vddx 0 V = v(search) + v(l)*v(ptri) + v(d)*v(pdip) + v(b)*v(pgate) + v(c1)*v(pcold1) + v(c2)*v(pcold2) + v(n)*v(pnpu)
+Bv vddx 0 V = v(search) + v(search4) + v(l)*v(ptri) + v(d)*v(pdip) + v(b)*v(pgate) + v(c1)*v(pcold1) + v(c2)*v(pcold2) + v(n)*v(pnpu)
 Vsense vdd vddx 0
 Vvref vref 0 PWL(0 0 1e-06 0.75)
 Xdut vdd 0 vref rst_n por_reset

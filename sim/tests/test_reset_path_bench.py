@@ -225,15 +225,16 @@ class BenchTests(unittest.TestCase):
     def test_release_events_must_share_one_rising_crossing(self):
         # No bracket for this edge: each event alone fits some crossing on the
         # 66.7 ms return, but the 4.167 ms between them fits none.
+        coarse = 200e-9      # a trace coarser than the section 3 limit
         v = {"m_4c_vdd": .4, "m_rel4_start": 0., "m_rel4_end": .6,
-             "m_rel4_t": 53.207875e-3, "m_rel4_high": 57.374542e-3, "m_rel4_step": run.SLOW_RETURN_S}
+             "m_rel4_t": 53.207875e-3, "m_rel4_high": 57.374542e-3, "m_rel4_step": coarse}
         leaving, high, _ = record.release_bounds(v, 1.2, "rel4")
         self.assertGreater(leaving[1], run.T_REL_MIN_S)
         self.assertLess(high[0], run.T_REL_MAX_S)
         self.assertIs(record.release_score(v, 1.2, "rel4"), False)
         # At the limit the measured step decides: straddling stays open.
         limit = v["m_rel4_t"] + run.T_REL_MAX_S - run.T_REL_MIN_S
-        for delta, expected in ((0., None), (2 * run.SLOW_RETURN_S + 1e-9, False)):
+        for delta, expected in ((0., None), (2 * coarse + 1e-9, False)):
             self.assertIs(record.release_score(dict(v, m_rel4_high=limit + delta), 1.2, "rel4"), expected)
         # Never reaching half-rail is bounded by the end of observation.
         stuck = {k: x for k, x in v.items() if k != "m_rel4_high"}
@@ -267,10 +268,94 @@ class BenchTests(unittest.TestCase):
         v = {"m_4c_vdd": .4, "m_rel4_start": 0., "m_rel4_end": .6,
              "vrise_rel4_lo": .98, "vrise_rel4_hi": .980001,
              "m_rel4_t": crossing + 2e-6, "m_rel4_high": crossing + 3e-6}
-        self.assertIsNone(record.release_score(v, 1.2, "rel4"))
-        self.assertIsNone(record.release_score(dict(v, m_rel4_step=250e-9), 1.2, "rel4"))
-        self.assertIsNone(record.release_score(dict(v, m_rel4_step=198e-9), 1.2, "rel4"))
+        # A step above the section 3 limit, or no measured step at all (the
+        # transient stopped before the window was traced), never counts within.
+        untraced = {k: x for k, x in v.items() if k != "m_rel4_step"}
+        self.assertIsNone(record.release_score(untraced, 1.2, "rel4"))
+        for step in (250e-9, 198e-9, run.DIP_MAX_STEP_S):
+            self.assertIsNone(record.release_score(dict(untraced, m_rel4_step=step), 1.2, "rel4"))
+        # ... but an observed miss on a coarse trace still counts.
+        coarse = dict(v, m_rel4_step=200e-9, m_rel4_t=crossing + .5e-6)
+        self.assertIs(record.release_score(coarse, 1.2, "rel4"), False)
         self.assertIs(record.release_score(dict(v, m_rel4_step=run.FINE_S), 1.2, "rel4"), True)
+
+    def test_return_release_needs_its_own_bracket_and_a_resolved_interval(self):
+        start = run.dips_wave(1.2).marks["rise4"][0]
+        crossing = start + (.98 - .4) / run.QS_RATE
+        v = {"m_4c_vdd": .4, "m_rel4_start": 0., "m_rel4_end": .6, "m_rel4_step": run.FINE_S,
+             "m_rel4_t": crossing + 2e-6, "m_rel4_high": crossing + 3e-6}
+        # Without a bracket the whole 66.7 ms edge stands in for the crossing,
+        # so both intervals straddle their limits and nothing counts within.
+        leaving, high, observed = record.release_bounds(v, 1.2, "rel4")
+        self.assertLess(leaving[0], run.T_REL_MIN_S)
+        self.assertGreater(leaving[1], run.T_REL_MIN_S)
+        self.assertLess(high[0], run.T_REL_MAX_S)
+        self.assertGreater(high[1], run.T_REL_MAX_S)
+        self.assertGreater(observed, run.T_REL_MAX_S)
+        self.assertIsNone(record.release_score(v, 1.2, "rel4"))
+        # A 10.7 µV bracket (16 halvings) is 0.9 µs at 12 V/s and resolves
+        # the 1 µs floor; a 24 µV one leaves the interval straddling it.
+        for lo, hi, expected in ((.9787643, .9787750, True), (.979988, .980012, None),
+                                 (.9799, .9801, None)):
+            measured = dict(v, vrise_rel4_lo=lo, vrise_rel4_hi=hi)
+            leaving, _, _ = record.release_bounds(measured, 1.2, "rel4")
+            self.assertLessEqual(leaving[1] - leaving[0], (hi - lo) / run.QS_RATE + 2 * run.FINE_S + 1e-12)
+            self.assertIs(record.release_score(measured, 1.2, "rel4"), expected, (lo, hi, leaving))
+        # The 12 V/s startup bracket would resolve this delay too; the
+        # scorer reads the return's own bracket, never the startup's.
+        borrowed = dict(v, vrise_lo=.9787643, vrise_hi=.9787750)
+        self.assertIsNone(record.release_score(borrowed, 1.2, "rel4"))
+        # Crossing uncertainty can also leave a short delay inconclusive:
+        # 1.5 µs against a 2 µs-wide bracket cannot clear the floor.
+        wide = dict(v, vrise_rel4_lo=.97998, vrise_rel4_hi=.98002, m_rel4_t=crossing + 1.5e-6)
+        leaving, _, _ = record.release_bounds(wide, 1.2, "rel4")
+        self.assertGreater(leaving[1], run.T_REL_MIN_S)
+        self.assertIsNone(record.release_score(wide, 1.2, "rel4"))
+
+    def test_return_clock_and_search_follow_the_edge(self):
+        fine = run._f(1.01 / run.FINE_S)
+        for vc in run.SUPPLIES:
+            windows = run.dip_windows(vc)
+            clock = run.dip_clock(vc)
+            pwl = next(ln for ln in clock if ln.startswith("Vwindows "))
+            flat = pwl.split("PWL(")[1].rstrip(")").split()
+            points = [" ".join(flat[i:i + 2]) for i in range(0, len(flat), 2)]
+            hold, (_, stop) = windows["4c_hold"], windows["rel4"]
+            # One fine clock from 100 ns before the fall to 100 ns after the
+            # return ends, with no level change anywhere on the return itself.
+            f = run._f
+            self.assertEqual(points[-4:], [f"{f(hold[0] - 2 * run.FINE_S)} 0", f"{f(hold[0] - run.FINE_S)} 1",
+                                           f"{f(stop + run.FINE_S)} 1", f"{f(stop + 2 * run.FINE_S)} 0"])
+            self.assertEqual(len(clock), 5)
+            self.assertEqual(clock[-1], f".model dip_clock triangle(cntl_array=[0 1] freq_array=[1 {fine}])")
+            self.assertIn("Bclock_en clock_en 0 V = v(d)*v(windows)", clock)
+        self.assertFalse(hasattr(run, "SLOW_RETURN_S"))
+        deck = run.deck(run.unit("nocap", "tt", 27, 1.2))
+        resume = run.dips_wave(1.2).marks["rise4"][0]
+        lines = deck.splitlines()
+        self.assertIn("Bsearch4 search4 0 V = v(l4) * (v(pdip4) + min(max(v(h) - 0.4, 0), "
+                      f"v(search_rate) * max(time - {run._f(resume)}, 0)))", lines)
+        self.assertIn("Vs s 0 1", lines)
+        self.assertTrue(next(ln for ln in lines if ln.startswith("Bsearch ")).startswith(
+            "Bsearch search 0 V = v(s) * min("))
+        # pdip4 is the dips through the end of the 0.4 V hold, nothing after.
+        pdip = [ln for ln in lines if ln.startswith("Vpdip4 ")][0]
+        self.assertTrue(pdip.endswith(f" {run._f(resume)} 0.4)"), pdip)
+        self.assertNotIn(f" {run._f(run.dips_wave(1.2).marks['rise4'][1])} ", pdip)
+        search = deck[deck.index("alter vd = 0\nalter vs = 0"):deck.index("alter vs = 1")]
+        self.assertIn("alter vd = 0\nalter vs = 0\nalter vl4 = 1\nsetplot const\n", search)
+        self.assertIn(f"let check = {run._f(resume)} + (level - 0.4) / 12 + 0.001", search)
+        self.assertIn(f"while it lt 2 or (it lt {2 + run.REL4_BISECT_ITERS} and bracket)", search)
+        self.assertIn(f"tran {run._f(run.REL4_SEARCH_STEP_S)} $&stop 0 {run._f(run.REL4_SEARCH_STEP_S)} uic",
+                      search)
+        self.assertIn("let vrise_rel4_lo = lo", search)
+        # The return bracket is narrow enough to resolve the 1 µs floor at
+        # 12 V/s; the eight-halving bracket of the other searches is not.
+        span = (run.BISECT_HI_V - run.BISECT_LO_V) / run.QS_RATE
+        self.assertLess(span / 2 ** run.REL4_BISECT_ITERS, run.T_REL_MIN_S)
+        self.assertGreater(span / 2 ** run.BISECT_ITERS, 10 * run.T_REL_MIN_S)
+        # The cold searches keep the plain ramp: it is switched off once.
+        self.assertEqual(deck.count("alter vs = 0"), 1)
 
     def test_no_pull_up_counts_both_states_at_the_deadline(self):
         v = {key: 1.2 for key in ("m_npu", "m_npu_late", "m_npu_recovered", "m_npu_recovered_late")}
@@ -451,6 +536,14 @@ Rsense vsense vdd 100k
             self.assertIs(record.npu_score(v, u.vdd), True)
             for key in ("m_cold1_hold_step", "m_cold2_hold_step", "m_4c_hold_step"):
                 self.assertTrue(record.resolved(v, key), (key, v.get(key)))
+            # The 12 V/s return is traced at the section 3 step and bracketed
+            # on its own rail history: the same 0.99 V trip as the cold ramp,
+            # narrowed to the sixteen halvings.
+            self.assertTrue(record.resolved(v, "m_rel4_step"), v.get("m_rel4_step"))
+            self.assertLess(v["vrise_rel4_lo"], .990)
+            self.assertGreaterEqual(v["vrise_rel4_hi"], .990)
+            self.assertLess(v["vrise_rel4_hi"] - v["vrise_rel4_lo"],
+                            1.5 * (run.BISECT_HI_V - run.BISECT_LO_V) / 2 ** run.REL4_BISECT_ITERS)
 
             self.assertIs(record.sweep_score(v), True)
             # A comparator that releases again between 0.894 and 0.710 V
@@ -552,6 +645,9 @@ Rsense vsense vdd 100k
             self.assertGreaterEqual(fast["vrise_hi"], .978)
             self.assertLessEqual(fast["vrise_cold2_lo"], 1.038)
             self.assertGreaterEqual(fast["vrise_cold2_hi"], 1.038)
+            # The return crosses at 56 ms, after the offset has stepped down.
+            self.assertLessEqual(fast["vrise_rel4_lo"], .978)
+            self.assertGreaterEqual(fast["vrise_rel4_hi"], .978)
             borrowed = dict(fast, vrise_cold2_lo=fast["vrise_lo"], vrise_cold2_hi=fast["vrise_hi"])
             self.assertIs(record.release_score(borrowed, u.vdd, "cold2"), True)
             self.assertIs(record.release_score(fast, u.vdd, "cold2"), False)
@@ -559,7 +655,7 @@ Rsense vsense vdd 100k
             for drive in ("v(vdd)", "0"):
                 stuck = simulate(core.replace("Sdecision vdd cmp vdd vss hys",
                                               "Bdecision cmp vss V = " + drive))
-                for key in ("vrise", "vrise_lo", "vrise_hi", "m_vfall", "m_4bod_vdd", "m_rel3_t"):
+                for key in ("vrise", "vrise_lo", "vrise_hi", "vrise_rel4", "m_vfall", "m_4bod_vdd", "m_rel3_t"):
                     self.assertNotIn(key, stuck, (drive, key))
                 self.assertIs(record.rising_score(stuck), False)
                 if drive == "0":
@@ -591,20 +687,20 @@ Rsense vsense vdd 100k
             path = Path(tmp) / "slow.spice"
             path.write_text("\n".join(lines + ["quit", ".endc", ".end", ""]))
             result = subprocess.run(["ngspice", "-b", str(path)], cwd=tmp, capture_output=True,
-                                    text=True, timeout=180, check=True)
+                                    text=True, timeout=1500, check=True)
         v = dict(record.parse(result.stdout), m_4c_vdd=.4)
         self.assertTrue(record.resolved(v, "m_4c_hold_step"), v.get("m_4c_hold_step"))
-        self.assertLessEqual(v["m_rel4_step"], run.SLOW_RETURN_S + 1e-16)
-        self.assertFalse(record.resolved(v, "m_rel4_step"))
-        # One million samples leaves room for adaptive steps and catches
-        # accidental activation of the 10 ns grid along the whole return.
-        self.assertLess(v["points"], 1_000_000)
-        self.assertAlmostEqual(v["m_rel4_high"] - start, 61e-6, delta=run.SLOW_RETURN_S)
-        self.assertAlmostEqual(v["m_rel4_again"] - start, 61.5e-6, delta=run.SLOW_RETURN_S)
+        self.assertTrue(record.resolved(v, "m_rel4_step"), v.get("m_rel4_step"))
+        # Section 3's fine step holds along the whole return: better than one
+        # point per FINE_S from the start of the return to 100 ns after it ends.
+        window = run.dip_windows(vc)["rel4"]
+        self.assertGreaterEqual(v["points"], (window[1] - window[0]) / run.FINE_S)
+        self.assertAlmostEqual(v["m_rel4_high"] - start, 61e-6, delta=2 * run.FINE_S)
+        self.assertAlmostEqual(v["m_rel4_again"] - start, 61.5e-6, delta=2 * run.FINE_S)
         self.assertIs(record.release_score(v, vc, "rel4"), False)
         late = {k.replace("m_late_", "m_rel4_"): val for k, val in v.items() if k.startswith("m_late_")}
         late.update(m_rel4_step=v["m_rel4_step"], m_4c_vdd=v["m_4c_vdd"])
-        self.assertAlmostEqual(late["m_rel4_high"] - start - (1.06-.4)/12, .0075, delta=run.SLOW_RETURN_S)
+        self.assertAlmostEqual(late["m_rel4_high"] - start - (1.06-.4)/12, .0075, delta=2 * run.FINE_S)
         self.assertNotIn("m_rel4_again", late)
         self.assertIs(record.release_score(late, vc, "rel4"), False)
 
