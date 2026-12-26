@@ -7,8 +7,12 @@ negative control plants exactly one defect.
 
 from __future__ import annotations
 
+import contextlib
 import importlib.util
+import io
+import tempfile
 import unittest
+from unittest import mock
 
 from testutil import SIM_DIR  # noqa: F401  (puts sim/ on sys.path)
 
@@ -288,10 +292,10 @@ def load_bench():
 class BenchRunner(unittest.TestCase):
     def test_long_units_are_opt_in(self):
         bench = load_bench()
-        left_out = set(bench.units()) - set(bench.select("", False))
-        self.assertEqual(left_out, {k for k in bench.units()
-                                    if "-12Vps@" in k or k.startswith("4c-step@")})
-        self.assertEqual(set(bench.select("", True)), set(bench.units()))
+        matched = bench.units()
+        left_out = set(matched) - set(bench.select(matched, False))
+        self.assertEqual(left_out, {k for k in matched if "-12Vps@" in k or k.startswith("4c-step@")})
+        self.assertEqual(set(bench.select(matched, True)), set(matched))
 
     def test_artifact_name_changes_with_the_deck_parameters(self):
         bench = load_bench()
@@ -299,6 +303,35 @@ class BenchRunner(unittest.TestCase):
         before = bench.unit_dir(uid, bench.deck_text(stim))
         bench.PARAMS = {**bench.PARAMS, "tglitch": 1e-6}
         self.assertNotEqual(bench.unit_dir(uid, bench.deck_text(stim)), before)
+
+    def cli(self, argv: list[str]) -> tuple[int, int, list[str], str]:
+        """``(exit code, catalogue builds, units given to simulate, stderr)``; ``simulate`` is stubbed."""
+        bench = load_bench()
+        simulate, err = mock.Mock(return_value=0), io.StringIO()
+        with mock.patch.object(bench, "simulate", simulate), \
+                mock.patch.object(bench, "units", wraps=bench.units) as units, \
+                contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
+            code = bench.main(argv)
+        members = simulate.call_args.args[1] if simulate.called else {}
+        return code, units.call_count, list(members), err.getvalue()
+
+    def test_each_command_builds_the_catalogue_once(self):
+        code, builds, members, err = self.cli(["submit", "out"])
+        self.assertEqual((code, builds, len(members)), (0, 1, 81))
+        self.assertIn("left out 30 long unit(s)", err)
+        code, builds, members, err = self.cli(["submit", "out", "--long"])
+        self.assertEqual((code, builds, len(members)), (0, 1, 111))
+        self.assertNotIn("left out", err)
+        self.assertEqual(self.cli(["local", "out", "W-fast@1.2"])[:3], (0, 1, ["W-fast@1.2"]))
+        with tempfile.TemporaryDirectory() as tmp:
+            code, builds, members, err = self.cli(["grade", tmp, "W-fast", "--long"])
+        self.assertEqual((code, builds), (1, 1))
+
+    def test_nothing_matched_and_an_unknown_local_unit_exit_2(self):
+        self.assertEqual(self.cli(["submit", "out", "matches-nothing"])[:3], (2, 1, []))
+        code, builds, members, err = self.cli(["local", "out", "no-such-unit"])
+        self.assertEqual((code, builds, members), (2, 1, []))
+        self.assertIn("python3 sim/por-supply/run.py submit", err)
 
 
 if __name__ == "__main__":
