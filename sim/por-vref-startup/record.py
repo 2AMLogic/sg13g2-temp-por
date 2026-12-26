@@ -66,19 +66,36 @@ def load_previous(record_id: str) -> tuple[str, Campaign]:
 
 class Campaign:
     """One grid run and its retries. A unit is read from the first attempt at
-    which it passed, and an unfinished one from its last run."""
+    which it passed with the schematic model, and an unfinished one from its
+    last run."""
 
-    def __init__(self, runs, failed_stderr: dict | None = None):
+    #: The record whose reports ``run.py resume`` wrote back as the earlier attempts.
+    resumed_from: str | None = None
+
+    def __init__(self, runs, failed_stderr: dict | None = None, later_stdout: dict | None = None):
         """``failed_stderr`` maps attempt (as text) -> unit id -> stderr; by
-        default each run's own ``stderr`` reader supplies it."""
+        default each run's own ``stderr`` reader supplies it. ``later_stdout``
+        maps attempt -> unit id -> stdout of a pass after the attempt the unit
+        is read from; by default each run's own ``stdout`` reader supplies it."""
         self.runs: list[tuple[int, dict]] = []
         self.report_bytes: dict[int, bytes] = {}
         self.entries: dict[str, dict] = {}
         self.attempts: dict[str, int] = {}
         self.streams: dict[str, str] = {}
         self.errors: dict[str, str] = {}
-        #: unit id -> attempt -> (report entry, stderr), attempts that did not pass.
+        #: unit id -> attempt -> (report entry, stderr), attempts before the
+        #: selected one that did not pass.
         self.failures: dict[str, dict[int, tuple[dict, str]]] = {}
+        #: unit id -> values, and unit id -> attempt: a pass with the schematic
+        #: model after the attempt the unit is read from.
+        self.later: dict[str, dict] = {}
+        self.later_attempts: dict[str, int] = {}
+        self.later_stdout: dict[str, str] = {}
+        #: unit id -> attempt -> (report entry, stderr), attempts after the
+        #: selected one that did not pass.
+        self.later_failures: dict[str, dict[int, tuple[dict, str]]] = {}
+        names = {key: measurement_names(*key) for key in run.plan()}
+        grid = {uid: params for uid, *params in run.units()}
         for attempt, raw_report, stdout, stderr in sorted(runs, key=lambda run: run[0]):
             self.report_bytes[attempt] = raw_report
             report = json.loads(raw_report)
@@ -90,11 +107,27 @@ class Campaign:
             self.runs.append((attempt, report))
             for entry in units:
                 uid = entry["id"]
-                if entry.get("status") != "pass":
+                selected = self.entries.get(uid, {})
+                passed = entry.get("status") == "pass"
+                chosen = selected.get("status") == "pass"
+                # A pass with the schematic model replaces a Q3 model-variant pass.
+                replaces = (passed and chosen and run.SOLVERS[self.attempts[uid]][1]
+                            and not run.SOLVERS[attempt][1])
+                if not passed:
                     text = (stderr(uid) if failed_stderr is None
                             else failed_stderr.get(str(attempt), {}).get(uid, ""))
-                    self.failures.setdefault(uid, {})[attempt] = (entry, text)
-                if self.entries.get(uid, {}).get("status") == "pass":
+                    later = self.later_failures if chosen else self.failures
+                    later.setdefault(uid, {})[attempt] = (entry, text)
+                    if chosen:
+                        continue
+                elif chosen and not replaces:
+                    # A unit with a result, measured again: the first result stands.
+                    if not run.SOLVERS[attempt][1] and uid in grid and uid not in self.later_attempts:
+                        stream = (stdout(uid) if later_stdout is None
+                                  else later_stdout.get(attempt, {}).get(uid, ""))
+                        self.later_attempts[uid] = attempt
+                        self.later_stdout[uid] = stream
+                        self.later[uid] = parse(stream, names[tuple(grid[uid][:2])])
                     continue
                 self.entries[uid], self.attempts[uid] = entry, attempt
                 self.streams[uid], self.errors[uid] = stdout(uid), stderr(uid)
@@ -137,7 +170,11 @@ class Campaign:
             runs.append((attempt, (directory / "report.json").read_bytes(),
                          lambda uid, d=directory: read_text(d, uid, "stdout.bin"),
                          lambda uid, d=directory: read_text(d, uid, "stderr.bin")))
-        return cls(runs)
+        campaign = cls(runs)
+        marker = out_dir / "resumed-from"
+        if marker.is_file():
+            campaign.resumed_from = marker.read_text().strip()
+        return campaign
 
     @classmethod
     def of_record(cls, record_id: str) -> Campaign:
@@ -150,34 +187,36 @@ class Campaign:
                 raise ValueError(f"{name} must map unit IDs to transcripts")
             return data
 
-        def failed() -> dict | None:
-            path = bundle / "stderr-failed.json.gz"
+        def by_attempt(name: str) -> dict | None:
+            """attempt (as text) -> unit id -> transcript; ``None`` when absent."""
+            path = bundle / name
             if not path.exists():
-                return None  # Older bundles hold the selected attempt's stderr only.
+                return None  # Older bundles hold the selected attempt's streams only.
             data = json.loads(gzip.decompress(path.read_bytes()))
             if not isinstance(data, dict) or not all(
                     isinstance(units, dict) and all(isinstance(v, str) for v in units.values())
                     for units in data.values()):
-                raise ValueError(f"{path.name} must map attempts to unit transcripts")
+                raise ValueError(f"{name} must map attempts to unit transcripts")
             return data
 
         try:
             streams = transcripts("stdout.json.gz")
             errors = transcripts("stderr.json.gz") if (bundle / "stderr.json.gz").exists() else {}
             paths = [bundle / "report.json.gz", *bundle.glob("report-retry*.json.gz")]
-            by_attempt = failed()
-            if by_attempt is None:
+            failed = by_attempt("stderr-failed.json.gz")
+            if failed is None:
                 # The one stderr per unit belongs to the last attempt that ran it.
                 last: dict[str, int] = {}
-                by_attempt = {}
+                failed = {}
                 for path in sorted(paths, key=report_attempt):
                     for unit in json.loads(gzip.decompress(path.read_bytes()))["units"]:
                         last[unit["id"]] = report_attempt(path)
                 for uid, attempt in last.items():
-                    by_attempt.setdefault(str(attempt), {})[uid] = errors.get(uid, "")
+                    failed.setdefault(str(attempt), {})[uid] = errors.get(uid, "")
+            later = {int(n): units for n, units in (by_attempt("stdout-later.json.gz") or {}).items()}
             return cls(((report_attempt(p), gzip.decompress(p.read_bytes()),
                          lambda uid: streams.get(uid, ""), lambda uid: errors.get(uid, ""))
-                        for p in paths), by_attempt)
+                        for p in paths), failed, later)
         except (OSError, EOFError, ValueError, KeyError, TypeError) as error:
             raise SystemExit(f"cannot read record {record_id}: {error}") from error
 
@@ -193,8 +232,11 @@ class Campaign:
 
 def attempt_text(attempt: int) -> str:
     """The setting of one solver attempt, as the decks carry it."""
-    options, cold_q3 = run.SOLVERS[attempt]
+    options, cold_q3, step = run.SOLVERS[attempt]
     text = f"`.options {options}`" if options else "no `.options` line"
+    if step != 1:
+        text += (f", the largest step cut to {run.max_step('slow100ms', attempt)} on the 100 ms ramp "
+                 f"and {run.max_step('fast10us', attempt)} on the 10 us one")
     return text + (" and Q3 simulated without self-heating (`selft=0`)" if cold_q3 else "")
 
 
@@ -257,8 +299,11 @@ def failure_text(uid: str, attempt: int, entry: dict, stderr: str) -> str:
         model = "schematic Q3 model"
     tail = "\n".join(d.get("message", "") for d in entry.get("diagnostics", []))
     line = abort_line(stderr) or abort_line(tail)
+    # ngspice's VBIC prints this once, ahead of the abort, when a Newton iterate goes NaN.
+    nan = "; the VBIC temperature limiter received NaN first" * (
+        "temperature limiting function received NaN" in stderr)
     return (f"attempt {attempt}, {model}: "
-            + (line or "cause unverified (no abort line in the retained output)"))
+            + (line or "cause unverified (no abort line in the retained output)") + nan)
 
 
 def status_label(entry: dict) -> str:
@@ -307,7 +352,7 @@ def attempt_lines(campaign: Campaign) -> list[str]:
               if campaign.entries[uid].get("status") == "pass"]
     out = ["", "## Solver attempts", "",
            "A unit that did not finish was rerun at the next setting and is read "
-           "from the first attempt at which it passed:", ""]
+           "from the first attempt at which it passed with the schematic model:", ""]
     out += [f"- Attempt {n}: {attempt_text(n)}" for n in range(1, 1 + max(a for _, a in retried))]
     out += ["", f"{len(passed)} of the {len(retried)} rerun units finished at a later attempt, "
            "so they ran with a different setting from the rest of the grid: "
@@ -349,6 +394,9 @@ def supersedes_lines(previous: tuple[str, Campaign], campaign: Campaign) -> list
     out = ["", f"## Supersedes `{previous_id}`", "",
            f"This record updates `{previous_id}` where the schematic model yielded measurements. "
            f"The initial transient decks use {attempt_text(0)} and request junction samples at ramp end."]
+    if campaign.resumed_from == previous_id:
+        out += ["", "Both records share one set of runs at the units they both measured, "
+                "so the tables below show no difference there."]
     if aborted:
         out += ["", f"The earlier campaign recorded {len(aborted)} aborted units.", ""]
     for label, ids in (
@@ -370,6 +418,12 @@ SCOPES = (("Full circuit, `slow100ms`", lambda key: key == ("full", "slow100ms")
           ("DC sweep and negative controls", lambda key: key[0] != "full" or key[1] == "dc"))
 
 
+def difference_table(stats: dict) -> list[str]:
+    """The rows of one table of largest differences."""
+    return [f"| `{name}` | {count} | {largest:.3g} | {100 * relative:.3g} % |"
+            for name, (count, largest, relative) in sorted(stats.items())]
+
+
 def comparison_lines(previous_id: str, old: dict, new: dict) -> list[str]:
     """Differences over units with schematic-model results in both records."""
     added: set[str] = set()
@@ -383,9 +437,7 @@ def comparison_lines(previous_id: str, old: dict, new: dict) -> list[str]:
         units = sum(1 for key in keys for point, now in new[key].items() if now and old.get(key, {}).get(point))
         out += ["", f"**{title}** ({units} units in both):", "",
                 "| measurement | units | largest absolute difference | largest relative difference |",
-                "|---|---|---|---|"]
-        for name, (count, largest, relative) in sorted(stats.items()):
-            out.append(f"| `{name}` | {count} | {largest:.3g} | {100 * relative:.3g} % |")
+                "|---|---|---|---|", *difference_table(stats)]
     if not out:
         return ["", "The records share no measured quantity at the same schematic-model point."]
     intro = ["", f"The tables give the largest measured differences from `{previous_id}` over "
@@ -394,6 +446,78 @@ def comparison_lines(previous_id: str, old: dict, new: dict) -> list[str]:
         names = ", ".join(f"`{name}`" for name in sorted(added))
         intro += ["", f"Additional measurements at shared points include {names}."]
     return intro + out
+
+
+def verdict_text(verdict: bool | None) -> str:
+    return {True: "started", False: "not started", None: "undetermined"}[verdict]
+
+
+def later_lines(campaign: Campaign) -> list[str]:
+    """The record section for units a later attempt measured again."""
+    grid = {uid: params for uid, *params in run.units()}
+    again = {uid: values for uid, values in campaign.later.items() if values}
+    if not again and not campaign.later_failures:
+        return []
+    out = ["", "## Units measured again at a later solver setting", "",
+           "A later attempt ran these units again although they already had a result, "
+           "to show what the setting changes. The tables above keep each unit's first "
+           "result. A difference below is the later measurement minus the first one.", ""]
+    first, later = {}, {}
+    for uid, values in again.items():
+        variant, kind, corner, temp, vdd = grid[uid]
+        point = (corner.name, temp, vdd)
+        first.setdefault((variant, kind), {})[point] = campaign.measured[uid]
+        later.setdefault((variant, kind), {})[point] = values
+    for attempt in sorted(set(campaign.later_attempts.values())):
+        count = sum(1 for n in campaign.later_attempts.values() if n == attempt)
+        out.append(f"- Attempt {attempt}, {attempt_text(attempt)}: {count} units ran again.")
+    for title, holds in SCOPES:
+        keys = [key for key in later if holds(key)]
+        stats, _ = difference(first, later, keys)
+        if not stats:
+            continue
+        count = sum(1 for key in keys for point, now in later[key].items() if now and first.get(key, {}).get(point))
+        out += ["", f"**{title}** ({count} units measured again):", "",
+                "| measurement | units | largest absolute difference | largest relative difference |",
+                "|---|---|---|---|", *difference_table(stats)]
+    if campaign.later_failures:
+        out += ["", "Ran again without finishing; only the first result remains:", ""]
+        for uid in sorted(campaign.later_failures):
+            out += [f"- `{uid}`", *[f"    - {failure_text(uid, n, *failure)}"
+                                     for n, failure in sorted(campaign.later_failures[uid].items())]]
+    return out
+
+
+def closed_lines(previous: tuple[str, Campaign], campaign: Campaign) -> list[str]:
+    """The points an earlier record left without a schematic-model result, as
+    this record finds them."""
+    previous_id, earlier = previous
+    left = sorted(set(earlier.unfinished) | earlier.model_variants)
+    if not left:
+        return []
+    grid = {uid: params for uid, *params in run.units()}
+    dc = campaign.results[("full", "dc")]
+    out = ["", f"## Points `{previous_id}` left without a schematic-model result", "",
+           "End of the hold, from zero initial conditions with the schematic devices. "
+           "`DC` is the full circuit's reference at the same corner, temperature and "
+           "supply. A point this record did not measure keeps no verdict.", "",
+           "| unit | attempt | I_C(Q1) end (uA) | VREF end (V) | DC VREF (V) | startup |",
+           "|---|---|---|---|---|---|"]
+    for uid in left:
+        values = campaign.measured.get(uid)
+        if not values or grid[uid][1] == "dc":
+            out.append(f"| `{uid}` | - | - | - | - | no schematic-model result |")
+            continue
+        corner, temp, vdd = grid[uid][2:]
+        verdict = has_started(values, dc_reference(dc, corner.name, temp, vdd))
+        out.append(f"| `{uid}` | {campaign.attempts[uid]} | {fmt(values.get('ic1_end'), 1e6)} "
+                   f"| {fmt(values.get('vref_end'), 1, 4)} "
+                   f"| {fmt(dc_reference(dc, corner.name, temp, vdd), 1, 4)} | {verdict_text(verdict)} |")
+    variants = sorted(earlier.model_variants)
+    if variants:
+        out += ["", f"`{previous_id}` measured {', '.join(f"`{uid}`" for uid in variants)} only with Q3 "
+                "self-heating off; any value here is from the schematic model."]
+    return out
 
 
 def cold_lines(results: dict, dc: dict) -> list[str]:
@@ -497,6 +621,8 @@ def markdown(campaign: Campaign, record_id: str,
         *[f"- {line}" for line in fleet_lines(report)],
         *[f"- Retry {attempt}: {line}" for attempt, retry in campaign.runs[1:]
           for line in fleet_lines(retry)],
+        *([f"- Continued from record `{campaign.resumed_from}`: its reports are this "
+           "campaign's earlier attempts (`run.py resume`)"] if campaign.resumed_from else []),
         "- Start state: transient `uic`, every node at 0 V; no `.ic`, `.nodeset` "
         "or forced bias. Ramps: 0 V to 1.08 / 1.20 / 1.32 V in 100 ms (then "
         "held 100 ms) and in 10 us (then held 90 us).",
@@ -621,6 +747,7 @@ def markdown(campaign: Campaign, record_id: str,
                        f"| {vbe(v.get('vbe_q2_ramp'))} | {fmt(v.get('ic2_ramp'), 1e6)} |")
     if previous is not None:
         out += supersedes_lines(previous, campaign)
+        out += closed_lines(previous, campaign)
     out += ["", "## Schematic-model grid coverage", "",
             "| variant | bench | units | units with a value missing |", "|---|---|---|---|"]
     for (variant, kind), units in results.items():
@@ -628,6 +755,7 @@ def markdown(campaign: Campaign, record_id: str,
         short = sum(1 for v in units.values() if not v or set(v) != names)
         out.append(f"| {variant} | {kind} | {len(units)} | {short} |")
     out += attempt_lines(campaign)
+    out += later_lines(campaign)
     out += unfinished_lines(unfinished, campaign.failures)
     out += ["", "No unit is graded. Raw per-unit ngspice output is in "
             f"`{record_id}/stdout.json.gz`, its stderr in `{record_id}/stderr.json.gz`, "
@@ -659,5 +787,11 @@ def write_record(out_dir: Path, record_id: str, previous_id: str | None = None) 
             failed.setdefault(str(attempt), {})[uid] = stderr
     (bundle / "stderr-failed.json.gz").write_bytes(
         gzip.compress(json.dumps(failed, sort_keys=True).encode(), mtime=0))
+    if campaign.later:
+        again: dict[str, dict[str, str]] = {}
+        for uid, attempt in campaign.later_attempts.items():
+            again.setdefault(str(attempt), {})[uid] = campaign.later_stdout.get(uid, "")
+        (bundle / "stdout-later.json.gz").write_bytes(
+            gzip.compress(json.dumps(again, sort_keys=True).encode(), mtime=0))
     md.write_text(text)
     print(md)
