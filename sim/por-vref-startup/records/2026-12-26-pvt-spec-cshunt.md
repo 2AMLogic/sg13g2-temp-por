@@ -39,7 +39,7 @@ Ranges over the units that ran:
 | fast10us | 27 | 0.506 to 0.619 | 0.495 to 0.503 | 0.719 to 0.843 | 0.623 to 0.637 | 5.846 to 7.230 |
 | fast10us | 125 | 0.680 to 0.828 | 0.514 to 0.532 | 0.580 to 0.715 | 0.473 to 0.494 | 6.001 to 7.393 |
 
-At -40 C, per corner: I_C(Q1) at the end of the hold in uA, at VDD 1.08 / 1.2 / 1.32 V. `not started` marks a point that missed the startup criterion. `n/a` marks a point with no result.
+At -40 C, per corner: I_C(Q1) at the end of the hold in uA, at VDD 1.08 / 1.2 / 1.32 V. `not started` marks a point that missed the startup criterion, and `undetermined` one that lacks an input to it. `n/a` marks a point with no result.
 
 | corner | slow100ms | fast10us |
 |---|---|---|
@@ -59,18 +59,18 @@ At -40 C, per corner: I_C(Q1) at the end of the hold in uA, at VDD 1.08 / 1.2 / 
 
 These units disabled Q3 self-heating (`selft=0`). The schematic-model attempts yielded no paired measurement to bound the effect at these points.
 
-- `full_slow100ms_ff_m40_108` (attempt 2) measured 0.433 uA in Q1 and 0.491 V at VREF at the end of the hold (started against same-supply DC).
+- `full_slow100ms_ff_m40_108` (attempt 2) measured 0.433 uA in Q1 and 0.491 V at VREF at the end of the hold (startup undetermined, no same-model DC reference). The schematic-model DC value at this supply is 0.491 V, a different model.
 
 ## Negative controls (same discharged start)
 
 `nostartup` removes `Q3`, `MSP1`, `MSP2`, `MSPD1`, `MSPD2`, `MSPD3`, `MSPD4`, `MSPD5`, `MSPD6`, `MSIP`, `MSIN`, `MSUSW`. `disabled` keeps every device and adds 1 ohm from the mirror gate `vg` to `vdd` (the startup switch then drives that short, so IDD is large).
 
-| variant | ramp | points | points active | points started | max I_C(Q1) end (uA) | max vref end (V) |
-|---|---|---|---|---|---|---|
-| nostartup | slow100ms | 80 | 28 | 25 | 0.819204 | 0.5192 |
-| nostartup | fast10us | 81 | 3 | 0 | 0.739415 | 0.5153 |
-| disabled | slow100ms | 81 | 0 | 0 | 0.000000 | 0.0034 |
-| disabled | fast10us | 81 | 0 | 0 | 0.000000 | 0.0034 |
+| variant | ramp | points | points active | points started | startup undetermined | max I_C(Q1) end (uA) | max vref end (V) |
+|---|---|---|---|---|---|---|---|
+| nostartup | slow100ms | 80 | 28 | 25 | 0 | 0.819204 | 0.5192 |
+| nostartup | fast10us | 81 | 3 | 0 | 0 | 0.739415 | 0.5153 |
+| disabled | slow100ms | 81 | 0 | 0 | 0 | 0.000000 | 0.0034 |
+| disabled | fast10us | 81 | 0 | 0 | 0 | 0.000000 | 0.0034 |
 
 ## DC: reference against supply and temperature
 
@@ -206,22 +206,61 @@ A unit that did not finish was rerun at the next setting and is read from the fi
 - Attempt 1: no `.options` line
 - Attempt 2: no `.options` line and Q3 simulated without self-heating (`selft=0`)
 
-4 of the 13 rerun units finished at a later attempt, so they ran with a different setting from the rest of the grid: `full_slow100ms_ff_125_108` (attempt 1), `full_slow100ms_ff_125_120` (attempt 1), `full_slow100ms_ff_m40_108` (attempt 2), `full_slow100ms_fs_m40_132` (attempt 1). The other 9 finished at no attempt; they are listed under "Ran without finishing" with the engine line of their last attempt.
+4 of the 13 rerun units finished at a later attempt, so they ran with a different setting from the rest of the grid: `full_slow100ms_ff_125_108` (attempt 1), `full_slow100ms_ff_125_120` (attempt 1), `full_slow100ms_ff_m40_108` (attempt 2), `full_slow100ms_fs_m40_132` (attempt 1). The other 9 finished at no attempt; they are listed under "Ran without finishing" with the engine line of each attempt.
 
 
 ## Ran without finishing
 
-These units have a report entry whose status is not `pass`. Their partial output is kept in the bundle and is **not** read as a result in any table above. Each is followed by the engine line from its stderr that says why the analysis stopped, when there is one.
+These units have a report entry whose status is not `pass` at every attempt. Their partial output is kept in the bundle and is **not** read as a result in any table above. Each attempt is followed by the engine line that says why the analysis stopped.
 
 - Units with error (engine_exit, engine_output_tail), exit 1 (9)
-  - `full_slow100ms_ff_27_108`: Timestep too small; time = 0.0734075, timestep = 2.5e-17: trouble with xdut.xq2:npn13g2_nx_vbic-instance q.xdut.xq2.qnpn13g2
-  - `full_slow100ms_ff_27_120`: Timestep too small; time = 0.0660765, timestep = 2.5e-17: trouble with xdut.xq2:npn13g2_nx_vbic-instance q.xdut.xq2.qnpn13g2
-  - `full_slow100ms_ff_27_132`: Timestep too small; time = 0.06005, timestep = 2.5e-17: trouble with xdut.xq2:npn13g2_nx_vbic-instance q.xdut.xq2.qnpn13g2
-  - `full_slow100ms_ff_m40_120`: Timestep too small; time = 0.0725814, timestep = 2.5e-17: trouble with xdut.xq2:npn13g2_nx_vbic-instance q.xdut.xq2.qnpn13g2
-  - `full_slow100ms_ff_m40_132`: Timestep too small; time = 0.0659823, timestep = 2.5e-17: trouble with xdut.xq2:npn13g2_nx_vbic-instance q.xdut.xq2.qnpn13g2
-  - `full_slow100ms_fs_m40_108`: Timestep too small; time = 0.08329, timestep = 2.5e-17: trouble with xdut.xq2:npn13g2_nx_vbic-instance q.xdut.xq2.qnpn13g2
-  - `full_slow100ms_fs_m40_120`: Timestep too small; time = 0.07499, timestep = 2.5e-17: trouble with xdut.xq2:npn13g2_nx_vbic-instance q.xdut.xq2.qnpn13g2
-  - `full_slow100ms_sf_m40_132`: Timestep too small; time = 0.05507, timestep = 2.5e-17: trouble with xdut.xq2:npn13g2_nx_vbic-instance q.xdut.xq2.qnpn13g2
-  - `nostartup_slow100ms_ff_27_132`: Timestep too small; time = 0.09297, timestep = 2.5e-17: trouble with xdut.xq2:npn13g2_nx_vbic-instance q.xdut.xq2.qnpn13g2
+  - `full_slow100ms_ff_27_108`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.07339, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0734075, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2
+    - attempt 2, Q3 `selft=0` model variant: Timestep too small; time = 0.0734075, timestep = 2.5e-17: trouble with xdut.xq2:npn13g2_nx_vbic-instance q.xdut.xq2.qnpn13g2
+  - `full_slow100ms_ff_27_120`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0660675, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0660675, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2
+    - attempt 2, Q3 `selft=0` model variant: Timestep too small; time = 0.0660765, timestep = 2.5e-17: trouble with xdut.xq2:npn13g2_nx_vbic-instance q.xdut.xq2.qnpn13g2
+  - `full_slow100ms_ff_27_132`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.06005, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.06005, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2
+    - attempt 2, Q3 `selft=0` model variant: Timestep too small; time = 0.06005, timestep = 2.5e-17: trouble with xdut.xq2:npn13g2_nx_vbic-instance q.xdut.xq2.qnpn13g2
+  - `full_slow100ms_ff_m40_120`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0725823, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0725823, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2
+    - attempt 2, Q3 `selft=0` model variant: Timestep too small; time = 0.0725814, timestep = 2.5e-17: trouble with xdut.xq2:npn13g2_nx_vbic-instance q.xdut.xq2.qnpn13g2
+  - `full_slow100ms_ff_m40_132`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.06597, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.06597, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2
+    - attempt 2, Q3 `selft=0` model variant: Timestep too small; time = 0.0659823, timestep = 2.5e-17: trouble with xdut.xq2:npn13g2_nx_vbic-instance q.xdut.xq2.qnpn13g2
+  - `full_slow100ms_fs_m40_108`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.08329, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.08329, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2
+    - attempt 2, Q3 `selft=0` model variant: Timestep too small; time = 0.08329, timestep = 2.5e-17: trouble with xdut.xq2:npn13g2_nx_vbic-instance q.xdut.xq2.qnpn13g2
+  - `full_slow100ms_fs_m40_120`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.07499, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.07499, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2
+    - attempt 2, Q3 `selft=0` model variant: Timestep too small; time = 0.07499, timestep = 2.5e-17: trouble with xdut.xq2:npn13g2_nx_vbic-instance q.xdut.xq2.qnpn13g2
+  - `full_slow100ms_sf_m40_132`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.05511, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.05507, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2
+    - attempt 2, Q3 `selft=0` model variant: Timestep too small; time = 0.05507, timestep = 2.5e-17: trouble with xdut.xq2:npn13g2_nx_vbic-instance q.xdut.xq2.qnpn13g2
+  - `nostartup_slow100ms_ff_27_132`
+    - attempt 0, no Q3 in this variant: Timestep too small; time = 0.0928475, timestep = 2.5e-17: trouble with xdut.xq2:npn13g2_nx_vbic-instance q.xdut.xq2.qnpn13g2
+    - attempt 1, no Q3 in this variant: Timestep too small; time = 0.09297, timestep = 2.5e-17: trouble with xdut.xq2:npn13g2_nx_vbic-instance q.xdut.xq2.qnpn13g2
+    - attempt 2, no Q3 in this variant: Timestep too small; time = 0.09297, timestep = 2.5e-17: trouble with xdut.xq2:npn13g2_nx_vbic-instance q.xdut.xq2.qnpn13g2
 
-No unit is graded. Raw per-unit ngspice output is in `2026-12-26-pvt-spec-cshunt/stdout.json.gz`, its stderr in `2026-12-26-pvt-spec-cshunt/stderr.json.gz`, and the `klt sim` reports (deck hashes, job id) in `2026-12-26-pvt-spec-cshunt/report*.json.gz`. Decks are regenerated from `run.py`.
+## Failed attempts of units that later passed
+
+- `full_slow100ms_ff_125_108`
+  - attempt 0, schematic Q3 model: Timestep too small; time = 0.0633075, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2
+- `full_slow100ms_ff_125_120`
+  - attempt 0, schematic Q3 model: Timestep too small; time = 0.05697, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2
+- `full_slow100ms_ff_m40_108`
+  - attempt 0, schematic Q3 model: Timestep too small; time = 0.0806375, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2
+  - attempt 1, schematic Q3 model: Timestep too small; time = 0.08063, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2
+- `full_slow100ms_fs_m40_132`
+  - attempt 0, schematic Q3 model: Timestep too small; time = 0.06815, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2
+
+No unit is graded. Raw per-unit ngspice output is in `2026-12-26-pvt-spec-cshunt/stdout.json.gz`, its stderr in `2026-12-26-pvt-spec-cshunt/stderr.json.gz`, the stderr of failed attempts in `2026-12-26-pvt-spec-cshunt/stderr-failed.json.gz`, and the `klt sim` reports (deck hashes, job id) in `2026-12-26-pvt-spec-cshunt/report*.json.gz`. Decks are regenerated from `run.py`.

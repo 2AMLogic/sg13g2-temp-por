@@ -1,6 +1,7 @@
 """Turn the `klt sim` reports of one campaign into an append-only record.
 
-Writes records/<ID>.md plus records/<ID>/{report,stdout,stderr}.json.gz, and
+Writes records/<ID>.md plus records/<ID>/{report,stdout,stderr}.json.gz and
+stderr-failed.json.gz (stderr of every attempt that did not pass), and
 refuses to overwrite either. A unit with a missing measurement stays visible
 as such; nothing here grades a result against a spec bound. Given an earlier
 record id, the record also says what it supersedes and by how much the two
@@ -67,13 +68,17 @@ class Campaign:
     """One grid run and its retries. A unit is read from the first attempt at
     which it passed, and an unfinished one from its last run."""
 
-    def __init__(self, runs):
+    def __init__(self, runs, failed_stderr: dict | None = None):
+        """``failed_stderr`` maps attempt (as text) -> unit id -> stderr; by
+        default each run's own ``stderr`` reader supplies it."""
         self.runs: list[tuple[int, dict]] = []
         self.report_bytes: dict[int, bytes] = {}
         self.entries: dict[str, dict] = {}
         self.attempts: dict[str, int] = {}
         self.streams: dict[str, str] = {}
         self.errors: dict[str, str] = {}
+        #: unit id -> attempt -> (report entry, stderr), attempts that did not pass.
+        self.failures: dict[str, dict[int, tuple[dict, str]]] = {}
         for attempt, raw_report, stdout, stderr in sorted(runs, key=lambda run: run[0]):
             self.report_bytes[attempt] = raw_report
             report = json.loads(raw_report)
@@ -85,6 +90,10 @@ class Campaign:
             self.runs.append((attempt, report))
             for entry in units:
                 uid = entry["id"]
+                if entry.get("status") != "pass":
+                    text = (stderr(uid) if failed_stderr is None
+                            else failed_stderr.get(str(attempt), {}).get(uid, ""))
+                    self.failures.setdefault(uid, {})[attempt] = (entry, text)
                 if self.entries.get(uid, {}).get("status") == "pass":
                     continue
                 self.entries[uid], self.attempts[uid] = entry, attempt
@@ -141,12 +150,34 @@ class Campaign:
                 raise ValueError(f"{name} must map unit IDs to transcripts")
             return data
 
+        def failed() -> dict | None:
+            path = bundle / "stderr-failed.json.gz"
+            if not path.exists():
+                return None  # Older bundles hold the selected attempt's stderr only.
+            data = json.loads(gzip.decompress(path.read_bytes()))
+            if not isinstance(data, dict) or not all(
+                    isinstance(units, dict) and all(isinstance(v, str) for v in units.values())
+                    for units in data.values()):
+                raise ValueError(f"{path.name} must map attempts to unit transcripts")
+            return data
+
         try:
             streams = transcripts("stdout.json.gz")
             errors = transcripts("stderr.json.gz") if (bundle / "stderr.json.gz").exists() else {}
             paths = [bundle / "report.json.gz", *bundle.glob("report-retry*.json.gz")]
-            return cls((report_attempt(p), gzip.decompress(p.read_bytes()),
-                        lambda uid: streams.get(uid, ""), lambda uid: errors.get(uid, "")) for p in paths)
+            by_attempt = failed()
+            if by_attempt is None:
+                # The one stderr per unit belongs to the last attempt that ran it.
+                last: dict[str, int] = {}
+                by_attempt = {}
+                for path in sorted(paths, key=report_attempt):
+                    for unit in json.loads(gzip.decompress(path.read_bytes()))["units"]:
+                        last[unit["id"]] = report_attempt(path)
+                for uid, attempt in last.items():
+                    by_attempt.setdefault(str(attempt), {})[uid] = errors.get(uid, "")
+            return cls(((report_attempt(p), gzip.decompress(p.read_bytes()),
+                         lambda uid: streams.get(uid, ""), lambda uid: errors.get(uid, ""))
+                        for p in paths), by_attempt)
         except (OSError, EOFError, ValueError, KeyError, TypeError) as error:
             raise SystemExit(f"cannot read record {record_id}: {error}") from error
 
@@ -176,16 +207,21 @@ def has_active_current(v: dict) -> bool:
     return ic1 is not None and ic1 >= run.ACTIVE_IC_A
 
 
-def has_started(v: dict, vref_dc: float | None) -> bool:
-    """Q1 current at or above the threshold and vref within tolerance of DC."""
+def has_started(v: dict, vref_dc: float | None) -> bool | None:
+    """Q1 current at or above the threshold and vref within tolerance of DC.
+    ``None`` (undetermined) when an input the verdict needs is missing."""
     vref = v.get("vref_end")
-    if vref is None or not vref_dc:
+    if vref is None or v.get("ic1_end") is None:
+        return None
+    if not has_active_current(v):
         return False
-    return has_active_current(v) and abs(vref / vref_dc - 1) <= run.TOLERANCE
+    if not vref_dc:
+        return None
+    return abs(vref / vref_dc - 1) <= run.TOLERANCE
 
 
 def dc_reference(dc: dict, corner: str, temp: int, vdd: float) -> float | None:
-    return dc[(corner, temp, None)].get(f"vref_{round(vdd * 100)}")
+    return dc.get((corner, temp, None), {}).get(f"vref_{round(vdd * 100)}")
 
 
 def lowest_in_tolerance(out_max) -> str:
@@ -211,27 +247,54 @@ def abort_line(text: str) -> str | None:
     return None
 
 
-def unfinished_lines(unfinished: dict, errors: dict) -> list[str]:
-    """The record section for units that ran without the engine exiting 0."""
-    if not unfinished:
-        return []
-    groups: dict[str, list[str]] = {}
-    for uid, entry in unfinished.items():
-        codes = ", ".join(d.get("code", "?") for d in entry.get("diagnostics", []))
-        label = f"{entry.get('status')} ({codes or 'no diagnostic'})"
-        if entry.get("exit_code") is not None:
-            label += f", exit {entry['exit_code']}"
-        groups.setdefault(label, []).append(uid)
-    out = ["", "## Ran without finishing", "",
-           "These units have a report entry whose status is not `pass`. Their "
-           "partial output is kept in the bundle and is **not** read as a result "
-           "in any table above. Each is followed by the engine line from its "
-           "stderr that says why the analysis stopped, when there is one.", ""]
-    for label, ids in sorted(groups.items()):
-        out.append(f"- Units with {label} ({len(ids)})")
-        for uid in sorted(ids):
-            line = abort_line(errors.get(uid, ""))
-            out.append(f"  - `{uid}`" + (f": {line}" if line else ""))
+def failure_text(uid: str, attempt: int, entry: dict, stderr: str) -> str:
+    """One failed attempt: the model it simulated and why it stopped."""
+    if uid.startswith("nostartup_"):
+        model = "no Q3 in this variant"
+    elif run.SOLVERS[attempt][1]:
+        model = "Q3 `selft=0` model variant"
+    else:
+        model = "schematic Q3 model"
+    tail = "\n".join(d.get("message", "") for d in entry.get("diagnostics", []))
+    line = abort_line(stderr) or abort_line(tail)
+    return (f"attempt {attempt}, {model}: "
+            + (line or "cause unverified (no abort line in the retained output)"))
+
+
+def status_label(entry: dict) -> str:
+    codes = ", ".join(d.get("code", "?") for d in entry.get("diagnostics", []))
+    label = f"{entry.get('status')} ({codes or 'no diagnostic'})"
+    if entry.get("exit_code") is not None:
+        label += f", exit {entry['exit_code']}"
+    return label
+
+
+def unfinished_lines(unfinished: dict, failures: dict) -> list[str]:
+    """The record sections for attempts that ran without the engine exiting 0."""
+    out = []
+
+    def attempts(uid: str) -> list[str]:
+        return [f"    - {failure_text(uid, n, *failure)}"
+                for n, failure in sorted(failures.get(uid, {}).items())]
+
+    if unfinished:
+        groups: dict[str, list[str]] = {}
+        for uid, entry in unfinished.items():
+            groups.setdefault(status_label(entry), []).append(uid)
+        out += ["", "## Ran without finishing", "",
+                "These units have a report entry whose status is not `pass` at every "
+                "attempt. Their partial output is kept in the bundle and is **not** read "
+                "as a result in any table above. Each attempt is followed by the engine "
+                "line that says why the analysis stopped.", ""]
+        for label, ids in sorted(groups.items()):
+            out.append(f"- Units with {label} ({len(ids)})")
+            for uid in sorted(ids):
+                out += [f"  - `{uid}`", *attempts(uid)]
+    recovered = sorted(set(failures) - set(unfinished))
+    if recovered:
+        out += ["", "## Failed attempts of units that later passed", ""]
+        for uid in recovered:
+            out += [f"- `{uid}`", *[line[2:] for line in attempts(uid)]]
     return out
 
 
@@ -250,7 +313,7 @@ def attempt_lines(campaign: Campaign) -> list[str]:
            "so they ran with a different setting from the rest of the grid: "
            + (", ".join(f"`{uid}` (attempt {attempt})" for uid, attempt in passed) or "none")
            + f". The other {len(retried) - len(passed)} finished at no attempt; they are listed "
-           "under \"Ran without finishing\" with the engine line of their last attempt.", ""]
+           "under \"Ran without finishing\" with the engine line of each attempt.", ""]
     return out
 
 
@@ -339,7 +402,8 @@ def cold_lines(results: dict, dc: dict) -> list[str]:
     supplies = " / ".join(f"{v:g}" for v in run.SUPPLIES)
     out = ["", f"At {cold} C, per corner: I_C(Q1) at the end of the hold in uA, at "
             f"VDD {supplies} V. `not started` marks a point that missed the startup "
-            "criterion. `n/a` marks a point with no result.", "",
+            "criterion, and `undetermined` one that lacks an input to it. `n/a` marks a "
+            "point with no result.", "",
             "| corner | " + " | ".join(run.RAMPS) + " |",
             "|---|" + "---|" * len(run.RAMPS)]
     for corner in run.resolve_corners([run.CORNER_SET]):
@@ -353,7 +417,8 @@ def cold_lines(results: dict, dc: dict) -> list[str]:
                     parts.append("n/a")
                 else:
                     started = has_started(v, dc_reference(dc, corner.name, cold, vdd))
-                    parts.append(f"{v['ic1_end'] * 1e6:.3f}" + ("" if started else " (not started)"))
+                    mark = {True: "", False: " (not started)", None: " (undetermined)"}[started]
+                    parts.append(f"{v['ic1_end'] * 1e6:.3f}{mark}")
             cells.append(" / ".join(parts))
         out.append(f"| {corner.name} | " + " | ".join(cells) + " |")
     return out
@@ -384,13 +449,19 @@ def model_variant_lines(campaign: Campaign) -> list[str]:
         v = campaign.measured[uid]
         line = f"- `{uid}` (attempt {campaign.attempts[uid]})"
         if kind != "dc":
-            ref = dc_reference(dc, corner.name, temp, vdd)
-            outcome = "startup undetermined"
-            if ref and "ic1_end" in v and "vref_end" in v:
-                outcome = "started" if has_started(v, ref) else "did not start"
+            dc_uid = f"{uid.split('_')[0]}_dc_{corner.name}_{str(temp).replace('-', 'm')}"
+            ref = None
+            if dc_uid in campaign.model_variants:
+                ref = campaign.measured[dc_uid].get(f"vref_{round(vdd * 100)}")
+            outcome = {True: "started against same-model DC", False: "did not start",
+                       None: "startup undetermined, no same-model DC reference"}[has_started(v, ref)]
             line += (f" measured {fmt(v.get('ic1_end'), 1e6)} uA in Q1 and "
                      f"{fmt(v.get('vref_end'))} V at VREF at the end of the hold "
-                     f"({outcome} against same-supply DC).")
+                     f"({outcome}).")
+            schematic = dc_reference(dc, corner.name, temp, vdd)
+            if schematic and "vref_end" in v:
+                line += (f" The schematic-model DC value at this supply is {fmt(schematic)} V, "
+                         "a different model.")
         else:
             line += f" measured VREF of {fmt(v.get('vref_120'))} V at 1.20 V."
         lines.append(line)
@@ -444,11 +515,18 @@ def markdown(campaign: Campaign, record_id: str,
     ]
     for kind in run.RAMPS:
         units = {k: v for k, v in results[("full", kind)].items() if v}
-        ok = [key for key, v in units.items() if has_started(v, dc_reference(dc, *key))]
-        bad = sorted(set(units) - set(ok))
-        out.append(f"- `{kind}`: **{len(ok)} of {len(units)}** points started."
-                   + (" Not started: " + "; ".join(
-                       f"{c}/{t}C/{s}V" for c, t, s in bad) if bad else ""))
+        verdicts = {key: has_started(v, dc_reference(dc, *key)) for key, v in units.items()}
+        ok, bad, unknown = (sorted(k for k, got in verdicts.items() if got is want)
+                            for want in (True, False, None))
+
+        def points(keys):
+            return "; ".join(f"{c}/{t}C/{s}V" for c, t, s in keys)
+
+        out.append(f"- `{kind}`: **{len(ok)} of {len(ok) + len(bad)}** "
+                   f"{'determined ' if unknown else ''}points started."
+                   + (f" Not started: {points(bad)}." if bad else "")
+                   + (f" Undetermined ({len(unknown)}, missing a same-model input): "
+                      f"{points(unknown)}." if unknown else ""))
     out += ["", "Ranges over the units that ran:", "",
             "| ramp | T (C) | I_C(Q1) end (uA) | vref end (V) | vref peak (V) "
             "| supply at activation (V) | IDD end (uA) |",
@@ -481,9 +559,9 @@ def markdown(campaign: Campaign, record_id: str,
         "`vg` to `vdd` (the startup switch then drives that short, so IDD is "
         "large).",
         "",
-        "| variant | ramp | points | points active | points started | max I_C(Q1) end (uA) "
-        "| max vref end (V) |",
-        "|---|---|---|---|---|---|---|",
+        "| variant | ramp | points | points active | points started | startup undetermined "
+        "| max I_C(Q1) end (uA) | max vref end (V) |",
+        "|---|---|---|---|---|---|---|---|",
     ]
     for variant in ("nostartup", "disabled"):
         for kind in run.RAMPS:
@@ -491,9 +569,10 @@ def markdown(campaign: Campaign, record_id: str,
             ic = [v["ic1_end"] for v in units.values() if v.get("ic1_end") is not None]
             vr = [v["vref_end"] for v in units.values() if v.get("vref_end") is not None]
             active = sum(has_active_current(v) for v in units.values())
-            started = sum(has_started(v, dc_reference(dc, *key)) for key, v in units.items())
+            verdicts = [has_started(v, dc_reference(dc, *key)) for key, v in units.items()]
             out.append(f"| {variant} | {kind} | {len(units)} "
-                       f"| {active} | {started} | {fmt(max(ic, default=None), 1e6, 6)} "
+                       f"| {active} | {verdicts.count(True)} | {verdicts.count(None)} "
+                       f"| {fmt(max(ic, default=None), 1e6, 6)} "
                        f"| {fmt(max(vr, default=None), 1.0, 4)} |")
     out += [
         "",
@@ -549,9 +628,10 @@ def markdown(campaign: Campaign, record_id: str,
         short = sum(1 for v in units.values() if not v or set(v) != names)
         out.append(f"| {variant} | {kind} | {len(units)} | {short} |")
     out += attempt_lines(campaign)
-    out += unfinished_lines(unfinished, campaign.errors)
+    out += unfinished_lines(unfinished, campaign.failures)
     out += ["", "No unit is graded. Raw per-unit ngspice output is in "
             f"`{record_id}/stdout.json.gz`, its stderr in `{record_id}/stderr.json.gz`, "
+            f"the stderr of failed attempts in `{record_id}/stderr-failed.json.gz`, "
             f"and the `klt sim` reports (deck hashes, job id) in `{record_id}/report*.json.gz`. "
             "Decks are regenerated from `run.py`.", ""]
     return "\n".join(out)
@@ -573,5 +653,11 @@ def write_record(out_dir: Path, record_id: str, previous_id: str | None = None) 
         gzip.compress(json.dumps(campaign.streams, sort_keys=True).encode(), mtime=0))
     (bundle / "stderr.json.gz").write_bytes(
         gzip.compress(json.dumps(campaign.errors, sort_keys=True).encode(), mtime=0))
+    failed: dict[str, dict[str, str]] = {}
+    for uid, by_attempt in campaign.failures.items():
+        for attempt, (_, stderr) in by_attempt.items():
+            failed.setdefault(str(attempt), {})[uid] = stderr
+    (bundle / "stderr-failed.json.gz").write_bytes(
+        gzip.compress(json.dumps(failed, sort_keys=True).encode(), mtime=0))
     md.write_text(text)
     print(md)

@@ -19,7 +19,9 @@ full-grid job in a fresh directory, use the original generator and capacity.
 The initial transient decks carry the ``.options`` line of SOLVERS[0].
 ``retry`` reruns unfinished units at the next setting in OUT/retryN. The
 record reads each unit from the first attempt that passed and reports any
-Q3 self-heating overrides separately. With ``PREVIOUS`` (an earlier record
+Q3 self-heating overrides separately. ``--dry-run`` writes to OUT/preview and
+uses no attempt. A retry that launched no job (NOT_LAUNCHED) is removed, so
+the same setting runs next time. With ``PREVIOUS`` (an earlier record
 ID), it compares measurements at matching points.
 Characterization against proposed spec rows: no pass/fail limit is applied.
 Standard library only; PVT sections come from sim/harness/corners.py.
@@ -29,6 +31,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -66,6 +69,8 @@ RAMP_END = (("vbe_q1_ramp", "v(xdut.na)"), ("ic1_ramp", "ic1"),
             ("vbe_q2_ramp", "v(xdut.ne)"), ("ic2_ramp", "ic2"))
 FAMILY_LIBS = {"mos_lv": "cornerMOSlv.lib", "hbt": "cornerHBT.lib",
                "res": "cornerRES.lib", "cap": "cornerCAP.lib"}
+#: `klt sim` error codes that mean no job was launched.
+NOT_LAUNCHED = ("batch_no_capacity", "batch_concurrency_cap", "batch_capacity_invalid")
 Q1 = "@q.xdut.xq1.qnpn13g2[ic]"
 Q2 = "@q.xdut.xq2.qnpn13g2[ic]"
 
@@ -228,10 +233,29 @@ def klt_sim(request: Path, args: list[str]) -> int:
 
 def submit(out: Path, extra: list[str], capacity: str = "spot", attempt: int = 0,
            only: set[str] | None = None) -> int:
-    """Launch one attempt and wait for it. The job id is printed at launch."""
+    """Launch one attempt and wait for it. The job id is printed at launch.
+    A dry run goes to ``out``/preview, outside the executed attempts."""
+    if is_dry_run(extra):
+        out = out / "preview"
     request = write_campaign(out, capacity, attempt, only)
     wait = os.environ.get("KLT_BATCH_CAPACITY_WAIT_S", "600")
     return klt_sim(request, ["--wait-for-capacity", wait, *extra])
+
+
+def is_dry_run(args: list[str]) -> bool:
+    """Whether `klt sim` reads one of ``args`` as ``--dry-run``."""
+    return any(a.startswith("--dr") and "--dry-run".startswith(a) for a in args)
+
+
+def launched_nothing(directory: Path) -> bool:
+    """Whether `klt sim` confirmed that the run in ``directory`` has no job."""
+    if (directory / "report.json").exists():
+        return False
+    try:
+        code = json.loads((directory / "stdout.json").read_text())["error"]["code"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+    return code in NOT_LAUNCHED
 
 
 def unfinished_ids(out: Path) -> list[str]:
@@ -252,7 +276,8 @@ def campaign_runs(out: Path) -> list[Path]:
             raise SystemExit(f"expected retry{attempt} before {directory.name}")
         if not (directory / "report.json").is_file():
             raise SystemExit(f"Missing {directory}/report.json. Collect the job with "
-                             f"run.py attach {directory} JOB_ID")
+                             f"run.py attach {directory} JOB_ID. If `klt sim` reported "
+                             "that no job was launched, delete that directory.")
     return runs
 
 
@@ -267,13 +292,22 @@ def retry(out: Path, extra: list[str], capacity: str = "spot") -> int:
     attempt = len(runs)
     if attempt >= len(SOLVERS):
         raise SystemExit(f"solver ladder exhausted after {len(SOLVERS)} attempts")
+    if is_dry_run(extra):
+        return submit(out, extra, capacity, attempt, unfinished)
     directory = out / f"retry{attempt}"
     directory.mkdir()  # Reserve the attempt before writing its request.
-    return submit(directory, extra, capacity, attempt, unfinished)
+    status = submit(directory, extra, capacity, attempt, unfinished)
+    if launched_nothing(directory):
+        print((directory / "stdout.json").read_text(), file=sys.stderr)
+        shutil.rmtree(directory)
+        print(f"No job was launched; attempt {attempt} is still available.", file=sys.stderr)
+    return status
 
 
 def attach(out: Path, job_id: str, extra: list[str], capacity: str = "spot") -> int:
     """Collect a job using the request and decks saved when it was launched."""
+    if is_dry_run(extra):
+        raise SystemExit("attach takes no --dry-run: it would replace the collected report")
     request = out / "request.json"
     if not request.is_file():
         retry_dir = out.name.startswith("retry") and out.name.removeprefix("retry").isdigit()

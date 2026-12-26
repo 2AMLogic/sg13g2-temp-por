@@ -22,11 +22,11 @@ def unit_entry(uid, status, attempt=0, **fields):
     return {"id": uid, "status": status, "deck_sha256": digest, **fields}
 
 
-def fake_campaign(results, unfinished=None, errors=None):
+def fake_campaign(results, unfinished=None):
     """A campaign built from result tables, for the report text alone."""
     campaign = mock.Mock(spec=record.Campaign)
     campaign.report, campaign.results = {}, results
-    campaign.unfinished, campaign.errors = unfinished or {}, errors or {}
+    campaign.unfinished, campaign.failures = unfinished or {}, {}
     campaign.measured = {uid: values for uid, variant, kind, corner, temp, vdd in run.units()
                          if (values := results[(variant, kind)].get((corner.name, temp, vdd)))}
     campaign.entries = {**dict.fromkeys(campaign.measured, {"status": "pass"}), **campaign.unfinished}
@@ -81,8 +81,8 @@ class BenchTests(unittest.TestCase):
         }
         md = record.markdown(fake_campaign(results), "test")
         self.assertIn("| points active | points started |", md)
-        self.assertIn("| nostartup | slow100ms | 3 | 2 | 1 | 0.400000 | 0.5300 |", md)
-        self.assertIn("| disabled | slow100ms | 1 | 0 | 0 | 0.000001 | 0.5000 |", md)
+        self.assertIn("| nostartup | slow100ms | 3 | 2 | 1 | 0 | 0.400000 | 0.5300 |", md)
+        self.assertIn("| disabled | slow100ms | 1 | 0 | 0 | 0 | 0.000001 | 0.5000 |", md)
 
     def test_hot_junction_report_samples_the_ramp_end(self):
         results = {key: {} for key in run.plan()}
@@ -396,7 +396,7 @@ class BenchTests(unittest.TestCase):
         md = record.markdown(campaign, "t")
         self.assertIn("## Ran without finishing", md)
         self.assertIn("Units with error (engine_error) (1)", md)
-        self.assertIn(f"`{bad}`: Timestep too small; time = 0.08063, timestep = 2.5e-17: "
+        self.assertIn(f"`{bad}`\n    - attempt 0, schematic Q3 model: Timestep too small; time = 0.08063, timestep = 2.5e-17: "
                       "trouble with xdut.xq3:npn13G2_nx_vbic-instance q.xdut.xq3.qnpn13g2", md)
         self.assertIn("Missing measurements carry no startup verdict", md)
 
@@ -408,12 +408,70 @@ class BenchTests(unittest.TestCase):
             }
             for i in range(13)
         }
-        errors = {"full_slow100ms_00": "Error: measure  vref_end  find(AT) : out of interval\n"}
-        md = "\n".join(record.unfinished_lines(unfinished, errors))
+        failures = {uid: {0: (entry, "Error: measure  vref_end  find(AT) : out of interval\n")}
+                    for uid, entry in unfinished.items()}
+        md = "\n".join(record.unfinished_lines(unfinished, failures))
         self.assertIn("exit 1", md)
         for uid in unfinished:
             self.assertIn(f"`{uid}`", md)
-        self.assertIn("`full_slow100ms_00`\n", md)
+        self.assertEqual(md.count("cause unverified"), 13)
+
+    def test_each_failed_attempt_keeps_its_diagnostic_through_the_bundle(self):
+        uid = "full_slow100ms_ff_m40_108"
+        lines = {n: f"Timestep too small; time = 0.0{n + 1}, trouble with xq{3 - n}" for n in range(2)}
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            for n, directory in enumerate((out, out / "retry1", out / "retry2")):
+                (directory / "artifacts" / uid).mkdir(parents=True)
+                (directory / "report.json").write_text(json.dumps({"units": [
+                    unit_entry(uid, "pass" if n == 2 else "error", n)]}))
+                (directory / "artifacts" / uid / "stdout.bin").write_text("vref_end = 0.49\n")
+                (directory / "artifacts" / uid / "stderr.bin").write_text(lines.get(n, ""))
+            with mock.patch.object(record, "HERE", out):
+                run.main(["record", tmp, "attempts"])
+                replayed = record.Campaign.of_record("attempts")
+                md = (out / "records" / "attempts.md").read_text()
+                self.assertEqual(record.markdown(replayed, "attempts"), md)
+        for n, line in lines.items():
+            self.assertIn(f"attempt {n}, schematic Q3 model: {line}", md)
+
+    def test_missing_dc_reference_leaves_startup_undetermined(self):
+        results = {key: {} for key in run.plan()}
+        transient = {"ic1_end": 4.3e-7, "vref_end": 0.49}
+        results[("full", "slow100ms")][("ff", -40, 1.08)] = transient
+        results[("nostartup", "slow100ms")][("ff", -40, 1.08)] = transient
+        md = record.markdown(fake_campaign(results), "test")
+        self.assertIn("**0 of 0** determined points started. Undetermined (1,", md)
+        self.assertNotIn("Not started:", md)
+        self.assertIn("0.430 (undetermined)", md)
+        self.assertIn("| nostartup | slow100ms | 1 | 1 | 0 | 1 |", md)
+        self.assertIs(record.has_started({"ic1_end": 1e-12, "vref_end": 0.0}, None), False)
+
+    def test_dry_run_and_refused_launch_use_no_attempt(self):
+        uid = "full_slow100ms_ff_m40_120"
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            (out / "report.json").write_text(json.dumps({"units": [unit_entry(uid, "error")]}))
+
+            def klt(code):
+                def call(cmd, stdout, check):
+                    stdout.write(json.dumps({"error": {"code": code}}))
+                    return mock.Mock(returncode=1)
+                return mock.patch.object(run.subprocess, "run", side_effect=call)
+
+            with mock.patch.object(run.subprocess, "run") as dry:
+                dry.return_value.returncode = 0
+                for _ in range(3):
+                    self.assertEqual(run.main(["retry", tmp, "--dry-run"]), 0)
+                self.assertEqual(Path(dry.call_args.args[0][2]).parent.name, "preview")
+            self.assertFalse((out / "retry1").exists())
+            with klt("batch_no_capacity"):
+                self.assertEqual(run.main(["retry", tmp]), 1)
+            self.assertFalse((out / "retry1").exists())
+            self.assertEqual(len(run.campaign_runs(out)), 1)
+            with klt("batch_poll_timeout"):  # A job exists: keep its request.
+                run.main(["retry", tmp])
+            self.assertTrue((out / "retry1" / "request.json").is_file())
 
     def test_attach_collects_without_launching(self):
         with tempfile.TemporaryDirectory() as tmp:
