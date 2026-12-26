@@ -104,15 +104,12 @@ class BenchTests(unittest.TestCase):
         self.assertLess((run.BISECT_HI_V - run.BISECT_LO_V) / 2 ** run.BISECT_ITERS, 5e-3)
 
     def test_fine_step_only_inside_the_dip_windows(self):
-        self.assertEqual(len(run.dip_windows(1.2)), 4)
-        text = run.tick_source([(0.0, 1e-6)])[0]
-        numbers = [float(x) for x in text[text.index("(") + 1:text.index(")")].split()]
-        times = numbers[::2]
-        self.assertAlmostEqual(max(b - a for a, b in zip(times, times[1:])), run.FINE_S)
-        self.assertEqual(run.tick_source([(0.0, 1e-6)])[1], "Rtick tick 0 1k")
-        text = run.deck(next(u for u in run.units() if u.variant == "full"))
-        self.assertNotIn("Vtick", run.deck(next(u for u in run.units() if u.variant == "nohys")))
-        self.assertIn("Vtick tick 0 PWL(", text)
+        for vc in run.SUPPLIES:
+            m = run.dips_wave(vc).marks
+            for i, (a, b) in enumerate(run.dip_windows(vc), 1):
+                self.assertAlmostEqual(m[f"fall{i}"][0] - a, 100e-9)
+                self.assertAlmostEqual(b - m[f"rise{i}"][1], 100e-9)
+        self.assertNotIn("Aclock", run.deck(run.unit("nohys", "tt", 27, 1.2)))
 
     def test_parse_keeps_the_printed_value(self):
         text = ("m_vfall            =  8.9876e-01 at=  1.2e-01\n"
@@ -134,7 +131,7 @@ class BenchTests(unittest.TestCase):
 
     def test_fault_miss_is_distinct_from_ineligible_or_unknown(self):
         v = {"m_vfall": 0.90, "m_4b60_vdd": 0.60, "m_4b60_start": 0.55,
-             "m_4b60_lo": 0.40}
+             "m_4b60_lo": 0.40, "m_dip2_step": run.FINE_S}
         marks = run.dips_wave(1.2).marks
         start = record.entry_time(v, 1.2, "4b60")
         edge = run.EDGE_S / 0.8
@@ -154,11 +151,13 @@ class BenchTests(unittest.TestCase):
         u = run.unit("full", "tt", 27, 1.2)
         a, b = run.dips_wave(u.vdd).marks["rise3"]
         cross = a + (b-a) * (1.0-.85) / (1.2-.85)
-        v = {"vrise_lo": .999, "vrise_hi": 1.001, "m_4bod_vdd": .85,
+        v = {"vrise_lo": .999, "vrise_hi": 1.001, "m_4bod_vdd": .85, "m_dip3_step": run.FINE_S,
              "m_rel3_start": .01, "m_rel3_end": .6, "m_rel3_t": cross+2e-6,
              "m_rel3_high": cross+2.1e-6}
         # With no bracket for this edge, the whole edge bounds the crossing.
         self.assertIs(record.release_score(v, u.vdd, "rel3"), True)
+        for step in (0., 2e-6):
+            self.assertIsNone(record.release_score(dict(v, m_dip3_step=step), u.vdd, "rel3"))
         self.assertIsNone(record.release_score(dict(v, m_rel3_t=a+1.05e-6), u.vdd, "rel3"))
         late = dict(v, m_rel3_t=b+1.5e-3, m_rel3_high=b+1.5e-3)
         self.assertIs(record.release_score(late, u.vdd, "rel3"), False)
@@ -201,11 +200,11 @@ class BenchTests(unittest.TestCase):
 
     def test_step_latch_is_checked_from_the_first_assertion(self):
         v = {"m_4c_start": .6, "m_4c_max": 0.0, "m_4c_latched_max": .2, "m_rel4_start": 0.0,
-             "m_4c_hold_step": run.FINE_S}
+             "m_dip4_step": run.FINE_S}
         self.assertIs(record.step_score(v), True)
         # A coarse trace cannot claim a hold, but a sampled excursion still counts.
-        self.assertIsNone(record.step_score(dict(v, m_4c_hold_step=2e-6)))
-        self.assertIs(record.step_score(dict(v, m_4c_hold_step=2e-6, m_4c_max=.4)), False)
+        self.assertIsNone(record.step_score(dict(v, m_dip4_step=2e-6)))
+        self.assertIs(record.step_score(dict(v, m_dip4_step=2e-6, m_4c_max=.4)), False)
         cold = {"m_cold1_max": .001, "m_cold1_hold_step": run.FINE_S}
         self.assertIs(record.cold_score(cold, 1), True)
         self.assertIsNone(record.cold_score(dict(cold, m_cold1_hold_step=.5e-6), 1))
@@ -223,6 +222,16 @@ class BenchTests(unittest.TestCase):
         low, high = record.release_rail(v, 1.2, "rel4")
         self.assertAlmostEqual(low, .5, places=3)
         self.assertAlmostEqual(high, .5, places=3)
+
+    def test_absolute_release_deadline_is_independent_of_the_trip_bracket(self):
+        rise = run.dips_wave(1.2).marks["rise4"][0]
+        deadline = rise + (record.RISE_MAX - .4) / run.QS_RATE + run.T_REL_MAX_S
+        values = {"m_4c_vdd": .4, "m_rel4_start": 0., "m_rel4_end": .6,
+                  "m_rel4_t": deadline - 50e-9, "m_dip4_step": run.FINE_S}
+        for delta, expected in ((-20e-9, None), (5e-9, None), (20e-9, False)):
+            measured = dict(values, m_rel4_high=deadline + delta)
+            self.assertIs(record.release_score(measured, 1.2, "rel4"), expected)
+        self.assertIs(record.release_score(dict(values, m_rel4_end=-.6), 1.2, "rel4"), False)
 
     def test_no_pull_up_counts_both_states_at_the_deadline(self):
         v = {key: 1.2 for key in ("m_npu", "m_npu_late", "m_npu_recovered", "m_npu_recovered_late")}
@@ -327,13 +336,17 @@ class BenchTests(unittest.TestCase):
     @unittest.skipUnless(shutil.which("ngspice"), "requires ngspice for the control-language regression")
     def test_ngspice_deck_with_known_thresholds_and_stuck_controls(self):
         u = run.unit("full", "tt", 27, 1.2)
-        # Replace only the PDK devices/models. Exercise the production PWL sources,
-        # bisection, dip control, measurements and stdout parser together.
-        before, rest = run.deck(u).split(".subckt por_reset", 1)
-        _, after = rest.split(".ends", 1)
-        before = "\n".join(l for l in before.splitlines() if not l.startswith(".lib "))
-        after = "\n".join(l for l in after.splitlines() if not l.startswith("pre_osdi "))
-        after = after.replace(".endc", "quit\n.endc")
+        # These cases exercise trips, short faults and holds. Shorten only the
+        # last return here. The dedicated slow-return regression runs at 12 V/s.
+        dips_wave = run.dips_wave
+
+        def fast_return(vc):
+            with mock.patch.object(run, "QS_RATE", run.RATE_100US):
+                return dips_wave(vc)
+
+        patch_wave = mock.patch.object(run, "dips_wave", fast_return)
+        patch_wave.start()
+        self.addCleanup(patch_wave.stop)
         core = """
 .subckt por_reset vdd vss vref rst_n
 Sdecision vdd cmp vdd vss hys
@@ -356,7 +369,17 @@ Rsense vsense vdd 100k
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "bench.spice"
 
-            def simulate(circuit):
+            def simulate(circuit, unit=u):
+                before, rest = run.deck(unit).split(".subckt por_reset", 1)
+                _, after = rest.split(".ends", 1)
+                before = "\n".join(l for l in before.splitlines() if not l.startswith(".lib "))
+                after = "\n".join(l for l in after.splitlines() if not l.startswith("pre_osdi "))
+                # An independent rail probe distinguishes a flat third slot
+                # from a fault that ran but whose results were suppressed.
+                third = run.dips_wave(unit.vdd).marks["rise3"][0]
+                after = after.replace("let m_4b60_t = -1",
+                                      f"meas tran test_third_vdd FIND v(vdd) AT={third:.12g}\nlet m_4b60_t = -1")
+                after = after.replace(".endc", "quit\n.endc")
                 path.write_text(before + "\n" + circuit + after + "\n")
                 result = subprocess.run(["ngspice", "-b", str(path)], cwd=tmp,
                                         capture_output=True, text=True, timeout=90, check=True)
@@ -369,6 +392,7 @@ Rsense vsense vdd 100k
             self.assertAlmostEqual(v["m_vfall"], .900, delta=.001)
             self.assertAlmostEqual(v["vrise"] - v["m_vfall"], .090, delta=.003)
             self.assertAlmostEqual(v["m_4bod_vdd"], v["m_vfall"] - .050, delta=2e-6)
+            self.assertAlmostEqual(v["test_third_vdd"], v["m_4bod_vdd"])
             self.assertIsNotNone(record.entry_time(v, u.vdd, "4bod"))
             self.assertLess(v["m_4a_margin"], -.19)  # violation only after recovery
             self.assertGreater(v["m_4a_min"], .39)
@@ -388,6 +412,38 @@ Rsense vsense vdd 100k
             self.assertIs(record.npu_score(v, u.vdd), True)
             for key in ("m_cold1_hold_step", "m_cold2_hold_step", "m_4c_hold_step"):
                 self.assertTrue(record.resolved(v, key), (key, v.get(key)))
+
+            self.assertIs(record.sweep_score(v), True)
+            # A comparator that releases again between 0.894 and 0.710 V
+            # on the descending ramp cannot supply a paired trip or a fault.
+            sweep = run.trips_wave(u.vdd)
+            a, b = sweep.marks["sweep"]
+            chatter = core.replace("Sdecision vdd cmp", "Sdecision vdd raw").replace(
+                "Rcmp cmp vss 1", "Rcmp raw vss 1\nBcmp cmp vss V = "
+                f"time > {a} && v(vdd) < 0.894 && v(vdd) > 0.710 ? v(vdd) : v(raw)")
+            control = run.unit("nohys", "tt", 27, 1.2)
+            for unit, model in ((u, chatter), (control, chatter.replace("vt=0.945 vh=0.045", "vt=0.990 vh=0"))):
+                noisy = simulate(model, unit)
+                self.assertEqual((noisy["m_cmp_edges"], noisy["m_pin_edges"]), (4, 4))
+                self.assertIs(record.sweep_score(noisy), False)
+                for key in ("m_vfall", "m_4bod_vdd"):
+                    self.assertNotIn(key, noisy)
+                self.assertIsNone(record.hysteresis_interval(noisy))
+                if unit == u:
+                    self.assertAlmostEqual(noisy["test_third_vdd"], unit.vdd)
+                else:
+                    row = next(l for l in record.measurement_tables({unit: noisy})
+                               if l.startswith(f"| {unit.uid} "))
+                    self.assertEqual(row.split("|")[6].strip(), "n/a")
+
+            # Only the loaded pin chatters, and only in the final bottom hold.
+            noisy_pin = simulate(core.replace(pin, f"time > {b + .0003} && time < {b + .0006} "
+                                                  f"? v(vdd) : ({pin})"))
+            self.assertEqual((noisy_pin["m_cmp_edges"], noisy_pin["m_pin_edges"]), (2, 4))
+            self.assertIs(record.sweep_score(noisy_pin), False)
+            self.assertNotIn("m_vfall", noisy_pin)
+            self.assertNotIn("m_4bod_vdd", noisy_pin)
+            self.assertAlmostEqual(noisy_pin["test_third_vdd"], u.vdd)
 
             # A 0.5 µs release 60 µs into the 0.4 V step hold, long after the deadline.
             hold = run.dips_wave(u.vdd).marks["fall4"][1]
@@ -463,6 +519,40 @@ Rsense vsense vdd 100k
                     self.assertEqual(stuck["vrise_lo_pin"], 0)
                     self.assertEqual(stuck["vrise_hi_pin"], 0)
 
+
+    @unittest.skipUnless(shutil.which("ngspice"), "requires ngspice for the slow-return regression")
+    def test_slow_return_resolves_false_release_and_independent_deadline(self):
+        vc = 1.2
+        wave = run.dips_wave(vc)
+        start, _ = wave.marks["rise4"]
+        # Both pins see the same production time grid. Neither behavioural
+        # source supplies breakpoints at its transitions.
+        lines = ["* Loaded-pin regressions on the 12 V/s return",
+                 run.pwl("vdd", wave.points), "Vd d 0 1", *run.dip_clock(vc),
+                 f"Bpulse rst_n 0 V = ((time > {start+61e-6:.12g} && time < {start+61.5e-6:.12g}) "
+                 "|| v(vdd) > .99) ? v(vdd) : 0",
+                 "Blate late 0 V = v(vdd) > 1.15 ? v(vdd) : 0",
+                 ".save v(vdd) v(rst_n) v(late)", ".control", "set numdgt=12", "set measureprec=12",
+                 *run.transient("2u", wave.t),
+                 *run.max_step("m_dip4_step", *run.dip_windows(vc)[3]),
+                 "let pin_margin = v(rst_n) - v(vdd)/2", *run.release_measures("rel4", start, wave.t),
+                 "let pin_margin = v(late) - v(vdd)/2"]
+        lines += [line.replace("v(rst_n)", "v(late)") for line in run.release_measures("late", start, wave.t)]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "slow.spice"
+            path.write_text("\n".join(lines + ["quit", ".endc", ".end", ""]))
+            result = subprocess.run(["ngspice", "-b", str(path)], cwd=tmp, capture_output=True,
+                                    text=True, timeout=180, check=True)
+        v = dict(record.parse(result.stdout), m_4c_vdd=.4)
+        self.assertTrue(record.resolved(v, "m_dip4_step"), v.get("m_dip4_step"))
+        self.assertAlmostEqual(v["m_rel4_high"] - start, 61e-6, delta=run.FINE_S)
+        self.assertAlmostEqual(v["m_rel4_again"] - start, 61.5e-6, delta=run.FINE_S)
+        self.assertIs(record.release_score(v, vc, "rel4"), False)
+        late = {k.replace("m_late_", "m_rel4_"): val for k, val in v.items()
+                if not k.startswith("m_rel4_")}
+        self.assertAlmostEqual(late["m_rel4_high"] - start - (1.06-.4)/12, .0075, delta=run.FINE_S)
+        self.assertNotIn("m_rel4_again", late)
+        self.assertIs(record.release_score(late, vc, "rel4"), False)
 
     def test_submit_uses_the_batch_backend_with_a_capacity_wait(self):
         calls = []

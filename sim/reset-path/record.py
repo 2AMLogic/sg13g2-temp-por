@@ -28,6 +28,7 @@ RESOLUTION_V = 0.005
 FAULT_RECOVERIES = {"4b60": "rel2", "4bod": "rel3", "4c": "rel4"}
 #: The falling decision is interpolated on the sweep's 10 µs time step.
 FALL_STEP_V = run.QS_RATE * 10e-6
+DIP_MAX_STEP_S = 2e-6  # ngspice tmax outside the fine windows
 
 
 def parse(text: str) -> dict:
@@ -155,10 +156,12 @@ def fault_score(v, vc, tag):
         return None
     latched = fault_latch_score(v, tag)
     delay = event - start
-    if latched is False or delay - run.FINE_S > run.DEADLINE_S:
+    window = f"m_dip{FAULT_RECOVERIES[tag][-1]}_step"
+    step = v.get(window, DIP_MAX_STEP_S)
+    if latched is False or delay - step > run.DEADLINE_S:
         return False
-    if delay + run.FINE_S <= run.DEADLINE_S:
-        return latched
+    if latched and resolved(v, window) and delay + step <= run.DEADLINE_S:
+        return True
     return None
 
 
@@ -187,10 +190,16 @@ def rising_key(tag):
 
 def event_step(v, vc, tag, event):
     """Time step the trace used around a release event."""
-    if tag in ("rel2", "rel3"):
-        fine_end = release_edge(v, vc, tag)[0] + run.EDGE_S / 0.8 + run.AFTER_REJECT_S
-        return run.FINE_S if event + run.FINE_S < fine_end else 2e-6
-    return {"ramp": 10e-6, "rel4": 2e-6, "cold1": 0.5e-6, "cold2": 50e-9}[tag]
+    if tag.startswith("rel"):
+        i = int(tag[-1])
+        end = run.dip_windows(vc)[i - 1][1]
+        step = v.get(f"m_dip{i}_step", DIP_MAX_STEP_S)
+        if event + step <= end:
+            return step
+        if i < 4 and event + run.FINE_S < end + run.AFTER_REJECT_S:
+            return run.FINE_S
+        return DIP_MAX_STEP_S
+    return {"ramp": 10e-6, "cold1": 0.5e-6, "cold2": 50e-9}[tag]
 
 
 def release_rail(v, vc, tag):
@@ -249,6 +258,9 @@ def release_score(v, vc, tag):
         return None
     if f"m_{tag}_again" in v or f"m_{tag}_low_again" in v:
         return False
+    by_deadline = high_by_ceiling_deadline(v, vc, tag)
+    if by_deadline is False:
+        return False
     bounds = release_bounds(v, vc, tag)
     if bounds is None:
         return None
@@ -259,6 +271,31 @@ def release_score(v, vc, tag):
         return False
     if leaving and leaving[0] >= run.T_REL_MIN_S and high and high[1] <= run.T_REL_MAX_S and final >= 0 \
             and rail and rail[0] >= RISE_MIN:
+        if tag.startswith("rel") and not resolved(v, f"m_dip{tag[-1]}_step"):
+            return None
+        if vc >= RISE_MAX and by_deadline is None:
+            return None
+        return True
+    return None
+
+
+def high_by_ceiling_deadline(v, vc, tag):
+    """Was half-rail reached by the row 2 deadline at 1.06 V plus 1 ms?"""
+    edge = release_edge(v, vc, tag)
+    if edge is None or vc < RISE_MAX:
+        return None
+    start, bottom, rate, _, end = edge
+    # The ideal supply rises monotonically and remains at the corner rail.
+    deadline = start + max(0., RISE_MAX - bottom) / rate + run.T_REL_MAX_S
+    event = v.get(f"m_{tag}_high")
+    if event is None:
+        if end >= deadline and v.get(f"m_{tag}_end", 0.) < 0:
+            return False
+        return None
+    step = event_step(v, vc, tag, event)
+    if event - step > deadline:
+        return False
+    if event + step <= deadline:
         return True
     return None
 
@@ -271,14 +308,16 @@ def within(value, lower, upper):
 
 def immunity_score(v):
     if v.get("m_4a_start", -1) >= 0:
-        return within(v.get("m_4a_margin"), 0, float("inf"))
+        held = within(v.get("m_4a_margin"), 0, float("inf"))
+        return None if held and not resolved(v, "m_dip1_step") else held
     return None
 
 
 def resolved(v, key):
-    """The trace sampled the whole hold at the fine step (section 3)."""
+    """The largest observed interval met the section 3 fine-step bound."""
     step = v.get(key)
-    return step is not None and step <= run.FINE_S * 1.001
+    # Adjacent timestamps near 0.1 s lose a few bits on subtraction.
+    return step is not None and 0 < step <= run.FINE_S + 1e-16
 
 
 def cold_score(v, i):
@@ -307,7 +346,7 @@ def step_score(v):
     held = within(v.get("m_4c_max"), -float("inf"), run.VALID_LOW_V)
     if latched is False or held is False:
         return False
-    return True if latched and held and resolved(v, "m_4c_hold_step") else None
+    return True if latched and held and resolved(v, "m_dip4_step") else None
 
 
 def hysteresis(v):
@@ -345,11 +384,19 @@ def rising_score(v, key="vrise"):
     return interval_within(None if None in bracket else bracket, RISE_MIN, RISE_MAX)
 
 
+def sweep_score(v):
+    states = (v.get("m_cmp_cycle"), v.get("m_pin_cycle"))
+    if 0 in states:
+        return False
+    return True if states == (1, 1) else None
+
+
 def summary(results):
     checks = [
         ("Bisected rising trip, 0.92 to 1.06 V", lambda v, vc: rising_score(v)),
         ("Rising trip, 100 µs paused startup", lambda v, vc: rising_score(v, "vrise_cold1")),
         ("Rising trip, 10 µs paused startup", lambda v, vc: rising_score(v, "vrise_cold2")),
+        ("Row 3, one release and one assertion on the quasi-static sweep", lambda v, vc: sweep_score(v)),
         ("Paired hysteresis, 50 to 150 mV", lambda v, vc: interval_within(hysteresis_interval(v), HYS_MIN, HYS_MAX)),
         ("4a, high through the 1 µs dip and 10 µs recovery", lambda v, vc: immunity_score(v)),
         ("4b, 3 µs fault at 0.60 V", lambda v, vc: fault_score(v, vc, "4b60")),
@@ -386,8 +433,8 @@ def measurement_tables(results):
     out = ["## Paired trips", "",
            "| Unit | Rising bracket (V) | Rising midpoint (V) | Falling decision (V) | "
            "Rising − falling (mV) | nohys within 5 mV | VDD at pin assertion (V) | Released current (µA) | "
-           "Pin at low / high search hold (V) |",
-           "|---|---|---:|---:|---:|---|---:|---:|---|"]
+           "Pin at low / high search hold (V) | Comparator / pin transitions | Within row 3 transition count |",
+           "|---|---|---:|---:|---:|---|---:|---:|---|---|---|"]
     label = {True: "yes", False: "no", None: "n/a"}
     for u, v in ran:
         if "trips" in run.VARIANTS[u.variant]:
@@ -396,7 +443,9 @@ def measurement_tables(results):
             out += [f"| {u.uid} | {trip_bracket(v, 'vrise')} "
                     f"| {fmt(v.get('vrise'), digits=5)} | {fmt(v.get('m_vfall'), digits=5)} "
                     f"| {fmt(hysteresis(v), 1e3, 2)} | {label[resolution]} | {fmt(v.get('m_vpin'))} | {fmt(v.get('m_idd'), 1e6)} "
-                    f"| {fmt(v.get('vrise_lo_pin'))} / {fmt(v.get('vrise_hi_pin'))} |"]
+                    f"| {fmt(v.get('vrise_lo_pin'))} / {fmt(v.get('vrise_hi_pin'))} "
+                    f"| {fmt(v.get('m_cmp_edges'), digits=0)} / {fmt(v.get('m_pin_edges'), digits=0)} "
+                    f"| {label[sweep_score(v)]} |"]
     out += ["", "## 1 µs dip and recovery", "",
             "| Unit | Min pin (V) | Min comparator output during dip (V) | "
             "Min pin − VDD/2 through recovery (V) | Held high |",
@@ -406,6 +455,13 @@ def measurement_tables(results):
         out.append(f"| {u.uid} | {fmt(v.get('m_4a_min'), digits=5)} "
                    f"| {fmt(v.get('m_4a_cmp'), digits=5)} | {fmt(v.get('m_4a_margin'))} "
                    f"| {label[immunity_score(v)]} |")
+    out += ["", "## Largest step in each dip window (ns)", "",
+            "| Unit | 1 µs dip | 0.60 V fault | Trip − 50 mV fault | Step and 12 V/s return |",
+            "|---|---:|---:|---:|---:|"]
+    for u, v in dipping:
+        steps = [fmt(v.get(f"m_dip{i}_step"), 1e9, 3)
+                 if i != 3 or "m_4bod_vdd" in v else "n/a" for i in range(1, 5)]
+        out.append(f"| {u.uid} | " + " | ".join(steps) + " |")
     out += ["", "## 3 µs faults", "",
             "| Unit | Fault | Measured bottom (V) | Min pin (V) | Assertion from start "
             "of fall (µs) | Assertion from overdrive entry (µs) | Max pin after assertion (V) | Within 4b |",
@@ -436,8 +492,8 @@ def measurement_tables(results):
             out.append(f"| {u.uid} | " + " | ".join(pins) + " |")
     out += ["", "## Release delay intervals", "",
             "| Unit | Edge | Rising bracket (V) | Leaving 0.20 V (µs) | Reaching half-rail (µs) | "
-            "VDD at half-rail (V) | Within 4d |",
-            "|---|---|---|---|---|---|---|"]
+            "VDD at half-rail (V) | First high by 1 ms at or above 1.06 V | Within release targets |",
+            "|---|---|---|---|---|---|---|---|"]
     for u, v in ran:
         if u.variant != "full":
             continue
@@ -448,7 +504,8 @@ def measurement_tables(results):
             rail = release_rail(v, u.vdd, tag)
             at = "n/a" if rail is None else f"{fmt(rail[0])} to {fmt(rail[1])}"
             out.append(f"| {u.uid} | {name} | {trip_bracket(v, rising_key(tag))} | "
-                       f"{' | '.join(times)} | {at} | {label[release_score(v, u.vdd, tag)]} |")
+                       f"{' | '.join(times)} | {at} | {label[high_by_ceiling_deadline(v, u.vdd, tag)]} "
+                       f"| {label[release_score(v, u.vdd, tag)]} |")
     return out
 
 
@@ -503,7 +560,9 @@ def markdown(results: dict, streams: dict, unfinished: dict, backends: dict, rec
         "- Trips use a 12 V/s ramp. The low endpoint must stay below half-rail and the high endpoint "
         "must reach half-rail by the 1 ms hold check before eight bisections. A completed hold "
         "with the wrong pin state counts outside even when there is no numerical trip. The falling "
-        "decision is the comparator crossing half its instantaneous rail on the downward sweep from release.",
+        "decision is the comparator crossing half its instantaneous rail on the downward sweep from release. "
+        "It qualifies only when both comparator and pin start low at 0.4 V, are high at the top, end low "
+        "after the 2 ms bottom hold and cross half-rail exactly twice over the cycle.",
         "- The rising trip, the paired difference and the 5 mV control are scored on the whole "
         f"bisection bracket (the difference also carries ±{FALL_STEP_V*1e3:.2f} mV for the sweep's "
         "time step). An interval that straddles a limit is inconclusive.",
@@ -516,7 +575,8 @@ def markdown(results: dict, streams: dict, unfinished: dict, backends: dict, rec
         "- 4c uses the maximum pin voltage throughout each 100 µs cold pause at 0.4 V, and "
         "from the 4b deadline to the end of the 100 µs step hold. The step must also stay at "
         "or below 0.20 V from its first assertion to the recovery. Each 0.4 V hold counts "
-        f"within only if the largest time step in it is at most {run.FINE_S*1e9:g} ns.",
+        f"within only with a largest time step of at most {run.FINE_S*1e9:g} ns. Each scored dip window "
+        "extends from 100 ns before the fall through 100 ns after the return ends, including the 12 V/s return.",
         "- The no-pull-up bench counts both the startup and the recovery: within if the pin "
         "is half-rail or more 1 ms after the supply edge starts, outside if it is below "
         "half-rail 1 ms after the edge ends.",
@@ -525,7 +585,8 @@ def markdown(results: dict, streams: dict, unfinished: dict, backends: dict, rec
         "own ramp rate and pause. Dip recoveries lack a matching bracket, so the start and "
         "end of the recovery edge bound their crossing. A timing interval that straddles a "
         "boundary is inconclusive. A pin that reaches half-rail with VDD below "
-        f"{RISE_MIN:g} V is outside whatever the trip uncertainty.",
+        f"{RISE_MIN:g} V is outside whatever the trip uncertainty. Reaching half-rail more than "
+        f"1 ms after VDD reaches {RISE_MAX:g} V also misses the independent row 2 deadline.",
         "- The nocap control removes CF. A negative 4a margin from a released state shows a "
         "false assertion. The nohys control bypasses RB2 permanently; compare its paired "
         "difference with the 5 mV resolution.",

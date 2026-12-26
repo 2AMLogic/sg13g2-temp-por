@@ -200,17 +200,22 @@ def pwl(name: str, points: list[tuple[float, float]]) -> str:
     return f"V{name} {name} 0 PWL({body})"
 
 
-def tick_source(windows: list[tuple[float, float]]) -> list[str]:
-    """A source whose corners are FINE_S apart inside each window, so the
-    transient step is bounded there and free elsewhere."""
-    points: list[tuple[float, float]] = [(0.0, 0.0)]
-    for start, end in windows:
-        t, level = start, 1.0
-        while t < end:
-            points.append((t, level))
-            t, level = t + FINE_S, 1.0 - level
-    points.append((points[-1][0] + FINE_S, 0.0))
-    return [pwl("tick", points), "Rtick tick 0 1k"]
+def dip_clock(vc: float) -> list[str]:
+    """Use the ngspice triangle model's temporary breakpoints in dip windows.
+
+    A compact gate waveform selects the clock only on the dip transient.
+    Driving an isolated resistor leaves the DUT and its supply untouched.
+    """
+    points = [(0., 0.)]
+    for i, (start, stop) in enumerate(dip_windows(vc), 1):
+        # Also resolve 4a's post-return check and the two fast 4b releases.
+        if i < 4:
+            stop += AFTER_REJECT_S
+        points += [(start - 2 * FINE_S, 0.), (start - FINE_S, 1.),
+                   (stop + FINE_S, 1.), (stop + 2 * FINE_S, 0.)]
+    return [pwl("windows", points), "Bclock_en clock_en 0 V = v(d)*v(windows)",
+            "Aclock clock_en tick dip_clock", "Rtick tick 0 1k",
+            f".model dip_clock triangle(cntl_array=[0 1] freq_array=[1 {_f(1.01 / FINE_S)}])"]
 
 
 def dut_netlist(variant: str, text: str) -> list[str]:
@@ -356,18 +361,39 @@ def trips_script(vc: float) -> list[str]:
     w = trips_wave(vc)
     a, b = w.marks["sweep"]
     sweep = f"FROM={_f(a)} TO={_f(b)}"
-    return [
+    valid_start = _f(VALID_V / QS_RATE)
+    lines = [
         "alter vl = 0", *rising_search("vrise", QS_RATE, "20u"),
         "alter vl = 1", *transient("10u", w.t),
         "let cmp_margin = v(xdut.cmp) - 0.5 * v(vdd)",
         "let pin_margin = v(rst_n) - 0.5 * v(vdd)",
         f"meas tran m_rst_hi FIND v(rst_n) AT={_f(a)}",
-        f"meas tran cmp_start FIND cmp_margin AT={_f(a)}",
-        f"meas tran cmp_min MIN cmp_margin {sweep}",
-        f"if cmp_start gt 0 and m_rst_hi ge {vc/2:g} and cmp_min lt 0",
+        "let last = length(time) - 1", "let prior = last - 1",
+        f"let in_range = time[1,last] gt {valid_start}",
+        f"let prior_valid = time[0,prior] ge {valid_start}",
+    ]
+    # A valid round trip is low at 0.4 V, high at the crest and low at
+    # the end of the bottom hold, with exactly two half-rail transitions.
+    for node in ("cmp", "pin"):
+        margin = f"{node}_margin"
+        lines += [
+            f"meas tran {node}_initial FIND {margin} AT={valid_start}",
+            f"let high = ({margin} gt 0) or (({margin} eq 0) and (v(vdd) gt {VALID_V}))",
+            # For the interval straddling 0.4 V, count from the state at
+            # that boundary. An earlier transition is outside the pin spec.
+            f"let before = high[0,prior] * prior_valid + ({node}_initial gt 0) * (1 - prior_valid)",
+            "let edges = abs(high[1,last] - before) * in_range",
+            f"let m_{node}_edges = nint(mean(edges) * last)",
+            f"meas tran {node}_crest FIND {margin} AT={_f(a)}",
+            f"let m_{node}_cycle = (m_{node}_edges eq 2) and ({node}_initial le 0) "
+            f"and ({node}_crest ge 0) and (high[last] eq 0)",
+            f"print m_{node}_edges m_{node}_cycle",
+        ]
+    return lines + [
+        "if m_cmp_cycle and m_pin_cycle",
         f"  meas tran m_vfall FIND v(vdd) WHEN cmp_margin=0 FALL=1 {sweep}",
-        f"  meas tran m_vpin FIND v(vdd) WHEN v(rst_n)=0.2 FALL=1 {sweep}",
         f"  let const.fault_bottom = m_vfall - {OVERDRIVE_V}", "end",
+        f"meas tran m_vpin FIND v(vdd) WHEN v(rst_n)=0.2 FALL=1 FROM={_f(a)} TO={_f(w.t)}",
         f"meas tran m_vrise_sweep FIND v(vdd) WHEN cmp_margin=0 RISE=1 FROM={_f(VALID_V/QS_RATE)} TO={_f(a)}",
         *release_measures("ramp", VALID_V/QS_RATE, a),
         "meas tran m_rst_start MAX v(rst_n) FROM=0 TO=80m",
@@ -392,10 +418,8 @@ def release_measures(tag: str, start: float, stop: float) -> list[str]:
 
 def dip_windows(vc: float) -> list[tuple[float, float]]:
     m = dips_wave(vc).marks
-    windows = [(m[f"fall{i}"][0] - PAD_S, m[f"rise{i}"][1] + AFTER_REJECT_S)
-               for i in (1, 2, 3)]
-    windows.append((m["fall4"][0] - PAD_S, m["fall4"][1] + DEADLINE_S + PAD_S))
-    return windows
+    return [(m[f"fall{i}"][0] - PAD_S, m[f"rise{i}"][1] + PAD_S)
+            for i in range(1, 5)]
 
 
 def hold_ticks(window: tuple[float, float] | None = None) -> str:
@@ -425,9 +449,11 @@ def dips_script(vc: float, with_trips: bool) -> list[str]:
     if with_trips:
         lines += [f"if const.fault_bottom ge {VALID_V} and const.fault_bottom lt {vc}",
                   "  alter vb = floor(const.fault_bottom * 1e6) / 1e6", "end"]
-    lines += [hold_ticks((m["fall4"][0], m["rise4"][0])),
-              *transient("2u", w.t), hold_ticks(),
+    windows = dip_windows(vc)
+    lines += [*transient("2u", w.t),
               "let pin_margin = v(rst_n) - 0.5 * v(vdd)"]
+    for i, (start, stop) in enumerate(windows, 1):
+        lines += max_step(f"m_dip{i}_step", start, stop)
     a, b = m["fall1"][0], m["rise1"][1]
     lines += [f"meas tran m_4a_start FIND pin_margin AT={_f(a)}",
               f"meas tran m_4a_margin MIN pin_margin FROM={_f(a)} TO={_f(b + AFTER_REJECT_S)}",
@@ -523,8 +549,12 @@ def deck(u: Unit) -> str:
     lines += [f".lib {pdk}/models/{lib} {sections[fam]}" for fam, lib in FAMILY_LIBS.items()]
     lines.append(f".temp {u.temp}")
     lines.append(body(u.variant, u.vdd).rstrip("\n"))
+    # The slow return spans millions of samples. Retain only the vectors
+    # that the measurements use, including the diagnostics on the trip run.
+    lines.append(".save v(vdd) v(rst_n) v(xdut.cmp) v(xdut.flt) "
+                 "v(xdut.tail) v(xdut.vsense) i(vsense)")
     if "dips" in VARIANTS[u.variant]:
-        lines += tick_source(dip_windows(u.vdd))
+        lines += dip_clock(u.vdd)
         lines += [f"Vhold hold 0 PULSE(0 1 1000 {_f(FINE_S)} {_f(FINE_S)} {_f(FINE_S)} "
                   f"{_f(4 * FINE_S)} 1)", "Rhold hold 0 1k"]
     lines += [".control", *control(u.variant, u.vdd)]

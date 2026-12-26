@@ -34,4 +34,9 @@ When recording a partial reset-path campaign, pass a nonblank
 with a fleet refusal and no completed units. Use the output directory of the
 local or batch run so the recorder can find its reports or refusal logs.
 
+The reset-path dip decks use ngspice's XSPICE `triangle` model to schedule
+fine steps during each dip and return. At 12 V/s, the return from 0.4 V to
+1.20 V takes 66.7 ms and requires at least 6.67 million steps at the 10 ns
+limit. The record lists the largest observed step in each dip window.
+
 tools/ carries repo-level checks that CI runs on every push and pull request — `python3 sim/tools/repo_hygiene.py` keeps tracked files free of unfilled scaffold FILL placeholders, the flow's JSON parseable, and the README status fence on the five-rung ladder — and tests/ carries their unit tests: `python3 -m unittest discover -s sim/tests -t sim/tests`. Both are standard library only.
