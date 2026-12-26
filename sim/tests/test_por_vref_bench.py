@@ -121,6 +121,19 @@ class BenchTests(unittest.TestCase):
         self.assertNotIn(".options", deck)
         self.assertIn("--wait-for-capacity", command)
 
+    def test_retry_stops_after_the_last_solver_setting(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            for directory in (out, out / "retry1", out / "retry2"):
+                directory.mkdir(exist_ok=True)
+                (directory / "report.json").write_text(json.dumps({"units": [
+                    {"id": "full_slow100ms_ff_m40_120", "status": "error"}]}))
+            with mock.patch.object(run, "klt_sim") as submit:
+                with self.assertRaisesRegex(SystemExit, "solver ladder exhausted"):
+                    run.main(["retry", str(out)])
+                submit.assert_not_called()
+            self.assertFalse((out / "retry3").exists())
+
     def test_retry_results_come_from_the_attempt_that_passed(self):
         good, bad, other = ("full_slow100ms_tt_m40_108", "full_slow100ms_ff_m40_120",
                             "full_slow100ms_ff_m40_132")
@@ -179,32 +192,43 @@ class BenchTests(unittest.TestCase):
         self.assertIn("| `ic1_end` | 1 | 2e-08 | 4.76 % |", md)
         self.assertIn("| `ic1_end` | 1 | 2e-13 | 66.7 % |", md)
 
-    def test_an_archived_bundle_reads_back_as_its_campaign(self):
+    def test_earlier_record_without_archived_stderr_remains_readable(self):
         previous_id, earlier = record.load_previous("2026-12-26-pvt-spec")
         self.assertEqual(previous_id, "2026-12-26-pvt-spec")
         self.assertEqual(len(earlier.unfinished), 13)
         self.assertEqual(sum(bool(v) for units in earlier.results.values() for v in units.values()), 500)
         self.assertNotIn("vbe_q1_ramp", earlier.results[("full", "slow100ms")][("tt", 125, 1.2)])
+
+    def test_record_command_writes_an_append_only_replayable_bundle(self):
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp)
             (out / "report.json").write_text(json.dumps({"backend": "batch", "units": [
-                {"id": "full_slow100ms_tt_m40_108", "status": "pass"}]}))
+                {"id": "full_slow100ms_tt_m40_108", "status": "pass"}]}, indent=2) + "\n")
             (out / "retry1").mkdir()
             (out / "retry1" / "report.json").write_text(json.dumps({"backend": "batch", "units": [
-                {"id": "full_slow100ms_ff_m40_120", "status": "pass"}]}))
+                {"id": "full_slow100ms_ff_m40_120", "status": "pass"}]}, indent=2) + "\n")
             for directory, uid in ((out, "full_slow100ms_tt_m40_108"),
                                    (out / "retry1", "full_slow100ms_ff_m40_120")):
                 (directory / "artifacts" / uid).mkdir(parents=True)
                 (directory / "artifacts" / uid / "stdout.bin").write_text("vref_end = 0.49\n")
+                (directory / "artifacts" / uid / "stderr.bin").write_text("engine diagnostic\n")
             campaign = record.Campaign.of_run(out)
-            bundle = Path(tmp) / "records" / "replayed"
-            bundle.mkdir(parents=True)
-            for attempt, directory in enumerate((out, out / "retry1")):
-                name = "report.json.gz" if attempt == 0 else f"report-retry{attempt}.json.gz"
-                (bundle / name).write_bytes(gzip.compress((directory / "report.json").read_bytes(), mtime=0))
-            (bundle / "stdout.json.gz").write_bytes(gzip.compress(json.dumps(campaign.streams).encode(), mtime=0))
-            with mock.patch.object(record, "HERE", Path(tmp)):
+            records = out / "records"
+            bundle = records / "replayed"
+            command = ["record", str(out), "replayed"]
+            with mock.patch.object(record, "HERE", out):
+                self.assertEqual(run.main(command), 0)
+                self.assertEqual((records / "replayed.md").read_text(),
+                                 record.markdown(campaign, "replayed"))
+                for directory, name in ((out, "report.json.gz"), (out / "retry1", "report-retry1.json.gz")):
+                    self.assertEqual(gzip.decompress((bundle / name).read_bytes()),
+                                     (directory / "report.json").read_bytes())
+                for name, streams in (("stdout", campaign.streams), ("stderr", campaign.errors)):
+                    self.assertEqual(json.loads(gzip.decompress((bundle / f"{name}.json.gz").read_bytes())),
+                                     streams)
                 replayed = record.Campaign.of_record("replayed")
+                with self.assertRaisesRegex(SystemExit, "append-only"):
+                    run.main(command)
         self.assertEqual(replayed.attempts, campaign.attempts)
         self.assertEqual(replayed.results, campaign.results)
         self.assertEqual(replayed.runs[1][0], 1)

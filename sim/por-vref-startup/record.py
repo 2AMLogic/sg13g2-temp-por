@@ -73,13 +73,17 @@ class Campaign:
 
     def __init__(self, runs):
         self.runs: list[tuple[int, dict]] = []
+        self.report_bytes: dict[int, bytes] = {}
         self.entries: dict[str, dict] = {}
         self.attempts: dict[str, int] = {}
         self.streams: dict[str, str] = {}
         self.errors: dict[str, str] = {}
-        for attempt, report, entries, stdout, stderr in sorted(runs, key=lambda run: run[0]):
+        for attempt, raw_report, stdout, stderr in sorted(runs, key=lambda run: run[0]):
+            self.report_bytes[attempt] = raw_report
+            report = json.loads(raw_report)
             self.runs.append((attempt, report))
-            for uid, entry in entries.items():
+            for entry in report.get("units", []):
+                uid = entry["id"]
                 if self.entries.get(uid, {}).get("status") == "pass":
                     continue
                 self.entries[uid], self.attempts[uid] = entry, attempt
@@ -94,8 +98,7 @@ class Campaign:
         """The campaign written under ``out_dir`` by ``submit`` and ``retry``."""
         runs = []
         for attempt, directory in enumerate(run.campaign_runs(out_dir)):
-            report = json.loads((directory / "report.json").read_text())
-            runs.append((attempt, report, {unit["id"]: unit for unit in report.get("units", [])},
+            runs.append((attempt, (directory / "report.json").read_bytes(),
                          lambda uid, d=directory: read_text(d, uid, "stdout.bin"),
                          lambda uid, d=directory: read_text(d, uid, "stderr.bin")))
         return cls(runs)
@@ -112,9 +115,7 @@ class Campaign:
         streams, errors = archived("stdout.json.gz"), archived("stderr.json.gz")
         runs = []
         for path in sorted(bundle.glob("report*.json.gz"), key=report_attempt):
-            report = json.loads(gzip.decompress(path.read_bytes()))
-            runs.append((report_attempt(path), report, {unit["id"]: unit for unit in report.get("units", [])},
-                         streams.get, errors.get))
+            runs.append((report_attempt(path), gzip.decompress(path.read_bytes()), streams.get, errors.get))
         return cls(runs)
 
     @property
@@ -221,17 +222,15 @@ def attempt_lines(campaign: Campaign) -> list[str]:
     return out
 
 
-def difference(old: dict, new: dict, keys: list | None) -> tuple[dict, set[str]]:
-    """Over the (variant, kind) ``keys`` of ``new`` (all of them when None):
+def difference(old: dict, new: dict, keys: list) -> tuple[dict, set[str]]:
+    """Over the (variant, kind) ``keys`` of ``new``:
     (measurement -> (units with the value in both records, largest absolute
     difference, largest difference relative to the larger magnitude),
     measurements that only the new results hold)."""
     stats: dict[str, tuple[int, float, float]] = {}
     added: set[str] = set()
-    for key, units in new.items():
-        if keys is not None and key not in keys:
-            continue
-        for point, now in units.items():
+    for key in keys:
+        for point, now in new[key].items():
             if not now:
                 continue
             before = old.get(key, {}).get(point)
@@ -263,7 +262,6 @@ def supersedes_lines(previous: tuple[str, Campaign], results: dict, unfinished: 
     if still:
         fate.append(f"{len(still)} are still unfinished and listed below with the "
                     f"engine's line ({listed(still)})")
-    stats, added = difference(old, results, None)
     out = ["", f"## Supersedes `{previous_id}`", "",
            f"This record replaces `{previous_id}` as the record of this campaign. "
            "That record and its bundle are unchanged.", "",
@@ -274,9 +272,6 @@ def supersedes_lines(previous: tuple[str, Campaign], results: dict, unfinished: 
            f"- **Unfinished units.** `{previous_id}` had {len(old_unfinished)} without results; "
            + ("; ".join(fate) if fate else "every unit that finished there finishes here") + ".",
            ]
-    if added:
-        out.append("- **Added measurements.** " + ", ".join(f"`{n}`" for n in sorted(added))
-                   + " (the junction values at the end of the ramp).")
     out += comparison_lines(previous_id, old, results)
     return out
 
@@ -288,11 +283,13 @@ SCOPES = (("Full circuit, `slow100ms`", lambda key: key == ("full", "slow100ms")
 
 def comparison_lines(previous_id: str, old: dict, new: dict) -> list[str]:
     """The option's effect on the units with results in both records, per scope."""
+    added: set[str] = set()
     out = ["", f"Effect of the option on the units with results in both records: largest "
            f"difference, this record against `{previous_id}`."]
     for title, holds in SCOPES:
         keys = [key for key in new if holds(key)]
-        stats, _ = difference(old, new, keys)
+        stats, scope_added = difference(old, new, keys)
+        added.update(scope_added)
         if not stats:
             continue
         units = sum(1 for key in keys for point, now in new[key].items() if now and old.get(key, {}).get(point))
@@ -301,6 +298,9 @@ def comparison_lines(previous_id: str, old: dict, new: dict) -> list[str]:
                 "|---|---|---|---|"]
         for name, (count, largest, relative) in sorted(stats.items()):
             out.append(f"| `{name}` | {count} | {largest:.3g} | {100 * relative:.3g} % |")
+    if added:
+        names = ", ".join(f"`{name}`" for name in sorted(added))
+        out.insert(0, f"- **Added measurements.** {names} (the junction values at the end of the ramp).")
     return out
 
 
@@ -342,7 +342,7 @@ def fleet_lines(report: dict) -> list[str]:
 
 
 def markdown(campaign: Campaign, record_id: str,
-             previous: tuple[str, dict, dict] | None = None) -> str:
+             previous: tuple[str, Campaign] | None = None) -> str:
     report, results, unfinished = campaign.report, campaign.results, campaign.unfinished
     dc = results[("full", "dc")]
     out = [f"# Record {record_id}: por_vref startup and DC characterization", ""]
@@ -506,13 +506,12 @@ def write_record(out_dir: Path, record_id: str, previous_id: str | None = None) 
     if md.exists() or bundle.exists():
         raise SystemExit(f"record {record_id} already exists; records are append-only")
     previous = load_previous(previous_id) if previous_id else None
-    campaign = Campaign(out_dir)
+    campaign = Campaign.of_run(out_dir)
     text = markdown(campaign, record_id, previous)
     bundle.mkdir(parents=True)
-    for attempt, report in campaign.runs:
+    for attempt, raw_report in campaign.report_bytes.items():
         name = "report.json.gz" if attempt == 0 else f"report-retry{attempt}.json.gz"
-        (bundle / name).write_bytes(gzip.compress(json.dumps(report, sort_keys=True).encode(),
-                                                  mtime=0))
+        (bundle / name).write_bytes(gzip.compress(raw_report, mtime=0))
     (bundle / "stdout.json.gz").write_bytes(
         gzip.compress(json.dumps(campaign.streams, sort_keys=True).encode(), mtime=0))
     (bundle / "stderr.json.gz").write_bytes(

@@ -246,10 +246,13 @@ def campaign_runs(out: Path) -> list[Path]:
 def retry(out: Path, extra: list[str], capacity: str = "spot") -> int:
     """Rerun at the next setting every unit of the last run under ``out`` that
     did not pass."""
-    attempt = len(campaign_runs(out))
+    runs = campaign_runs(out)
+    attempt = len(runs)
+    if attempt >= len(SOLVERS):
+        raise SystemExit(f"solver ladder exhausted after {len(SOLVERS)} attempts")
     directory = out / f"retry{attempt}"
     return klt_sim(directory, ["--wait-for-capacity", os.environ.get("KLT_BATCH_CAPACITY_WAIT_S", "600"),
-                               *extra], capacity, attempt, set(unfinished_ids(campaign_runs(out)[-1])))
+                               *extra], capacity, attempt, set(unfinished_ids(runs[-1])))
 
 
 def attach(out: Path, job_id: str, extra: list[str], capacity: str = "spot") -> int:
