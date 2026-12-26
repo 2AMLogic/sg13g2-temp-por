@@ -86,6 +86,11 @@ def body(variant: str, kind: str) -> str:
             + variant_netlist(variant, NETLIST.read_text()))
 
 
+def hold_sample_time(kind: str) -> float:
+    """Time in seconds for the transient measurements near the end of the hold."""
+    return RAMPS[kind][2] * 0.999
+
+
 def measurements(variant: str, kind: str) -> list[str]:
     """ngspice control-block commands that produce one unit's numbers."""
     cmds = [f"let ic1 = {Q1}", f"let ic2 = {Q2}"]
@@ -99,7 +104,7 @@ def measurements(variant: str, kind: str) -> list[str]:
                  f"gt {TOLERANCE}))",
                  "print vdd_out_max"]
         return cmds
-    at = f"{RAMPS[kind][2] * 0.999:g}"
+    at = f"{hold_sample_time(kind):g}"
     for name, vec in (("vref_end", "v(vref)"), ("vbe_q1", "v(xdut.na)"),
                       ("vbe_q2", "v(xdut.ne)"), ("ic1_end", "ic1"), ("ic2_end", "ic2"),
                       ("idd_end", "i(vdd)"), ("vg_end", "v(xdut.vg)")):
