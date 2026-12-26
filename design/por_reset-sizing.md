@@ -226,8 +226,36 @@ corner, with the decks before the retry ladder.
 - **Solver.** At −40 °C ngspice now and then stops with "Timestep too
   small" at `xdut.vsense` on a crossing of the comparator; it cost two units
   their deck and three their bisected rising trip. The decks now retry an
-  aborted analysis on a tolerance ladder (`run.RECOVERY`). Verification of
-  those retries across the grid is tracked in #25.
+  aborted analysis on a tolerance ladder (`run.RECOVERY`).
+
+The [retry-ladder record](../sim/reset-path/records/2026-12-26-retry-ladder-rerun-and-res-wcs.md)
+covers the five re-runs and nine units at the `res_wcs` corner (14 units
+in total).
+
+- **The ladder recovers the crossings.** `full_ss_m40_108` aborted five
+  analyses and recovered all five at `reltol=1.2e-3`; both `sf` units
+  aborted one and recovered it; `full_res_bcs_m40_120` aborted six that
+  only `method=gear` completed. All four now carry a bisected rising trip,
+  0.98281 to 0.98828 V, and their other measurements match the first fleet
+  record where it had them. In `full_ss_m40_132` no rung completed the
+  1.30 V endpoint: its rising trip stays unmeasured.
+- **Resistor and capacitor skew swings the filter the other way.** In
+  `res_wcs` (τ +21 %) the 1 µs dip is held in all nine units (margin
+  +0.29 V) where `res_bcs` (τ −17 %) asserted in all nine. On the step to
+  0.4 V, all nine `res_wcs` units assert late, in 4.1 to 6.7 µs. The
+  paired hysteresis narrows to 54 mV at 125 °C, still inside 50 to
+  150 mV, with the rising trip at 0.9459 V.
+
+| 3 µs fault at `res_wcs` | Within proposed 4b | Outside | Unscored | Assertion delay from overdrive entry (µs) |
+|---|---:|---:|---:|---:|
+| 0.60 V | 2 | 7 | 0 | 2.900 to 2.947 |
+| trip − 50 mV | 6 | 0 | 3 | 1.980 to 2.539 |
+
+At 0.60 V the pin stayed above 0.20 V throughout the fault in every unit
+outside 4b. For the trip-relative fault, the unscored units reached valid
+low, but their measured supply minima were just above the overdrive
+threshold. Only the six units with a verified entry contribute to that
+delay range.
 
 ## What the first record shows (2026-12-26)
 

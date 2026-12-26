@@ -38,6 +38,56 @@ else:
 
 
 class BenchTests(unittest.TestCase):
+    def test_campaign_coverage_matches_archived_reports(self):
+        records = SIM / "reset-path" / "records"
+        retry = "2026-12-26-retry-ladder-rerun-and-res-wcs"
+
+        def passed_units(record_id):
+            return {
+                unit["id"]
+                for report in (records / record_id).glob("*-report.json.gz")
+                for unit in json.loads(gzip.decompress(report.read_bytes()))["units"]
+                if unit["status"] == "pass"
+            }
+
+        fleet = passed_units("2026-12-26-first-fleet-slices") | passed_units(retry)
+        all_results = fleet | passed_units("2026-12-26-shared-crossing-tt")
+        self.assertEqual(all_results - fleet, {"full_tt_27_120", "nohys_tt_27_120"})
+
+        units = run.units()
+        source = (records / f"{retry}.md").read_text()
+        coverage = source.partition("## Campaign coverage\n")[2].split("\n## ", 1)[0]
+        rows = coverage.splitlines()
+        for variant in (*run.VARIANTS, "Total"):
+            with self.subTest(variant=variant):
+                grid = {u.uid for u in units if variant == "Total" or u.variant == variant}
+                label = variant if variant == "Total" else f"`{variant}`"
+                counts = (len(grid & fleet), len(grid - fleet),
+                          len(grid & all_results), len(grid - all_results))
+                row = " | ".join([label, *(str(count) for count in counts)])
+                self.assertIn(f"| {row} |", rows)
+
+    def test_res_wcs_sizing_summary_matches_recorded_faults(self):
+        record_id = "2026-12-26-retry-ladder-rerun-and-res-wcs"
+        source = (SIM / "reset-path" / "records" / f"{record_id}.md").read_text()
+        faults = source.split("## 3 µs faults\n", 1)[1].split("\n## ", 1)[0]
+        rows = [line.strip("| ").split(" | ") for line in faults.splitlines()
+                if line.startswith("| full_res_wcs_")]
+        sizing = (SIM.parent / "design" / "por_reset-sizing.md").read_text()
+        summary = sizing.split(f"{record_id}.md", 1)[1].split("\n## ", 1)[0]
+        summary_rows = [line.strip("| ").split(" | ") for line in summary.splitlines()
+                        if line.startswith("|")]
+
+        for fault in ("0.60 V", "trip − 50 mV"):
+            with self.subTest(fault=fault):
+                matching = [row for row in rows if row[1] == fault]
+                self.assertEqual(len({row[0] for row in matching}), 9)
+                scores = [row[-1] for row in matching]
+                counts = [str(scores.count(score)) for score in ("yes", "no", "n/a")]
+                delays = [float(row[5]) for row in matching if row[5] != "n/a"]
+                delay_range = f"{min(delays):.3f} to {max(delays):.3f}"
+                self.assertIn([fault, *counts, delay_range], summary_rows)
+
     def test_committed_testbenches_match_generator(self):
         for name, text in run.generated().items():
             self.assertEqual((run.BENCH / name).read_text(), text,
