@@ -29,6 +29,13 @@ a design so far are `por-vref-startup/records/`, `temp-core/records/` and
 `reset-path/records/`. Scratch workspaces (`<slug>/_build/`,
 `<slug>/_selftest/`) are git-ignored and never evidence.
 
+For reset-path batch submissions, each job reserves 120 s for startup and
+allows 1500 s per wave of up to eight decks. The sim fleet's 3600 s ceiling
+fits two waves, or 16 decks. `submit` splits larger groups automatically.
+`--units-per-job N` can request smaller slices, and `KLT_BATCH_MAX_JOB_SECONDS`
+can lower the time budget. The archived `klt` reports also give a conservative
+serial bound that adds all deck timeouts together.
+
 When recording a partial reset-path campaign, pass a nonblank
 `--subset-reason` to `sim/reset-path/run.py record`. This includes a campaign
 with a fleet refusal and no completed units. Use the output directory of the

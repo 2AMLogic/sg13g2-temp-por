@@ -19,8 +19,10 @@ sim/harness/corners.py.
 
 from __future__ import annotations
 
+import argparse
 import hashlib
 import json
+import math
 import os
 import re
 import subprocess
@@ -63,6 +65,8 @@ PAUSE_S = 100e-6            # 4c pause / hold at 0.4 V
 EDGE_S = 100e-9             # dip edges, 10-90 %
 WORKERS = 8                 # ngspice processes per fleet instance (one per physical core)
 UNIT_TIMEOUT_S = 1500       # per deck; a typical unit takes about four minutes
+FLEET_JOB_CEILING_S = 3600  # max_job_seconds in the archived sim fleet reports
+JOB_OVERHEAD_S = 120        # klt's per-job startup allowance
 POLL_S = 5                  # how often a capped submit checks its batch jobs
 JOB_FILES = ("request.json", "report.json", "stdout.json", "stderr.log")
 IMMUNITY_V = 0.60           # 4a bottom
@@ -586,12 +590,18 @@ def generated() -> dict[str, str]:
     return {f"{v}.spice": body(v, 1.2) for v in VARIANTS}
 
 
+def slice_dirs(directory: Path) -> list[Path]:
+    """Numbered slices in submission order, including reserved directories."""
+    parts = (p for p in directory.glob("[0-9]*") if re.fullmatch(r"[0-9]{2,}", p.name) and p.is_dir())
+    return sorted(parts, key=lambda p: int(p.name))
+
+
 def job_dirs(out: Path, group: str) -> list[Path]:
     """A group's job directories, in submission order: the group directory
     itself when a job ran there, then each numbered slice below it."""
     directory = out / group
     whole = [directory] if any((directory / n).is_file() for n in JOB_FILES) else []
-    parts = sorted(p for p in directory.glob("[0-9][0-9]") if (p / "request.json").is_file())
+    parts = [p for p in slice_dirs(directory) if (p / "request.json").is_file()]
     return whole + parts
 
 
@@ -607,37 +617,66 @@ def write_campaign(directory: Path, members: list[Unit]) -> Path:
     return request
 
 
-def slices(members: list[Unit], size: int | None) -> list[list[Unit]]:
-    """Balanced contiguous parts of at most `size` units; one part when unset."""
-    count = 1 if size is None else -(-len(members) // size)
+def batch_unit_limit() -> int:
+    """How many decks can use their full timeout on the requested worker pool."""
+    raw = os.environ.get("KLT_BATCH_MAX_JOB_SECONDS", "").strip() or FLEET_JOB_CEILING_S
+    try:
+        ceiling = float(raw)
+        if not math.isfinite(ceiling) or ceiling <= 0:
+            raise ValueError
+    except ValueError:
+        raise SystemExit("KLT_BATCH_MAX_JOB_SECONDS must be a positive, finite number of seconds") from None
+    ceiling = min(ceiling, FLEET_JOB_CEILING_S)
+    waves = math.floor((ceiling - JOB_OVERHEAD_S) / UNIT_TIMEOUT_S)
+    if waves < 1:
+        raise SystemExit(f"A {UNIT_TIMEOUT_S} s deck plus {JOB_OVERHEAD_S} s startup "
+                         f"exceeds the {ceiling:g} s batch job ceiling")
+    return waves * WORKERS
+
+
+def slices(members: list[Unit], size: int) -> list[list[Unit]]:
+    """Balanced contiguous parts of at most `size` units."""
+    count = (len(members) + size - 1) // size
     return [members[i * len(members) // count:(i + 1) * len(members) // count] for i in range(count)]
 
 
 def submit(out: Path, pattern: str, backend: str = "batch", units_per_job: int | None = None,
            in_flight: int | None = None) -> int:
-    """One `klt sim` deck-list request per group, or per slice of at most
-    `units_per_job` units, so that no batch job outruns the fleet's whole-job
-    ceiling on the two-worker pool it defaults to. Batch jobs are submitted
-    concurrently, at most `in_flight` at a time; local ones run one after
-    another, two units at a time."""
+    """Split batch groups to fit the fleet ceiling on the requested worker pool.
+
+    `units_per_job` can further limit slice size. Small groups keep their
+    whole-group directory unless slicing is explicitly requested. Batch jobs
+    run concurrently, up to `in_flight` at a time when set.
+    """
+    if any(n is not None and n < 1 for n in (units_per_job, in_flight)):
+        print("--units-per-job and --in-flight must be positive integers", file=sys.stderr)
+        return 2
+    size = units_per_job
+    if backend == "batch":
+        limit = batch_unit_limit()
+        size = limit if size is None else min(size, limit)
     wait = os.environ.get("KLT_BATCH_CAPACITY_WAIT_S", "600")
     groups: dict[str, list[Unit]] = {}
     for u in units():
         if re.search(pattern, u.uid):
             groups.setdefault(u.group, []).append(u)
+    if not groups:
+        print(f"No reset-path units match {pattern!r}", file=sys.stderr)
+        return 2
     jobs = []
     for group, members in groups.items():
-        if units_per_job is None:
-            jobs.append((out / group, group, members))
+        directory = out / group
+        if units_per_job is None and directory.exists():
+            raise SystemExit(f"{directory} already exists: use a fresh output directory")
+        if size is None or (units_per_job is None and len(members) <= size):
+            jobs.append((directory, group, members))
             continue
         # Slices are numbered past those of an earlier invocation, so a refused
         # slice is retried beside its own diagnostic and nothing is overwritten.
-        i = 0
-        while (out / group / f"{i:02d}").exists():
-            i += 1
-        for part in slices(members, units_per_job):
-            jobs.append((out / group / f"{i:02d}", f"{group}/{i:02d}", part))
-            i += 1
+        existing = slice_dirs(directory) if units_per_job is not None else []
+        start = int(existing[-1].name) + 1 if existing else 0
+        for i, part in enumerate(slices(members, size), start):
+            jobs.append((directory / f"{i:02d}", f"{group}/{i:02d}", part))
     # Reports and unit directories belong to one invocation. Refuse reuse even
     # when an earlier attempt crashed before writing a report.
     reserved = []
@@ -707,19 +746,17 @@ def main(argv: list[str]) -> int:
         for name, text in generated().items():
             (BENCH / name).write_text(text)
         return 0
-    if argv[:1] == ["submit"] and len(argv) >= 2:
-        options, rest = {}, argv[1:]
-        while len(rest) >= 2 and rest[-2] in ("--units-per-job", "--in-flight"):
-            if not rest[-1].isdigit() or int(rest[-1]) < 1:
-                print(__doc__, file=sys.stderr)
-                return 2
-            options[rest[-2]], rest = int(rest[-1]), rest[:-2]
-        if len(rest) > 2:
-            print(__doc__, file=sys.stderr)
-            return 2
-        return submit(Path(rest[0]).resolve(), rest[1] if len(rest) == 2 else "",
-                      units_per_job=options.get("--units-per-job"),
-                      in_flight=options.get("--in-flight"))
+    if argv[:1] == ["submit"]:
+        parser = argparse.ArgumentParser(prog="run.py submit", allow_abbrev=False)
+        parser.add_argument("out", type=Path, metavar="OUT")
+        parser.add_argument("pattern", nargs="?", default="", metavar="REGEX")
+        parser.add_argument("--units-per-job", type=int, metavar="N",
+                            help="maximum units per slice, subject to the fleet job ceiling")
+        parser.add_argument("--in-flight", type=int, metavar="K",
+                            help="maximum simultaneous batch jobs")
+        args = parser.parse_args(argv[1:])
+        return submit(args.out.resolve(), args.pattern, units_per_job=args.units_per_job,
+                      in_flight=args.in_flight)
     if argv[:1] == ["local"] and len(argv) == 3:
         return submit(Path(argv[1]).resolve(), argv[2], "local")
     if argv[:1] == ["record"] and (len(argv) == 3 or

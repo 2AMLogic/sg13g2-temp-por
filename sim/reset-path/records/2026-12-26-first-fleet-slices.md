@@ -2,7 +2,9 @@
 
 > **PARTIAL RECORD: 58 of 165 units have results.**
 
-First fleet slices of the grid, with the decks as generated before the solver change. The `ss`, `sf` and `res_bcs` corners (27 units) and the `nocap` control at every corner (33 units) ran; every other `full` unit is still open under issue #25. The `nohys` job was refused for fleet capacity, and three more `full` slices (`tt`, `ff`, `fs`) were withdrawn while still waiting for capacity, in both cases `batch_no_capacity`: the fleet's shared vCPU budget had no room. In five units ngspice stopped with "Timestep too small" at `xdut.vsense` on the rising crossing of the 12 V/s ramp: two lost their whole deck and three lost the 1.30 V search endpoint of the bisected rising trip. The record `2026-12-26-gear-fleet-grid` adds `.options method=gear maxord=2` to every deck and re-runs the grid.
+The fleet ran the `ss`, `sf` and `res_bcs` corners (27 `full` units) and all 33 `nocap` controls. In five `full` units, ngspice reported "Timestep too small" at `xdut.vsense` on the rising crossing of the 12 V/s ramp. Two decks failed. Three finished with a missing 1.30 V search endpoint for the bisected rising trip.
+
+The fleet refused the `nohys` job for lack of capacity. Three `full` slices (`tt`, `ff`, `fs`) were withdrawn while waiting. Issue #25 tracks the 107 units without verified results (72 unrun `full`, 33 `nohys` and the two failed decks) and a solver setting that completes the crossing.
 
 - `nohys` submission: batch_no_capacity (6 launch attempts). Diagnostic in `2026-12-26-first-fleet-slices/nohys-stderr.log.gz`.
 

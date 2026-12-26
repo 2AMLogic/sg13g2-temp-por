@@ -608,7 +608,7 @@ def unfinished_lines(unfinished: dict) -> list[str]:
 def job_lines(jobs: dict) -> list[str]:
     """One line per job that returned a report."""
     out = []
-    for label, facts in sorted(jobs.items()):
+    for label, facts in jobs.items():
         ran = f"{facts['job']}, {facts['instance']}" if facts["job"] else "on this host"
         out.append(f"- Job `{label}`: {ran}, pool of {facts['pool']}, {facts['elapsed_s']} s.")
     return out
@@ -626,7 +626,7 @@ def markdown(results: dict, streams: dict, unfinished: dict, backends: dict, rec
     if subset_reason:
         out += [subset_reason, ""]
     if refusals:
-        for job, detail in sorted(refusals.items()):
+        for job, detail in refusals.items():
             out.append(f"- `{job}` submission: {detail['code']} ({detail['attempts']} launch attempts). "
                        f"Diagnostic in `{record_id}/{detail['file']}`.")
         out.append("")
