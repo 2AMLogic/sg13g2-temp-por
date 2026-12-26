@@ -2,7 +2,8 @@
 """Characterization of design/por_reset (issue #25), via `klt sim`.
 
     python3 sim/reset-path/run.py generate            # testbench/ circuit bodies
-    python3 sim/reset-path/run.py submit OUT [REGEX]  # batch job(s), one per group
+    python3 sim/reset-path/run.py submit OUT [REGEX] [--units-per-job N] [--in-flight K]
+                                                      # batch job(s), one per group or slice
     python3 sim/reset-path/run.py local OUT REGEX     # one-point probes, here
     python3 sim/reset-path/run.py record OUT ID [--subset-reason TEXT]
 
@@ -24,6 +25,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 from pathlib import Path
 from textwrap import dedent
 from typing import NamedTuple
@@ -59,6 +61,10 @@ RATE_FAST = 0.12e6          # V/s: W-fast
 HOLD_S = 2e-3               # hold after a ramp or a recovery (section 3)
 PAUSE_S = 100e-6            # 4c pause / hold at 0.4 V
 EDGE_S = 100e-9             # dip edges, 10-90 %
+WORKERS = 8                 # ngspice processes per fleet instance (one per physical core)
+UNIT_TIMEOUT_S = 1500       # per deck; a typical unit takes about four minutes
+POLL_S = 5                  # how often a capped submit checks its batch jobs
+JOB_FILES = ("request.json", "report.json", "stdout.json", "stderr.log")
 IMMUNITY_V = 0.60           # 4a bottom
 REJECT_S = 1e-6             # 4a bottom hold
 FAULT_S = 3e-6              # 4b bottom holds run here
@@ -580,59 +586,118 @@ def generated() -> dict[str, str]:
     return {f"{v}.spice": body(v, 1.2) for v in VARIANTS}
 
 
-def write_campaign(out: Path, group: str, members: list[Unit]) -> Path:
+def job_dirs(out: Path, group: str) -> list[Path]:
+    """A group's job directories, in submission order: the group directory
+    itself when a job ran there, then each numbered slice below it."""
     directory = out / group
+    whole = [directory] if any((directory / n).is_file() for n in JOB_FILES) else []
+    parts = sorted(p for p in directory.glob("[0-9][0-9]") if (p / "request.json").is_file())
+    return whole + parts
+
+
+def write_campaign(directory: Path, members: list[Unit]) -> Path:
     (directory / "decks").mkdir(parents=True, exist_ok=True)
     entries = []
     for u in members:
         (directory / "decks" / f"{u.uid}.spice").write_text(deck(u))
-        entries.append({"id": u.uid, "deck": f"decks/{u.uid}.spice", "timeout_s": 2400})
+        entries.append({"id": u.uid, "deck": f"decks/{u.uid}.spice", "timeout_s": UNIT_TIMEOUT_S})
     request = directory / "request.json"
-    payload = {"models": {"pdk": "ihp-sg13g2"}, "decks": entries}
+    payload = {"models": {"pdk": "ihp-sg13g2"}, "decks": entries, "options": {"max_workers": WORKERS}}
     request.write_text(json.dumps(payload, indent=1) + "\n")
     return request
 
 
-def submit(out: Path, pattern: str, backend: str = "batch") -> int:
-    """One `klt sim` deck-list request per group. Batch groups are submitted
-    concurrently; local ones run one after another, two units at a time."""
+def slices(members: list[Unit], size: int | None) -> list[list[Unit]]:
+    """Balanced contiguous parts of at most `size` units; one part when unset."""
+    count = 1 if size is None else -(-len(members) // size)
+    return [members[i * len(members) // count:(i + 1) * len(members) // count] for i in range(count)]
+
+
+def submit(out: Path, pattern: str, backend: str = "batch", units_per_job: int | None = None,
+           in_flight: int | None = None) -> int:
+    """One `klt sim` deck-list request per group, or per slice of at most
+    `units_per_job` units, so that no batch job outruns the fleet's whole-job
+    ceiling on the two-worker pool it defaults to. Batch jobs are submitted
+    concurrently, at most `in_flight` at a time; local ones run one after
+    another, two units at a time."""
     wait = os.environ.get("KLT_BATCH_CAPACITY_WAIT_S", "600")
     groups: dict[str, list[Unit]] = {}
     for u in units():
         if re.search(pattern, u.uid):
             groups.setdefault(u.group, []).append(u)
+    jobs = []
+    for group, members in groups.items():
+        if units_per_job is None:
+            jobs.append((out / group, group, members))
+            continue
+        # Slices are numbered past those of an earlier invocation, so a refused
+        # slice is retried beside its own diagnostic and nothing is overwritten.
+        i = 0
+        while (out / group / f"{i:02d}").exists():
+            i += 1
+        for part in slices(members, units_per_job):
+            jobs.append((out / group / f"{i:02d}", f"{group}/{i:02d}", part))
+            i += 1
     # Reports and unit directories belong to one invocation. Refuse reuse even
     # when an earlier attempt crashed before writing a report.
     reserved = []
     try:
-        for group in groups:
-            directory = out / group
+        for directory, _, _ in jobs:
             directory.mkdir(parents=True, exist_ok=False)
             reserved.append(directory)
     except FileExistsError as exc:
         for directory in reserved:
             directory.rmdir()
         raise SystemExit(f"{exc.filename} already exists: use a fresh output directory") from exc
-    jobs = []
-    for group, members in groups.items():
-        request = write_campaign(out, group, members)
+
+    def launch(directory: Path, label: str, members: list[Unit]):
+        request = write_campaign(directory, members)
         extra = (["--wait-for-capacity", wait] if backend == "batch"
                  else ["--max-workers", "2"])
         cmd = ["klt", "sim", str(request), "--backend",
                "batch" if backend == "batch" else "local-parallel", *extra,
-               "-o", str(out / group / "artifacts"),
-               "--report-out", str(out / group / "report.json"), "--format", "json"]
+               "-o", str(directory / "artifacts"),
+               "--report-out", str(directory / "report.json"), "--format", "json"]
         # klt prints its progress and a refused launch to stderr: keep both.
-        with open(out / group / "stdout.json", "w") as out_fh, \
-                open(out / group / "stderr.log", "w") as err_fh:
-            jobs.append((group, subprocess.Popen(cmd, stdout=out_fh, stderr=err_fh)))
-        if backend != "batch":
-            jobs[-1][1].wait()
+        with open(directory / "stdout.json", "w") as out_fh, \
+                open(directory / "stderr.log", "w") as err_fh:
+            job = subprocess.Popen(cmd, stdout=out_fh, stderr=err_fh)
+        print(f"{label}: klt sim started ({len(members)} units)", flush=True)
+        return job
+
     status = 0
-    for group, job in jobs:
-        code = job.wait()
-        print(f"{group}: klt exit {code}")
-        status = status or code
+    if backend != "batch" or in_flight is None:
+        # Every batch job in flight at once; local ones one at a time.
+        running = []
+        for directory, label, members in jobs:
+            job = launch(directory, label, members)
+            if backend == "batch":
+                running.append((label, job))
+            else:
+                code = job.wait()
+                print(f"{label}: klt exit {code}", flush=True)
+                status = status or code
+        for label, job in running:
+            code = job.wait()
+            print(f"{label}: klt exit {code}", flush=True)
+            status = status or code
+        return status
+    pending = list(jobs)
+    running = []
+    while pending or running:
+        while pending and len(running) < in_flight:
+            directory, label, members = pending.pop(0)
+            running.append((label, launch(directory, label, members)))
+        while running:
+            time.sleep(POLL_S)
+            for item in running[:]:
+                code = item[1].poll()
+                if code is not None:
+                    running.remove(item)
+                    print(f"{item[0]}: klt exit {code}", flush=True)
+                    status = status or code
+            if running and pending and len(running) < in_flight:
+                break
     return status
 
 
@@ -642,8 +707,19 @@ def main(argv: list[str]) -> int:
         for name, text in generated().items():
             (BENCH / name).write_text(text)
         return 0
-    if argv[:1] == ["submit"] and len(argv) in (2, 3):
-        return submit(Path(argv[1]).resolve(), argv[2] if len(argv) == 3 else "")
+    if argv[:1] == ["submit"] and len(argv) >= 2:
+        options, rest = {}, argv[1:]
+        while len(rest) >= 2 and rest[-2] in ("--units-per-job", "--in-flight"):
+            if not rest[-1].isdigit() or int(rest[-1]) < 1:
+                print(__doc__, file=sys.stderr)
+                return 2
+            options[rest[-2]], rest = int(rest[-1]), rest[:-2]
+        if len(rest) > 2:
+            print(__doc__, file=sys.stderr)
+            return 2
+        return submit(Path(rest[0]).resolve(), rest[1] if len(rest) == 2 else "",
+                      units_per_job=options.get("--units-per-job"),
+                      in_flight=options.get("--in-flight"))
     if argv[:1] == ["local"] and len(argv) == 3:
         return submit(Path(argv[1]).resolve(), argv[2], "local")
     if argv[:1] == ["record"] and (len(argv) == 3 or

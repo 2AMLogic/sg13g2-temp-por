@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -316,7 +317,8 @@ class BenchTests(unittest.TestCase):
             stdout.write_text(stream.replace(marker, "reset_path_complete stale"))
             self.assertEqual(record.collect(out)[0][good], {})
             stdout.write_text(stream)
-            results, streams, unfinished, backends = record.collect(out)
+            results, streams, unfinished, backends, jobs, aborted = record.collect(out)
+            self.assertEqual(aborted, {})
             with mock.patch.object(record, "HERE", out / "archive"), mock.patch("builtins.print"):
                 for reason in (None, "", " \t"):
                     with self.assertRaisesRegex(SystemExit, "--subset-reason"):
@@ -334,7 +336,10 @@ class BenchTests(unittest.TestCase):
         self.assertEqual(results[good], {"vrise": .99, "m_vfall": .9})
         self.assertEqual(results[bad], {})
         self.assertEqual(list(unfinished), [bad.uid])
-        md = record.markdown(results, streams, unfinished, backends, "t")
+        self.assertEqual(jobs, {"full": {"job": None, "instance": None, "pool": None,
+                                         "elapsed_s": None, "state": None}})
+        md = record.markdown(results, streams, unfinished, backends, "t", jobs=jobs)
+        self.assertIn("- Job `full`: on this host, pool of None, None s.", md)
         self.assertIn("PARTIAL RECORD: 1 of 165 units have results", md)
         self.assertIn(f"error (engine_error): 1 unit(s): `{bad.uid}`", md)
 
@@ -363,6 +368,77 @@ class BenchTests(unittest.TestCase):
                 self.assertIn("batch_no_capacity (6 launch attempts)", md)
                 with gzip.open(records / "attempt" / "full-stderr.log.gz", "rt") as saved:
                     self.assertEqual(saved.read(), diagnostic)
+
+    def test_record_reads_a_group_slice_by_slice_and_archives_each_job_once(self):
+        first = run.unit("full", "tt", 27, 1.2)
+        second = run.unit("full", "ss", -40, 1.2)
+        third = run.unit("nocap", "ff", 125, 1.2)
+
+        def transcript(u):
+            marker = next(ln[5:] for ln in run.deck(u).splitlines() if ln.startswith("echo reset_path_complete "))
+            return f"Circuit: * por_reset {u.uid}\nm_vfall = 0.90\n{marker}\n"
+
+        def passed(u):
+            return {"id": u.uid, "deck": f"{u.uid}.spice", "status": "pass",
+                    "deck_sha256": hashlib.sha256(run.deck(u).encode()).hexdigest(),
+                    "stdout": f"{u.uid}/stdout.bin"}
+
+        def failed(u):
+            return {"id": u.uid, "status": "error", "diagnostics": [{"code": "engine_error"}]}
+
+        trouble = ('doAnalyses: TRAN:  Timestep too small; time = 0.0822345, timestep = 2.5e-17: '
+                   'trouble with node "xdut.vsense"')
+
+        fleet = {"remote": {"job_id": "klt-sim-0123456789ab", "instance_type": "m6i.4xlarge",
+                            "elapsed_seconds": 412, "state": "done"}, "max_workers": 8}
+
+        def job(out, name, entries, streams=(), environment=None):
+            directory = out / name
+            (directory / "artifacts").mkdir(parents=True)
+            (directory / "request.json").write_text("{}")
+            for u in streams:
+                path = directory / "artifacts" / u.uid / "stdout.bin"
+                path.parent.mkdir()
+                path.write_text(transcript(u))
+            (directory / "report.json").write_text(json.dumps(
+                {"backend": "batch", "units": entries, "environment": environment or {}}))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            job(out, "full/00", [passed(first), failed(second)], (first, second), fleet)
+            job(out, "full/01", [failed(first), passed(second)], (first, second))
+            (out / "full" / "01" / "artifacts" / second.uid / "stderr.bin").write_text(
+                f"{trouble}\n\ntran simulation(s) aborted\n")
+            job(out, "nocap/00", [failed(third)], (third,))
+            job(out, "nocap/01", [passed(third)], (third,))
+            refused = out / "full" / "02"
+            refused.mkdir()
+            (refused / "request.json").write_text("{}")
+            (refused / "stderr.log").write_text("[batch_no_capacity] batch backend failed: shared vCPU "
+                                                "budget exhausted after 3 launch attempts\n")
+            results, streams, unfinished, backends, jobs, aborted = record.collect(out)
+            # A verified result stands; a unit that failed in one slice is read from its re-run.
+            self.assertEqual(results[first], {"m_vfall": .9})
+            self.assertEqual(results[second], {"m_vfall": .9})
+            self.assertEqual(results[third], {"m_vfall": .9})
+            self.assertEqual(unfinished, {})
+            self.assertEqual(backends, {"full": "batch", "nocap": "batch"})
+            self.assertEqual(aborted, {second.uid: [trouble, "tran simulation(s) aborted"]})
+            self.assertEqual(jobs["full/00"], {"job": "klt-sim-0123456789ab", "instance": "m6i.4xlarge",
+                                               "pool": 8, "elapsed_s": 412, "state": "done"})
+            with mock.patch.object(record, "HERE", out / "archive"), mock.patch("builtins.print"):
+                record.write_record(out, "slices", "First slices of the grid.")
+                bundle = record.HERE / "records" / "slices"
+                md = (record.HERE / "records" / "slices.md").read_text()
+            self.assertIn("- Job `full/00`: klt-sim-0123456789ab, m6i.4xlarge, pool of 8, 412 s.", md)
+            # A unit that passed can still carry an aborted analysis: it is named with ngspice's line.
+            self.assertIn(f"- `{second.uid}`: {trouble} | tran simulation(s) aborted", md)
+            self.assertIn("- Job `full/01`: on this host, pool of None, None s.", md)
+            self.assertIn("- `full/02` submission: batch_no_capacity (3 launch attempts). "
+                          "Diagnostic in `slices/full-02-stderr.log.gz`.", md)
+            self.assertEqual(sorted(p.name for p in bundle.iterdir()),
+                             ["full-00-report.json.gz", "full-01-report.json.gz", "full-02-stderr.log.gz",
+                              "nocap-00-report.json.gz", "nocap-01-report.json.gz", "stdout.json.gz"])
 
     def test_control_interpretation_follows_measurements(self):
         u = run.unit("nocap", "tt", 27, 1.2)
@@ -615,11 +691,71 @@ Rsense vsense vdd 100k
             fake.wait.return_value = 0
             with mock.patch.object(subprocess, "Popen", side_effect=lambda *a, **k: calls.append(a[0]) or fake):
                 self.assertEqual(run.submit(Path(tmp), "^full_tt_27_", "batch"), 0)
+            request = json.loads((Path(tmp) / "full" / "request.json").read_text())
         self.assertEqual(len(calls), 1)
         self.assertEqual(calls[0][1:3], ["sim", str(Path(tmp) / "full" / "request.json")])
         self.assertEqual(calls[0][calls[0].index("--backend") + 1], "batch")
         self.assertEqual(calls[0][calls[0].index("--wait-for-capacity") + 1], "600")
+        self.assertEqual(request["options"], {"max_workers": run.WORKERS})
+        self.assertEqual(request["decks"], [{"id": uid, "deck": f"decks/{uid}.spice",
+                                             "timeout_s": run.UNIT_TIMEOUT_S}
+                                            for uid in ("full_tt_27_108", "full_tt_27_120", "full_tt_27_132")])
 
+    def test_submit_slices_a_group_and_keeps_a_cap_on_jobs_in_flight(self):
+        events = []
+
+        class Job:
+            def __init__(self, name):
+                self.name, self.polls = name, 0
+
+            def poll(self):
+                self.polls += 1
+                if self.polls > 1:
+                    events.append(("exit", self.name))
+                    return 0
+                return None
+
+        calls = []
+
+        def popen(cmd, **kwargs):
+            name = Path(cmd[2]).parent.name
+            calls.append(cmd)
+            events.append(("start", name))
+            return Job(name)
+
+        wanted = [u.uid for u in run.units() if u.uid.startswith(("full_tt_", "full_ss_", "full_ff_"))]
+        self.assertEqual(len(wanted), 27)
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            with mock.patch.object(subprocess, "Popen", side_effect=popen), \
+                    mock.patch.object(time, "sleep", side_effect=lambda s: events.append("poll")):
+                self.assertEqual(run.submit(out, "^full_(tt|ss|ff)_", "batch", units_per_job=9, in_flight=2), 0)
+            # Two jobs run at a time: nothing starts before one of them has exited.
+            steps = [e for e in events if e != "poll"]
+            self.assertEqual(steps, [("start", "00"), ("start", "01"), ("exit", "00"), ("exit", "01"),
+                                     ("start", "02"), ("exit", "02")])
+            names = [Path(cmd[2]).parent.relative_to(out).as_posix() for cmd in calls]
+            self.assertEqual(names, ["full/00", "full/01", "full/02"])
+            for cmd in calls:
+                self.assertEqual(cmd[cmd.index("--backend") + 1], "batch")
+                self.assertEqual(cmd[cmd.index("--wait-for-capacity") + 1], "600")
+                self.assertEqual(cmd[cmd.index("-o") + 1], str(Path(cmd[2]).parent / "artifacts"))
+                self.assertEqual(cmd[cmd.index("--report-out") + 1], str(Path(cmd[2]).parent / "report.json"))
+            requests = [json.loads(Path(cmd[2]).read_text()) for cmd in calls]
+            self.assertEqual([[e["id"] for e in r["decks"]] for r in requests],
+                             [wanted[:9], wanted[9:18], wanted[18:]])
+            self.assertTrue(all(r["options"] == {"max_workers": run.WORKERS} for r in requests))
+            # An unsplit group keeps its own directory and is never reused.
+            with mock.patch.object(subprocess, "Popen", side_effect=AssertionError("no launch")):
+                with self.assertRaisesRegex(SystemExit, "already exists"):
+                    run.submit(out, "^full_tt_27_")
+            # A retry appends its slice beside the earlier ones.
+            with mock.patch.object(subprocess, "Popen", side_effect=popen), \
+                    mock.patch.object(time, "sleep"):
+                self.assertEqual(run.submit(out, "^full_tt_27_108$", "batch", units_per_job=9, in_flight=1), 0)
+            self.assertEqual(Path(calls[-1][2]).parent.relative_to(out).as_posix(), "full/03")
+            self.assertEqual([e["id"] for e in json.loads(Path(calls[-1][2]).read_text())["decks"]],
+                             ["full_tt_27_108"])
 
 if __name__ == "__main__":
     unittest.main()
