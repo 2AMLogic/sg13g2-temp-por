@@ -24,7 +24,7 @@ quoted below is a hand estimate at `tt`, 27 °C, 1.2 V unless a record is cited.
 - **Comparator.** NMOS pair `NL`/`NR` (10 µm / 2 µm) with `vsense` on the
   diode side and `vref` on the output side `oa`, PMOS mirror load `P1`/`P2`
   (10 µm / 1 µm), NMOS tail `NT` (4 µm / 2 µm) mirrored from the diode `NB`
-  (2 µm / 2 µm) with `RBIAS` (1.3 MΩ) to `vdd`. `oa` high means `vsense > vref`
+  (2 µm / 2 µm) with `RBIAS` (670 kΩ) to `vdd`. `oa` high means `vsense > vref`
   (released). Two CMOS inverters (`IANA`/`IAPA`, `IANB`/`IAPB`, 1 µm / 3 µm on
   0.5 µm) buffer `oa` to `cmp` (high = released) so the filter does not load
   the gain node.
@@ -116,15 +116,15 @@ loaded one.
 
 ## Supply current
 
-About 2.9 µA released at 1.2 V: divider 1.0 µA, tail 1.0 µA, bias branch
-0.5 µA, `RPD` 0.33 µA. Asserted, the divider takes 1.5 µA. Against the
+About 4.6 µA released at 1.2 V: divider 1.0 µA, tail 2.2 µA, bias branch
+1.1 µA, `RPD` 0.33 µA. Asserted, the divider takes 1.5 µA. Against the
 proposed 10 µA combined, the #24 reference's 6.5 µA leaves no room; the
 first saving is the divider (a 0.4 µA divider costs 2.5× the resistor area).
 
 ## Area (not laid out)
 
 Resistor bodies about 10,200 µm² (divider 4.5 mm of 1 µm `rppd`, `RPD` 6.4 mm
-of 0.5 µm), the MIM 3,400 µm², MOS about 1,500 µm²: near 15,000 µm² before
+and `RBIAS` 1.3 mm of 0.5 µm), the MIM 3,400 µm², MOS about 1,500 µm²: near 15,000 µm² before
 spacing, about 38 % of the proposed 0.04 mm² for the whole macro.
 
 ## Known limits of this cut
@@ -143,3 +143,22 @@ spacing, about 38 % of the proposed 0.04 mm² for the whole macro.
 - The divider resistors are 1 µm wide, below the 2 µm the process
   specification recommends for precision resistors (DR-0001 §5b), to keep
   this cut's area down.
+
+## What the first record shows (2026-12-26)
+
+`sim/reset-path/records/2026-12-26-partial-nocap-on-fleet.md`: the batch fleet
+admitted one of the three jobs. The 33 `nocap` units (every corner, 1.20 V)
+ran; `full` and `nohys` were refused (`batch_no_capacity`, 8 launch attempts
+each) and were not run locally.
+
+**The comparator did not assert.** In all 33 units `cmp` stayed within 15 mV
+of `VDD` through the 1 µs dip to 0.60 V, the 3 µs faults and the 0.4 V step,
+so `RST_N` followed `VDD` up and down. The deglitch capacitor's absence
+changed nothing because nothing asked for an assertion. The trips were not
+measured (the bisection sits in the refused `full` group). The cause was not
+resolved in this step: a diagnostic deck (node voltages at 1.2, 0.85, 0.60 and
+0.40 V) was submitted and waited for a fleet slot. Until it is found, every
+estimate above that assumes the comparator flips — the trips, the filter
+timing, the output at 0.4 V — is unconfirmed, and the bench itself is the
+only part shown to work (it ran, measured, and reported the non-assertion
+at every point).

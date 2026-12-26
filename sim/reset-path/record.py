@@ -332,7 +332,7 @@ def markdown(results: dict, streams: dict, unfinished: dict, backends: dict, rec
     refusals = REFUSALS or {}
     if refusals:
         out += ["> **NOT RUN ON THE FLEET.** `klt sim --backend batch --wait-for-capacity` "
-                "was refused for every group: "
+                "was refused for the groups without a report: "
                 + "; ".join(f"`{g}`: `{d['code']}` after {d['attempts']} launch attempt(s)"
                             for g, d in refusals.items())
                 + ". Under the dispatch-host rules the grid was not run locally (the host is "
@@ -399,6 +399,21 @@ def markdown(results: dict, streams: dict, unfinished: dict, backends: dict, rec
             f"{RESOLUTION_V * 1e3:g} mV resolution. Both use the trips measurement as the "
             "`full` variant; `nocap` sets its 4b bottom at the nominal 0.85 V.", ""]
     out += control_rows(results)
+    stayed = [u for u, v in results.items()
+              if u.variant == "nocap" and v.get("m_4a_cmp") is not None
+              and v["m_4a_cmp"] > 0.9 * run.IMMUNITY_V]
+    dipped = [u for u, v in results.items() if u.variant == "nocap" and v.get("m_4a_cmp") is not None]
+    if dipped:
+        out += ["", f"**What the `nocap` units show.** In {len(stayed)} of {len(dipped)} the comparator "
+                "output `cmp` stayed above 0.9 x 0.60 V through the 1 us dip, so the comparator did not "
+                "decide \"assert\" when VDD fell below the designed trip. With no assertion request, "
+                "the filter's absence changes nothing: the control's \"no false assertion\" is not a "
+                "rejection result. The 3 us faults and the 0.4 V step in the same decks show the same "
+                "thing: `RST_N` followed VDD. **The first-cut comparator does not assert on a falling "
+                "supply in this run; the cause was not resolved in this step** (no further fleet slot "
+                "for the diagnostic deck, and the shared host simulated this circuit at seconds per "
+                "time point). Every estimate in `design/por_reset-sizing.md` that depends on the "
+                "comparator asserting is unconfirmed."]
     out += unfinished_lines(unfinished)
     out += ["", "No unit is graded against a ratified bound. Raw per-unit ngspice output is in "
             f"`{record_id}/stdout.json.gz` and the `klt sim` reports (deck hashes, job ids) "
