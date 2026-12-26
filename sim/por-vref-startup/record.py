@@ -74,9 +74,11 @@ class Campaign:
 
     def __init__(self, runs, failed_stderr: dict | None = None, later_stdout: dict | None = None):
         """``failed_stderr`` maps attempt (as text) -> unit id -> stderr; by
-        default each run's own ``stderr`` reader supplies it. ``later_stdout``
-        maps attempt -> unit id -> stdout of a pass after the attempt the unit
-        is read from; by default each run's own ``stdout`` reader supplies it."""
+        default each run's own ``stderr`` reader supplies it, and a failed
+        attempt that also supplies the selected result is read once.
+        ``later_stdout`` maps attempt -> unit id -> stdout of a pass after the
+        attempt the unit is read from; by default each run's own ``stdout``
+        reader supplies it."""
         self.runs: list[tuple[int, dict]] = []
         self.report_bytes: dict[int, bytes] = {}
         self.entries: dict[str, dict] = {}
@@ -113,13 +115,17 @@ class Campaign:
                 # A pass with the schematic model replaces a Q3 model-variant pass.
                 replaces = (passed and chosen and run.SOLVERS[self.attempts[uid]][1]
                             and not run.SOLVERS[attempt][1])
+                captured = None
                 if not passed:
-                    text = (stderr(uid) if failed_stderr is None
+                    live = failed_stderr is None
+                    text = (stderr(uid) if live
                             else failed_stderr.get(str(attempt), {}).get(uid, ""))
                     later = self.later_failures if chosen else self.failures
                     later.setdefault(uid, {})[attempt] = (entry, text)
                     if chosen:
                         continue
+                    if live:
+                        captured = text
                 elif chosen and not replaces:
                     # A unit with a result, measured again: the first result stands.
                     if not run.SOLVERS[attempt][1] and uid in grid and uid not in self.later_attempts:
@@ -130,7 +136,8 @@ class Campaign:
                         self.later[uid] = parse(stream, names[tuple(grid[uid][:2])])
                     continue
                 self.entries[uid], self.attempts[uid] = entry, attempt
-                self.streams[uid], self.errors[uid] = stdout(uid), stderr(uid)
+                self.streams[uid], self.errors[uid] = stdout(uid), (
+                    stderr(uid) if captured is None else captured)
         self.unfinished = {uid: e for uid, e in self.entries.items() if e.get("status") != "pass"}
         self.measured: dict[str, dict] = {}
         self.model_variants: set[str] = set()

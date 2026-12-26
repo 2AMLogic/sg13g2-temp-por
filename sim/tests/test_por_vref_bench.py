@@ -593,23 +593,68 @@ class BenchTests(unittest.TestCase):
         self.assertEqual(md.count("cause unverified"), 13)
 
     def test_each_failed_attempt_keeps_its_diagnostic_through_the_bundle(self):
-        uid = "full_slow100ms_ff_m40_108"
-        lines = {n: f"Timestep too small; time = 0.0{n + 1}, trouble with xq{3 - n}" for n in range(2)}
+        passed, stuck, silent = ("full_slow100ms_ff_m40_108", "full_slow100ms_ff_m40_120",
+                                 "full_slow100ms_ff_m40_132")
+        lines = [f"Timestep too small; time = 0.0{n + 1}, trouble with xq{3 - n}" for n in range(3)]
+        passing = "Warning: the attempt that passed left this line"
+        status = {passed: ("error", "pass"), stuck: ("error",) * 3, silent: ("error",) * 3}
+        stderr = {passed: (lines[0], passing), stuck: lines, silent: ("",) * 3}
+        reads: list[tuple[Path, str]] = []
+        read_text = record.read_text
+
+        def read_once(directory, uid, name):
+            """Count each ``stderr.bin`` read; a second read of one file returns
+            another string, as a file rewritten between reads would."""
+            if name != "stderr.bin":
+                return read_text(directory, uid, name)
+            first = (directory, uid) not in reads
+            reads.append((directory, uid))
+            return read_text(directory, uid, name) if first else "read again"
+
+        def diagnostics(failures):
+            return {uid: {n: text for n, (_, text) in by.items()} for uid, by in failures.items()}
+
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp)
             for n, directory in enumerate((out, out / "retry1", out / "retry2")):
-                (directory / "artifacts" / uid).mkdir(parents=True)
+                ran = [uid for uid in status if n < len(status[uid])]
+                (directory / "artifacts").mkdir(parents=True)
                 (directory / "report.json").write_text(json.dumps({"units": [
-                    unit_entry(uid, "pass" if n == 2 else "error", n)]}))
-                (directory / "artifacts" / uid / "stdout.bin").write_text("vref_end = 0.49\n")
-                (directory / "artifacts" / uid / "stderr.bin").write_text(lines.get(n, ""))
-            with mock.patch.object(record, "HERE", out):
+                    unit_entry(uid, status[uid][n], n) for uid in ran]}))
+                for uid in ran:
+                    (directory / "artifacts" / uid).mkdir()
+                    (directory / "artifacts" / uid / "stdout.bin").write_text("vref_end = 0.49\n")
+                    if stderr[uid][n]:
+                        (directory / "artifacts" / uid / "stderr.bin").write_text(stderr[uid][n])
+            with mock.patch.object(record, "HERE", out), \
+                    mock.patch.object(record, "read_text", read_once):
                 run.main(["record", tmp, "attempts"])
                 replayed = record.Campaign.of_record("attempts")
                 md = (out / "records" / "attempts.md").read_text()
-                self.assertEqual(record.markdown(replayed, "attempts"), md)
-        for n, line in lines.items():
+        self.assertEqual(len(reads), 8)
+        self.assertEqual({uid: replayed.errors[uid] for uid in status},
+                         {passed: passing, stuck: lines[2], silent: ""})
+        self.assertEqual(diagnostics(replayed.failures),
+                         {passed: {0: lines[0]}, stuck: dict(enumerate(lines)),
+                          silent: dict.fromkeys(range(3), "")})
+        self.assertEqual(replayed.attempts, {passed: 1, stuck: 2, silent: 2})
+        self.assertEqual(sorted(replayed.unfinished), [stuck, silent])
+        self.assertEqual(record.markdown(replayed, "attempts"), md)
+        self.assertNotIn("read again", md)
+        for n, line in enumerate(lines[:2]):
             self.assertIn(f"attempt {n}, schematic Q3 model: {line}", md)
+
+    def test_replay_keeps_the_selected_and_failed_stderr_maps_apart(self):
+        uid = "full_slow100ms_ff_m40_120"
+        reports = [[unit_entry(uid, "error", n)] for n in range(2)]
+        campaign = record.Campaign(
+            ((n, json.dumps({"units": units}).encode(), lambda _: "", lambda _: "selected")
+             for n, units in enumerate(reports)),
+            failed_stderr={"0": {uid: "failed at 0"}, "1": {uid: "failed at 1"}})
+        self.assertEqual(campaign.errors[uid], "selected")
+        self.assertEqual({n: text for n, (_, text) in campaign.failures[uid].items()},
+                         {0: "failed at 0", 1: "failed at 1"})
+        self.assertEqual(campaign.attempts, {uid: 1})
 
     def test_missing_dc_reference_leaves_startup_undetermined(self):
         results = {key: {} for key in run.plan()}
