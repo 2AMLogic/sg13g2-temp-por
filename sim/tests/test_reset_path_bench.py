@@ -222,6 +222,12 @@ class BenchTests(unittest.TestCase):
                 "vb = 0.8487600000\n")
         self.assertEqual(record.parse(text), {"m_vfall": 0.89876, "vb": 0.84876})
 
+    def test_parse_keeps_a_plain_and_a_prefixed_name_apart(self):
+        # The decks print bare names beside `m_` ones: nothing is stripped or merged.
+        text = ("vrise = 9.841796875000e-01\nm_vrise = 9.800000000000e-01 at= 8.2e-02\n"
+                "vrise = 9.900000000000e-01\n")
+        self.assertEqual(list(record.parse(text).items()), [("vrise", 0.99), ("m_vrise", 0.98)])
+
     def test_inverters_and_switch_follow_sg13g2_pin_order(self):
         parts = {f[0]: f[1:5] for ln in run.NETLIST.read_text().splitlines()
                  if (f := ln.split()) and f[0].startswith("X")}

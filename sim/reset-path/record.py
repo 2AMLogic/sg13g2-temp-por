@@ -18,11 +18,11 @@ import re
 from pathlib import Path
 
 import run
+from harness.measurements import read_measurements as parse
 
 HERE = Path(__file__).resolve().parent
 LISTED = 12
 
-MEAS_RE = re.compile(r"^(\w+)\s*=\s*([-+]?[0-9.]+(?:[eE][-+]?[0-9]+)?)(?:\s|$)")
 #: Proposed targets the tables are read against (spec rows 2 to 4).
 RISE_MIN, RISE_MAX = 0.92, 1.06
 HYS_MIN, HYS_MAX = 0.05, 0.15
@@ -35,16 +35,6 @@ RELEASE_STEPS = {"rel2": ("m_dip2_step",), "rel3": ("m_dip3_step",),
                  "rel4": ("m_4c_hold_step", "m_rel4_step")}
 #: The falling decision is interpolated on the sweep's 10 µs time step.
 FALL_STEP_V = run.QS_RATE * 10e-6
-
-
-def parse(text: str) -> dict:
-    """Measurement name -> value from one unit's ngspice stdout."""
-    found = {}
-    for line in text.splitlines():
-        match = MEAS_RE.match(line)
-        if match:
-            found[match.group(1)] = float(match.group(2))
-    return found
 
 
 def job_label(out_dir: Path, directory: Path) -> str:
