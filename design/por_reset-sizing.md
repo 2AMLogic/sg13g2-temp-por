@@ -276,7 +276,8 @@ and `wcs` and all 33 `nohys` controls, which completes the 165-unit grid:
 every unit now has a verified result in a committed record. Every number
 below is from that record. Its decks predate issue #53's change: the 12 V/s
 return from 0.4 V is traced at 198 ns and counts no 4d pass, so that
-coverage stays open at every point but TT, 27 °C and 1.20 V.
+coverage stays open at every point but TT, 27 °C and 1.20 V and the six
+units at the end of this section.
 
 - **The HBT corners are the TT corner.** `hbt_bcs` and `hbt_wcs` reproduce
   every TT measurement to the printed digit. The netlist has no bipolar
@@ -338,6 +339,17 @@ coverage stays open at every point but TT, 27 °C and 1.20 V.
 - **Solver**: at −40 °C in `wcs`, "Timestep too small" at `xdut.vsense`
   stopped 5 and 6 analyses; every one completed at `reltol=1.2e-3`, as did
   the one in `wcs` at 27 °C and 1.08 V.
+
+**The 12 V/s return at 10 ns in `bcs` and `wcs` at 1.20 V**
+([record](../sim/reset-path/records/2026-12-26-fine-return-bcs-wcs.md)).
+Six units on the decks of issue #53, about 30 minutes each on the fleet: the
+largest step over the return window is 9.901 ns and each crossing has its own
+10.7 µV bracket. The pin leaves valid low 1.46 to 2.38 µs after the crossing
+in `bcs` at −40 °C, 1.87 to 2.78 µs at 27 °C, and 3.00 to 4.24 µs in `wcs` at
+every temperature: within both 4d limits. In `bcs` at 125 °C it leaves at
+1.31 to 2.22 µs but reads 0.598 V, half-rail, 2 ms after the return, so the
+release does not hold: outside. Every measurement before the return equals
+the earlier record of the same unit.
 
 ## What the first record shows (2026-12-26)
 
