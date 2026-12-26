@@ -1,9 +1,13 @@
 """The committed temp-core benches stay in step with the netlist and generator."""
 
+import contextlib
 import importlib.util
+import io
 import sys
+import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 SIM = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(SIM))
@@ -26,6 +30,18 @@ if _saved is None:
     del sys.modules["run"]
 else:
     sys.modules["run"] = _saved
+
+
+def _place(out: Path, u, data) -> None:
+    """Write one unit's ngspice stdout under ``out``; None leaves it missing."""
+    if data is not None:
+        path = out / u.group / "artifacts" / u.uid / "stdout.bin"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+
+
+def _stdout(to: float, value: float = 0.6) -> bytes:
+    return f"m_ptat  =  {value} from=  1.0e-03 to=  {to:.10e}\n".encode()
 
 
 class BenchTests(unittest.TestCase):
@@ -90,6 +106,73 @@ class BenchTests(unittest.TestCase):
         self.assertAlmostEqual(record.settle_us(v), 30.0)
         v[f"cyc{run.SETTLE_CYCLES - 1}"] = 0.5
         self.assertIsNone(record.settle_us(v))
+
+    def _retry(self, out: Path, units, submit, find_stdout) -> tuple[int, str]:
+        """(exit code, last line) of run.retry with its inputs and reader replaced."""
+        printed = io.StringIO()
+        with mock.patch.dict(sys.modules, {"record": record}), \
+             mock.patch.object(run, "units", return_value=units), \
+             mock.patch.object(run, "submit", submit), \
+             mock.patch.object(record, "find_stdout", find_stdout), \
+             contextlib.redirect_stdout(printed):
+            code = run.retry(out)
+        return code, printed.getvalue().strip()
+
+    def test_retry_reads_each_stdout_once_and_reruns_what_did_not_finish(self):
+        units = [run.Unit(uid, "fast10us", "full", "fast10us", "tt", 27, 1.2)
+                 for uid in ("missing", "empty", "complete", "truncated", "malformed", "error")]
+        by = {u.uid: u for u in units}
+        end = run.stop_time("fast10us", 1.2)
+        first = {"missing": None, "empty": b"", "complete": _stdout(end),
+                 "truncated": _stdout(end / 2, 0.0),
+                 "malformed": b"\xff\xfe m_ptat = \xff garbage\x00\n",
+                 "error": b"Error: there aren't any circuits.\n"}
+        unfinished = {"truncated", "malformed", "error"}
+        submitted, reads = [], []
+        real = record.find_stdout
+
+        def submit(directory, pattern, backend, attempt, only):
+            submitted.append((directory.name, backend, attempt, set(only)))
+            for uid in only:
+                _place(directory, by[uid], _stdout(end))
+            return 0
+
+        def counting(out_dir, u):
+            reads.append((out_dir, u.uid))
+            return real(out_dir, u)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            for uid, data in first.items():
+                _place(out, by[uid], data)
+            code, printed = self._retry(out, units, submit, counting)
+        self.assertEqual((code, printed), (0, "still not finished: none"))
+        self.assertEqual([uid for d, uid in reads if d == out], list(first))
+        self.assertEqual(submitted, [("retry1", "local", 1, unfinished)])
+
+    def test_retry_judges_one_read_of_a_stdout_that_changes(self):
+        u = run.Unit("changing", "fast10us", "full", "fast10us", "tt", 27, 1.2)
+        end = run.stop_time(u.wave, u.vdd)
+        done, cut = _stdout(end), _stdout(end / 2, 0.0)
+        for first, second, rerun in ((cut, done, True), (done, cut, False), (b"", cut, False)):
+            with self.subTest(first=first, second=second, rerun=rerun):
+                tmp = tempfile.TemporaryDirectory()
+                self.addCleanup(tmp.cleanup)
+                out = Path(tmp.name)
+                served, reads, submitted = [first, second], [], []
+
+                def submit(directory, pattern, backend, attempt, only):
+                    submitted.append(set(only))
+                    return 0
+
+                def changing(out_dir, unit):
+                    reads.append(out_dir)
+                    return served.pop(0) if out_dir == out and served else b""
+
+                code, _ = self._retry(out, [u], submit, changing)
+                self.assertEqual(code, 0)
+                self.assertEqual([d for d in reads if d == out], [out])
+                self.assertEqual(set().union(*submitted), {"changing"} if rerun else set())
 
 
 if __name__ == "__main__":
