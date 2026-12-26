@@ -53,9 +53,12 @@ record) has no bisected rising trip: no rung of the ladder completed its
 `full_ff_125_120`, `full_ff_125_132` and `full_bcs_125_120` have no falling
 decision, because the comparator crossed half-rail 6, 10, 6 and 4 times on
 the downward sweep instead of once, so their paired hysteresis and the faults
-and releases that need the falling decision are `n/a`. The 12 V/s return from
-0.4 V is traced at a largest step of 198.020 ns in every unit, coarser than
-the 10 ns of section 3, and stays under issue #53.
+and releases that need the falling decision are `n/a`. The 12 V/s return from 0.4 V is traced at a
+largest step of 198.020 ns in every unit, coarser than the 10 ns of section 3,
+so its 4d result counts no pass here. Issue #53 resolved that return at TT,
+27 °C and 1.20 V only ([record](2026-12-26-fine-return-tt.md)); the decks this
+record ran predate it, and the fine return at every other point stays open
+under issue #25.
 
 ## Measurement criteria
 

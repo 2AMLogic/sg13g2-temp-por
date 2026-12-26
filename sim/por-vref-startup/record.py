@@ -10,6 +10,7 @@ differ on the units that have results in both.
 
 from __future__ import annotations
 
+import functools
 import gzip
 import hashlib
 import json
@@ -17,22 +18,14 @@ import re
 from pathlib import Path
 
 import run
+from harness.measurements import read_measurements
 
 HERE = Path(__file__).resolve().parent
 
-MEAS_RE = re.compile(r"^(\w+)\s*=\s*([-+]?[0-9.]+(?:[eE][-+]?[0-9]+)?)(?:\s|$)")
 ABORT_RE = re.compile(r"timestep too small|singular matrix|could not converge|no convergence",
                       re.IGNORECASE)
 
-
-def parse(text: str, names: set[str] | None = None) -> dict:
-    """Measurement name -> value from one unit's ngspice stdout."""
-    found = {}
-    for line in text.splitlines():
-        match = MEAS_RE.match(line)
-        if match and (names is None or match[1] in names):
-            found[match.group(1)] = float(match.group(2))
-    return found
+parse = functools.partial(read_measurements, prefix="")
 
 
 def measurement_names(variant: str, kind: str) -> set[str]:

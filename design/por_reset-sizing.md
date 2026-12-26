@@ -173,13 +173,23 @@ stayed below 0.48 mV during both 0.4 V holds, but the step from release to
 Release timing after the two 100 ns returns is unresolved: neither has a
 rising-trip bracket at its own rate, and bounded by the recovery edge the
 pin left valid low 0.931–1.076 µs and 0.889–1.034 µs after the crossing,
-both straddling the 1 µs minimum. The 12 V/s return from 0.4 V is traced with a largest
-step of 198.020 ns, coarser than the 10 ns that section 3 requires, so its
-coverage is outstanding under issue #25 and it counts no pass. The sampled
-trace showed the pin high by 1 ms at or above 1.06 V. All three units
-completed within the 2,400 s deck timeout. The other PVT points are in the
-fleet records below.
+both straddling the 1 µs minimum. The sampled trace showed the pin high by
+1 ms at or above 1.06 V. The other PVT points are in the fleet records below.
 [Typical-point record and raw results](../sim/reset-path/records/2026-12-26-shared-crossing-tt.md).
+
+The 12 V/s return from 0.4 V is resolved since issue #53
+([record](../sim/reset-path/records/2026-12-26-fine-return-tt.md)). The dip
+transient traces its whole window at the section 3 limit: the largest step
+from the start of the return to 100 ns after it ends is 9.901 ns, at 6.76
+million points per unit. The crossing has its own bracket, 0.978764 to
+0.978775 V (10.7 µV, 0.89 µs at 12 V/s), found by replaying the dips through
+the 0.4 V hold and then rising at 12 V/s to a search level through sixteen
+halvings; the cold 12 V/s ramp and the paused 100 µs startup land on the same
+levels, as does the search at a 10 µs or 40 µs time step. The pin left valid
+low 1.850 to 2.760 µs after the crossing and reached half-rail 1.874 to
+2.784 µs after it, at 0.9788 V: within both 4d limits. A unit now runs for
+about 43 minutes on a loaded dispatch worker, so the deck timeout is 3300 s.
+The other PVT points remain open under issue #25.
 
 Replay all three variants at this point with a fresh output directory:
 
@@ -264,7 +274,9 @@ delay range.
 holds the 63 `full` units at `tt`, `ff`, `fs`, `hbt_bcs`, `hbt_wcs`, `bcs`
 and `wcs` and all 33 `nohys` controls, which completes the 165-unit grid:
 every unit now has a verified result in a committed record. Every number
-below is from that record.
+below is from that record. Its decks predate issue #53's change: the 12 V/s
+return from 0.4 V is traced at 198 ns and counts no 4d pass, so that
+coverage stays open at every point but TT, 27 °C and 1.20 V.
 
 - **The HBT corners are the TT corner.** `hbt_bcs` and `hbt_wcs` reproduce
   every TT measurement to the printed digit. The netlist has no bipolar

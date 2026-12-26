@@ -29,6 +29,10 @@ HYS_MIN, HYS_MAX = 0.05, 0.15
 RESOLUTION_V = 0.005
 FAULT_RECOVERIES = {"4b60": "rel2", "4bod": "rel3", "4c": "rel4"}
 RELEASE_WINDOWS = {"rel2": "dip2", "rel3": "dip3", "rel4": "rel4"}
+#: The measured steps a release pass needs. The fourth dip window is measured in
+#: two halves (run.dip_windows), and both must meet the section 3 bound.
+RELEASE_STEPS = {"rel2": ("m_dip2_step",), "rel3": ("m_dip3_step",),
+                 "rel4": ("m_4c_hold_step", "m_rel4_step")}
 #: The falling decision is interpolated on the sweep's 10 µs time step.
 FALL_STEP_V = run.QS_RATE * 10e-6
 
@@ -312,9 +316,9 @@ def release_score(v, vc, tag):
         return False
     if leaving and leaving[0] >= run.T_REL_MIN_S and high and high[1] <= run.T_REL_MAX_S and final >= 0 \
             and rail and rail[0] >= RISE_MIN:
-        # Section 3's step bound. The slow return is traced more coarsely,
-        # so it can show a miss above but cannot qualify a pass.
-        if tag in RELEASE_WINDOWS and not resolved(v, f"m_{RELEASE_WINDOWS[tag]}_step"):
+        # Section 3's step bound. An edge traced above the limit can show a
+        # miss above but cannot qualify a pass.
+        if not all(resolved(v, key) for key in RELEASE_STEPS.get(tag, ())):
             return None
         if vc >= RISE_MAX and by_deadline is None:
             return None
@@ -480,11 +484,18 @@ def summary(results):
 RELEASES = (("ramp", "12 V/s startup"), ("rel2", "return from 0.60 V"),
             ("rel3", "return from trip − 50 mV"), ("rel4", "12 V/s recovery from 0.4 V"),
             ("cold1", "100 µs paused startup"), ("cold2", "10 µs paused startup"))
+#: The bench whose deck measures each release edge (run.VARIANTS).
+RELEASE_BENCHES = {"ramp": "trips", "rel2": "dips", "rel3": "dips", "rel4": "dips",
+                   "cold1": "cold", "cold2": "cold"}
 
 
 def trip_bracket(v, key):
     lo, hi = v.get(f"{key}_lo"), v.get(f"{key}_hi")
-    return "n/a" if lo is None or hi is None else f"{fmt(lo, digits=5)} to {fmt(hi, digits=5)}"
+    if lo is None or hi is None:
+        return "n/a"
+    # A sub-100 µV bracket (the sixteen-halving search) is shown at 0.1 µV.
+    digits = 5 if hi - lo >= 1e-4 else 7
+    return f"{fmt(lo, digits=digits)} to {fmt(hi, digits=digits)}"
 
 
 def measurement_tables(results):
@@ -558,9 +569,9 @@ def measurement_tables(results):
             "VDD at half-rail (V) | First high by 1 ms at or above 1.06 V | Within release targets |",
             "|---|---|---|---|---|---|---|---|"]
     for u, v in ran:
-        if u.variant != "full":
-            continue
         for tag, name in RELEASES:
+            if RELEASE_BENCHES[tag] not in run.VARIANTS[u.variant]:
+                continue
             bounds = release_bounds(v, u.vdd, tag)
             intervals = (None, None) if bounds is None else bounds[:2]
             times = ["n/a" if i is None else f"{fmt(i[0], 1e6)} to {fmt(i[1], 1e6)}" for i in intervals]
@@ -682,17 +693,20 @@ def markdown(results: dict, streams: dict, unfinished: dict, backends: dict, rec
         "from the 4b deadline to the end of the 100 µs step hold. The step must also stay at "
         "or below 0.20 V from its first assertion to the recovery. Each 0.4 V hold counts "
         f"within only with a largest time step of at most {run.FINE_S*1e9:g} ns. The fourth dip uses "
-        "that limit from 100 ns before the fall to the end of the hold. Its smooth 12 V/s return "
-        f"is traced at {run.SLOW_RETURN_S*1e9:g} ns, coarser than the section 3 limit of {run.FINE_S*1e9:g} ns. "
-        "Section 3 coverage of the slow return is outstanding under issue #25: its 4d result is "
-        "never counted within. Observed misses count, and excursions shorter than the step can "
-        "go undetected.",
+        "that limit from 100 ns before the fall to 100 ns after its 12 V/s return ends, "
+        "the whole dip window of section 3. Observed misses count, and excursions shorter "
+        "than the step can go undetected.",
         "- The no-pull-up bench counts both the startup and the recovery: within if the pin "
         "is half-rail or more 1 ms after the supply edge starts, outside if it is below "
         "half-rail 1 ms after the edge ends.",
         "- 4d requires leaving valid low at least 1 µs after the rising crossing and reaching "
         "half-rail within 1 ms. The paused startups each have a separate bracket at their "
-        "own ramp rate and pause. Dip recoveries lack a matching bracket, so the start and "
+        "own ramp rate and pause. The 12 V/s return from 0.4 V is bracketed on its own rail "
+        "history: each trial replays the dips through the 0.4 V hold and then rises at 12 V/s "
+        f"to the search level, through {run.REL4_BISECT_ITERS} halvings "
+        f"({(run.BISECT_HI_V - run.BISECT_LO_V) / 2 ** run.REL4_BISECT_ITERS * 1e6:.1f} µV, "
+        f"{(run.BISECT_HI_V - run.BISECT_LO_V) / 2 ** run.REL4_BISECT_ITERS / run.QS_RATE * 1e6:.2f} µs "
+        "at 12 V/s). The fast dip recoveries lack a matching bracket, so the start and "
         "end of the recovery edge bound their crossing. A timing interval that straddles a "
         "boundary is inconclusive. Both events share one crossing, so a pin that takes more than "
         "1 ms less 1 µs from leaving 0.20 V to half-rail is outside. A pin that reaches half-rail with VDD below "

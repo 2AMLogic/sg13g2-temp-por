@@ -7,6 +7,7 @@ and refuses to overwrite either. A unit with a missing value stays visible as
 
 from __future__ import annotations
 
+import functools
 import gzip
 import hashlib
 import json
@@ -14,23 +15,15 @@ import re
 from pathlib import Path
 
 import run
+from harness.measurements import read_measurements
 
 HERE = Path(__file__).resolve().parent
-MEAS_RE = re.compile(r"^(\w+)\s*=\s*([-+]?[0-9.]+(?:[eE][-+]?[0-9]+)?)(?:\s|$)")
 SETTLE_BAND_K = 0.3          # sequence mean within this of the final value
 LOOP_CLOSED_V = 5e-3         # |V(a) - V(b)| that counts as a closed loop
 HEADROOM_V = 0.10
 SLOPE_MIN = 1.0e-3
 
-
-def parse(text: str) -> dict:
-    """Measurement name -> value from one unit's ngspice stdout."""
-    found = {}
-    for line in text.splitlines():
-        match = MEAS_RE.match(line)
-        if match:
-            found[match.group(1).removeprefix("m_")] = float(match.group(2))
-    return found
+parse = functools.partial(read_measurements, prefix="m_")
 
 
 def completed(text: str, u: run.Unit) -> bool:
