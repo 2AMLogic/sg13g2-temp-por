@@ -5,6 +5,7 @@
     python3 sim/por-vref-startup/run.py submit OUT   # whole grid as one batch job
     python3 sim/por-vref-startup/run.py attach OUT JOB_ID  # collect it if submit was cut off
     python3 sim/por-vref-startup/run.py retry OUT   # rerun the units that aborted, next setting
+    python3 sim/por-vref-startup/run.py resume ID OUT   # an archived record, to continue it
     python3 sim/por-vref-startup/run.py record OUT ID [PREVIOUS]  # append records/ID*
 
 The grid is one `klt sim` deck-list request (one fleet launch for all units).
@@ -17,12 +18,17 @@ on-demand rates. Attach in the original job directory (OUT/retryN for a
 retry) to reuse the submitted request, capacity and decks. To collect a
 full-grid job in a fresh directory, use the original generator and capacity.
 The initial transient decks carry the ``.options`` line of SOLVERS[0].
-``retry`` reruns unfinished units at the next setting in OUT/retryN. The
+``retry`` reruns unfinished units at the next setting in OUT/retryN, and a
+unit that has only a Q3 model-variant result; ``--compare
+variant[:kind[:temperature]]`` adds units that already have a result, to
+measure what the setting changes. The
 record reads each unit from the first attempt that passed and reports any
 Q3 self-heating overrides separately. ``--dry-run`` writes to OUT/preview and
 uses no attempt. A retry that launched no job (NOT_LAUNCHED) is removed, so
-the same setting runs next time. With ``PREVIOUS`` (an earlier record
-ID), it compares measurements at matching points.
+the same setting runs next time. ``resume`` writes an archived record's own
+reports back as run directories, so ``retry`` continues that campaign. With
+``PREVIOUS`` (an earlier record ID), the record compares measurements at
+matching points.
 Characterization against proposed spec rows: no pass/fail limit is applied.
 Standard library only; PVT sections come from sim/harness/corners.py.
 """
@@ -63,8 +69,14 @@ RAMPS = {
     "slow100ms": (0.1, "100u 0.2 0 20u uic", 0.2),
     "fast10us": (10e-6, "10n 100u 0 50n uic", 100e-6),
 }
-#: attempt -> (transient ``.options`` line or None, Q3 simulated without self-heating)
-SOLVERS = (("cshunt=1e-14", False), (None, False), (None, True))
+#: attempt -> (transient ``.options`` line or None, Q3 simulated without self-heating,
+#: largest transient step as a fraction of the bench's own).
+#: Attempts 3 and 4 use backward Euler (`maxord=1`): with the trapezoidal rule the
+#: engine stops with "Timestep too small" after its VBIC temperature limiter
+#: receives NaN, at every step it retries, where a fast startup event begins.
+SOLVERS = (("cshunt=1e-14", False, 1.0), (None, False, 1.0), (None, True, 1.0),
+           ("cshunt=1e-14 maxord=1", False, 0.05),
+           ("cshunt=1e-14 maxord=1", False, 0.025))
 RAMP_END = (("vbe_q1_ramp", "v(xdut.na)"), ("ic1_ramp", "ic1"),
             ("vbe_q2_ramp", "v(xdut.ne)"), ("ic2_ramp", "ic2"))
 FAMILY_LIBS = {"mos_lv": "cornerMOSlv.lib", "hbt": "cornerHBT.lib",
@@ -115,6 +127,27 @@ def ramp_end_time(kind: str) -> float:
     return RAMPS[kind][0]
 
 
+def spice_time(seconds: float) -> str:
+    """Seconds as ngspice writes them below one millisecond (``20u``, ``2.5n``)."""
+    for suffix, size in (("u", 1e-6), ("n", 1e-9)):
+        if seconds >= size:
+            return f"{seconds / size:g}{suffix}"
+    return f"{seconds:g}"
+
+
+def max_step(kind: str, attempt: int = 0) -> str:
+    """The ``tran`` statement's largest step of one bench at one solver attempt."""
+    tstep, tstop, tstart, tmax, uic = RAMPS[kind][1].split()
+    return spice_time(float(tmax.rstrip("mun")) * {"u": 1e-6, "n": 1e-9, "m": 1e-3}[tmax[-1]]
+                      * SOLVERS[attempt][2])
+
+
+def tran_args(kind: str, attempt: int = 0) -> str:
+    """The ``tran`` statement's arguments of one bench at one solver attempt."""
+    tstep, tstop, tstart, _, uic = RAMPS[kind][1].split()
+    return f"{tstep} {tstop} {tstart} {max_step(kind, attempt)} {uic}"
+
+
 def measurements(variant: str, kind: str) -> list[str]:
     """ngspice control-block commands that produce one unit's numbers."""
     cmds = [f"let ic1 = {Q1}", f"let ic2 = {Q2}"]
@@ -144,7 +177,7 @@ def measurements(variant: str, kind: str) -> list[str]:
 def deck(variant: str, kind: str, corner, temp: int, vdd: float | None, attempt: int = 0) -> str:
     """One complete ngspice deck; PDK paths resolve on the executing host."""
     pdk = "$PDK_ROOT/ihp-sg13g2/libs.tech/ngspice"
-    options, cold_q3 = SOLVERS[attempt]
+    options, cold_q3, _ = SOLVERS[attempt]
     sections = dict(zip(FAMILIES, corner.sections))
     lines = [f"* por_vref {variant} {kind} {corner.name} {temp}C"]
     lines += [f".lib {pdk}/models/{lib} {sections[fam]}" for fam, lib in FAMILY_LIBS.items()]
@@ -161,7 +194,7 @@ def deck(variant: str, kind: str, corner, temp: int, vdd: float | None, attempt:
     if kind == "dc":
         lines.append(f"dc Vdd {DC_TOP} {DC_BOTTOM} -{DC_STEP}")
     else:
-        lines.append(f"tran {RAMPS[kind][1]}")
+        lines.append(f"tran {tran_args(kind, attempt)}")
     lines += measurements(variant, kind) + [".endc", ".end", ""]
     return "\n".join(lines)
 
@@ -281,22 +314,53 @@ def campaign_runs(out: Path) -> list[Path]:
     return runs
 
 
-def retry(out: Path, extra: list[str], capacity: str = "spot") -> int:
-    """Rerun at the next setting every unit of the last run under ``out`` that
-    did not pass."""
+def compare_ids(spec: str) -> set[str]:
+    """Ids of the units a ``--compare`` selection names, ``variant[:kind[:temperature]]``."""
+    fields = spec.split(":")
+    if len(fields) > 3 or (len(fields) == 3 and not fields[2].lstrip("-").isdigit()):
+        raise SystemExit(f"--compare takes variant[:kind[:temperature]], not {spec!r}")
+    kind = fields[1] if len(fields) > 1 else None
+    temperature = int(fields[2]) if len(fields) == 3 else None
+    return {uid for uid, variant, bench, _, temp, _ in units()
+            if variant == fields[0] and kind in (None, bench) and temperature in (None, temp)}
+
+
+def compare_of(args: list[str]) -> tuple[set[str], list[str]]:
+    """(units named by --compare) and the arguments left for `klt sim`."""
+    args = list(args)
+    ids: set[str] = set()
+    while "--compare" in args:
+        at = args.index("--compare")
+        ids |= compare_ids(args[at + 1])
+        del args[at:at + 2]
+    return ids, args
+
+
+def pending_ids(out: Path) -> set[str]:
+    """Ids of the units of the campaign under ``out`` that have no schematic-model
+    result: unfinished at the last attempt, or measured only as a Q3 model variant."""
+    from record import Campaign
+    campaign = Campaign.of_run(out)
+    return set(unfinished_ids(campaign_runs(out)[-1])) | campaign.model_variants
+
+
+def retry(out: Path, extra: list[str], capacity: str = "spot", compare: set[str] = frozenset()) -> int:
+    """Rerun at the next setting every unit of the campaign under ``out`` that has
+    no schematic-model result, and the units of ``compare``, which have one."""
     runs = campaign_runs(out)
-    unfinished = set(unfinished_ids(runs[-1]))
-    if not unfinished:
-        print("All units passed. No retry needed.")
+    pending = pending_ids(out)
+    if not pending and not compare:
+        print("All units passed. Nothing to compare. No retry needed.")
         return 0
+    only = pending | set(compare)
     attempt = len(runs)
     if attempt >= len(SOLVERS):
         raise SystemExit(f"solver ladder exhausted after {len(SOLVERS)} attempts")
     if is_dry_run(extra):
-        return submit(out, extra, capacity, attempt, unfinished)
+        return submit(out, extra, capacity, attempt, only)
     directory = out / f"retry{attempt}"
     directory.mkdir()  # Reserve the attempt before writing its request.
-    status = submit(directory, extra, capacity, attempt, unfinished)
+    status = submit(directory, extra, capacity, attempt, only)
     if launched_nothing(directory):
         print((directory / "stdout.json").read_text(), file=sys.stderr)
         shutil.rmtree(directory)
@@ -317,6 +381,33 @@ def attach(out: Path, job_id: str, extra: list[str], capacity: str = "spot") -> 
     return klt_sim(request, ["--attach", job_id, *extra])
 
 
+def resume(record_id: str, out: Path) -> None:
+    """Write the archived campaign ``record_id`` under ``out`` as run directories,
+    so that ``retry`` continues it at the next setting."""
+    from record import Campaign
+    if out.exists() and any(out.iterdir()):
+        raise SystemExit(f"{out} is not empty; resume needs a fresh directory")
+    (out / "resumed-from").parent.mkdir(parents=True, exist_ok=True)
+    (out / "resumed-from").write_text(record_id + "\n")
+    archived = Campaign.of_record(record_id)
+    for attempt, raw in sorted(archived.report_bytes.items()):
+        directory = out if attempt == 0 else out / f"retry{attempt}"
+        (directory / "decks").mkdir(parents=True)
+        (directory / "report.json").write_bytes(raw)
+        for entry in json.loads(raw)["units"]:
+            uid = entry["id"]
+            selected = archived.attempts.get(uid) == attempt
+            # The bundle keeps each unit's stdout and stderr for the attempt it is read from.
+            stdout = archived.streams.get(uid, "") if selected else ""
+            stderr = (archived.errors.get(uid, "") if selected else "") \
+                or archived.failures.get(uid, {}).get(attempt, (None, ""))[1]
+            artifact = directory / "artifacts" / uid
+            artifact.mkdir(parents=True)
+            (artifact / "stdout.bin").write_text(stdout)
+            (artifact / "stderr.bin").write_text(stderr)
+    print(f"{record_id} written to {out} for continuation at attempt {len(archived.runs)}")
+
+
 def main(argv: list[str]) -> int:
     if argv[:1] == ["generate"]:
         BENCH.mkdir(exist_ok=True)
@@ -330,8 +421,12 @@ def main(argv: list[str]) -> int:
         capacity, extra = capacity_of(argv[3:])
         return attach(Path(argv[1]).resolve(), argv[2], extra, capacity)
     if argv[:1] == ["retry"] and len(argv) >= 2:
-        capacity, extra = capacity_of(argv[2:])
-        return retry(Path(argv[1]).resolve(), extra, capacity)
+        compare, rest = compare_of(argv[2:])
+        capacity, extra = capacity_of(rest)
+        return retry(Path(argv[1]).resolve(), extra, capacity, compare)
+    if argv[:1] == ["resume"] and len(argv) == 3:
+        resume(argv[1], Path(argv[2]).resolve())
+        return 0
     if argv[:1] == ["record"] and len(argv) in (3, 4):
         from record import write_record
         write_record(Path(argv[1]).resolve(), argv[2], argv[3] if len(argv) == 4 else None)

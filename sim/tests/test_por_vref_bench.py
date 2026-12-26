@@ -31,6 +31,9 @@ def fake_campaign(results, unfinished=None):
                          if (values := results[(variant, kind)].get((corner.name, temp, vdd)))}
     campaign.entries = {**dict.fromkeys(campaign.measured, {"status": "pass"}), **campaign.unfinished}
     campaign.model_variants = set()
+    campaign.later, campaign.later_attempts = {}, {}
+    campaign.resumed_from = None
+    campaign.later_failures = {}
     campaign.runs, campaign.retried.return_value = [(0, {})], []
     return campaign
 
@@ -114,6 +117,12 @@ class BenchTests(unittest.TestCase):
                     self.assertEqual(
                         "selft=0" in run.deck(variant, kind, corner, temp, vdd, 2),
                         variant != "nostartup")
+                    for attempt, step in ((3, {"slow100ms": "1u", "fast10us": "2.5n"}),
+                                          (4, {"slow100ms": "500n", "fast10us": "1.25n"})):
+                        again = run.deck(variant, kind, corner, temp, vdd, attempt)
+                        self.assertIn(".options cshunt=1e-14 maxord=1\n", again)
+                        self.assertNotIn("selft=0", again)
+                        self.assertIn(f"tran {run.RAMPS[kind][1].rsplit(' ', 2)[0]} {step[kind]} uic", again)
 
     def test_retry_reruns_only_unfinished_units_at_the_next_setting(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -135,7 +144,8 @@ class BenchTests(unittest.TestCase):
     def test_retry_stops_after_the_last_solver_setting(self):
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp)
-            for directory in (out, out / "retry1", out / "retry2"):
+            for attempt in range(len(run.SOLVERS)):
+                directory = out if attempt == 0 else out / f"retry{attempt}"
                 directory.mkdir(exist_ok=True)
                 (directory / "report.json").write_text(json.dumps({"units": [
                     {"id": "full_slow100ms_ff_m40_120", "status": "error"}]}))
@@ -143,7 +153,7 @@ class BenchTests(unittest.TestCase):
                 with self.assertRaisesRegex(SystemExit, "solver ladder exhausted"):
                     run.main(["retry", str(out)])
                 submit.assert_not_called()
-            self.assertFalse((out / "retry3").exists())
+            self.assertFalse((out / f"retry{len(run.SOLVERS)}").exists())
 
     def test_interrupted_retry_reattaches_to_its_saved_request(self):
         uid = "full_slow100ms_ff_m40_120"
@@ -366,6 +376,161 @@ class BenchTests(unittest.TestCase):
         self.assertEqual(replayed.results, campaign.results)
         self.assertEqual(replayed.runs[1][0], 1)
 
+    def test_retry_reruns_a_unit_that_has_only_a_model_variant_result(self):
+        variant_only, done = "full_slow100ms_ff_m40_108", "full_slow100ms_tt_m40_108"
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            reports = [(out, [unit_entry(done, "pass"), unit_entry(variant_only, "error")]),
+                       (out / "retry1", [unit_entry(variant_only, "error", 1)]),
+                       (out / "retry2", [unit_entry(variant_only, "pass", 2)])]
+            for directory, units in reports:
+                directory.mkdir(exist_ok=True)
+                (directory / "report.json").write_text(json.dumps({"units": units}))
+            for directory, uid, text in ((out, done, "ic1_end = 4.3e-07\n"),
+                                         (out / "retry2", variant_only, "ic1_end = 4.33e-07\n")):
+                artifact = directory / "artifacts" / uid
+                artifact.mkdir(parents=True)
+                (artifact / "stdout.bin").write_text(text)
+            self.assertEqual(run.pending_ids(out), {variant_only})
+            with mock.patch.object(run.subprocess, "run", return_value=mock.Mock(returncode=0)) as run_:
+                self.assertEqual(run.main(["retry", tmp, "--dry-run"]), 0)
+            request = Path(run_.call_args.args[0][2])
+            spec = json.loads(request.read_text())
+            deck = (request.parent / spec["decks"][0]["deck"]).read_text()
+        self.assertEqual([d["id"] for d in spec["decks"]], [variant_only])
+        self.assertIn(".options cshunt=1e-14 maxord=1\n", deck)
+        self.assertIn("tran 100u 0.2 0 1u uic", deck)
+        self.assertNotIn("max_workers", json.dumps(spec))
+
+    def test_compare_adds_units_that_already_have_a_result(self):
+        self.assertEqual(len(run.compare_ids("full:slow100ms")), 81)
+        self.assertEqual(len(run.compare_ids("disabled")), 162)
+        self.assertEqual(len(run.compare_ids("nostartup:fast10us:-40")), 27)
+        ids, rest = run.compare_of(["--compare", "full:slow100ms:125", "--dry-run", "--compare", "disabled"])
+        self.assertEqual((len(ids), rest), (189, ["--dry-run"]))
+        with self.assertRaises(SystemExit):
+            run.compare_ids("full:slow100ms:cold")
+        uid, done = "full_slow100ms_ff_m40_120", "full_slow100ms_tt_m40_108"
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "report.json").write_text(json.dumps({"units": [
+                unit_entry(uid, "error"), unit_entry(done, "pass")]}))
+            with mock.patch.object(run.subprocess, "run", return_value=mock.Mock(returncode=0)) as run_:
+                self.assertEqual(run.main(["retry", tmp, "--dry-run", "--compare", "nostartup"]), 0)
+            spec = json.loads(Path(run_.call_args.args[0][2]).read_text())
+        self.assertEqual(len(spec["decks"]), 1 + 162)
+
+    def test_later_measurement_keeps_the_first_result_and_reports_the_difference(self):
+        first, again, failed = ("full_slow100ms_tt_m40_108", "full_slow100ms_tt_27_108",
+                                "full_slow100ms_tt_125_108")
+        text = "vref_end            =  4.9e-01\nic1_end            =  4.3e-07\n"
+        moved = "vref_end            =  4.9000010e-01\nic1_end            =  4.3000001e-07\n"
+        reports = [[unit_entry(first, "pass"), unit_entry(again, "error"), unit_entry(failed, "pass")],
+                   [unit_entry(again, "error", 1)], [unit_entry(again, "error", 2)],
+                   [unit_entry(first, "pass", 3), unit_entry(again, "pass", 3), unit_entry(failed, "error", 3)]]
+        streams = {(0, first): text, (0, failed): text, (3, first): moved, (3, again): text}
+
+        def stdout(uid, attempt):
+            return streams.get((attempt, uid), "")
+
+        campaign = record.Campaign((attempt, json.dumps({"units": units}).encode(),
+                                    lambda uid, n=attempt: stdout(uid, n), lambda _: "")
+                                   for attempt, units in enumerate(reports))
+        results = campaign.results[("full", "slow100ms")]
+        self.assertEqual(results[("tt", -40, 1.08)], record.parse(text))
+        self.assertEqual(results[("tt", 27, 1.08)], record.parse(text))
+        self.assertEqual(campaign.attempts[again], 3)
+        self.assertEqual(campaign.later, {first: record.parse(moved)})
+        self.assertEqual(list(campaign.later_failures), [failed])
+        self.assertEqual(list(campaign.failures), [again])
+        md = record.markdown(campaign, "t")
+        self.assertIn("1 of the 1 rerun units finished at a later attempt", md)
+        self.assertIn("## Units measured again at a later solver setting", md)
+        self.assertIn("- Attempt 3, `.options cshunt=1e-14 maxord=1`, the largest step cut to 1u on the "
+                      "100 ms ramp and 2.5n on the 10 us one: 1 units ran again.", md)
+        self.assertIn("**Full circuit, `slow100ms`** (1 units measured again):", md)
+        self.assertIn("| `vref_end` | 1 | 1e-07 | 2.04e-05 % |", md)
+        self.assertIn("Ran again without finishing; only the first result remains:\n\n- "
+                      f"`{failed}`\n    - attempt 3, schematic Q3 model: cause unverified", md)
+        later_passed = md.split("## Failed attempts of units that later passed")[1].split("\n## ")[0]
+        self.assertIn(f"`{again}`", later_passed)
+        self.assertNotIn(failed, later_passed)
+
+    def test_schematic_pass_replaces_a_model_variant_pass(self):
+        uid = "full_slow100ms_ff_m40_108"
+        reports = [[unit_entry(uid, "error")], [unit_entry(uid, "error", 1)],
+                   [unit_entry(uid, "pass", 2)], [unit_entry(uid, "pass", 3)]]
+        streams = {(2, uid): "ic1_end = 4.33e-07\nvref_end = 0.491\n",
+                   (3, uid): "ic1_end = 4.32e-07\nvref_end = 0.4907\n"}
+        campaign = record.Campaign((attempt, json.dumps({"units": units}).encode(),
+                                    lambda uid, n=attempt: streams.get((n, uid), ""), lambda _: "")
+                                   for attempt, units in enumerate(reports))
+        self.assertEqual(campaign.attempts[uid], 3)
+        self.assertEqual(campaign.model_variants, set())
+        self.assertEqual(campaign.later, {})
+        self.assertEqual(campaign.results[("full", "slow100ms")][("ff", -40, 1.08)],
+                         {"ic1_end": 4.32e-07, "vref_end": 0.4907})
+
+    def test_later_measurements_survive_the_bundle(self):
+        first, again = "full_slow100ms_tt_m40_108", "full_slow100ms_tt_27_108"
+        text = "vref_end            =  4.9e-01\n"
+        reports = [[unit_entry(first, "pass"), unit_entry(again, "error")],
+                   [unit_entry(again, "error", 1)], [unit_entry(again, "error", 2)],
+                   [unit_entry(first, "pass", 3), unit_entry(again, "pass", 3)]]
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            for attempt, units in enumerate(reports):
+                directory = out if attempt == 0 else out / f"retry{attempt}"
+                (directory / "artifacts" / first).mkdir(parents=True, exist_ok=True)
+                (directory / "artifacts" / again).mkdir(parents=True, exist_ok=True)
+                (directory / "report.json").write_text(json.dumps({"units": units}))
+                (directory / "artifacts" / first / "stdout.bin").write_text(text)
+            (out / "retry3" / "artifacts" / first / "stdout.bin").write_text("vref_end = 0.491\n")
+            (out / "retry3" / "artifacts" / again / "stdout.bin").write_text(text)
+            campaign = record.Campaign.of_run(out)
+            with mock.patch.object(record, "HERE", out):
+                self.assertEqual(run.main(["record", tmp, "again"]), 0)
+                replayed = record.Campaign.of_record("again")
+                self.assertEqual(record.markdown(replayed, "again"), (out / "records" / "again.md").read_text())
+                self.assertTrue((out / "records" / "again" / "stdout-later.json.gz").is_file())
+        self.assertEqual(replayed.later, {first: {"vref_end": 0.491}})
+        self.assertEqual(replayed.results, campaign.results)
+
+    def test_resume_writes_an_archived_campaign_back_as_run_directories(self):
+        archived_id = "2026-12-26-pvt-spec-cshunt"
+        archived = record.Campaign.of_record(archived_id)
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "campaign"
+            self.assertEqual(run.main(["resume", archived_id, str(out)]), 0)
+            self.assertEqual(run.campaign_runs(out), [out, out / "retry1", out / "retry2"])
+            self.assertEqual(run.pending_ids(out), set(archived.unfinished) | archived.model_variants)
+            with self.assertRaisesRegex(SystemExit, "not empty"):
+                run.main(["resume", archived_id, str(out)])
+            resumed = record.Campaign.of_run(out)
+            self.assertEqual((out / "resumed-from").read_text(), archived_id + "\n")
+        for name in ("results", "attempts", "measured", "unfinished", "failures", "streams", "errors"):
+            self.assertEqual(getattr(resumed, name), getattr(archived, name), name)
+        md = record.markdown(resumed, "continued", (archived_id, archived))
+        self.assertIn(f"- Continued from record `{archived_id}`: its reports are this campaign's "
+                      "earlier attempts (`run.py resume`)", md)
+        self.assertIn("Both records share one set of runs at the units they both measured, "
+                      "so the tables below show no difference there.", md)
+
+    def test_record_lists_the_points_an_earlier_record_left_open(self):
+        closed, variant_only = "full_slow100ms_ff_27_120", "full_slow100ms_ff_m40_108"
+        earlier = fake_campaign({key: {} for key in run.plan()}, {closed: {}})
+        earlier.model_variants = {variant_only}
+        results = {key: {} for key in run.plan()}
+        results[("full", "dc")][("ff", 27, None)] = {"vref_120": 0.4988}
+        results[("full", "slow100ms")][("ff", 27, 1.2)] = {"ic1_end": 5.58e-07, "vref_end": 0.49877}
+        campaign = fake_campaign(results)
+        campaign.attempts = {closed: 3}
+        md = "\n".join(record.closed_lines(("old", earlier), campaign))
+        self.assertIn("## Points `old` left without a schematic-model result", md)
+        self.assertIn(f"| `{closed}` | 3 | 0.558 | 0.4988 | 0.4988 | started |", md)
+        self.assertIn(f"| `{variant_only}` | - | - | - | - | no schematic-model result |", md)
+        self.assertIn(f"`old` measured `{variant_only}` only with Q3 self-heating off", md)
+        self.assertEqual(record.closed_lines(("old", fake_campaign(results)), campaign), [])
+
     def test_lowest_in_tolerance(self):
         self.assertEqual(record.lowest_in_tolerance(0.92), "0.925")
         self.assertEqual(record.lowest_in_tolerance(0.0), "<= 0.600")
@@ -398,7 +563,18 @@ class BenchTests(unittest.TestCase):
         self.assertIn("Units with error (engine_error) (1)", md)
         self.assertIn(f"`{bad}`\n    - attempt 0, schematic Q3 model: Timestep too small; time = 0.08063, timestep = 2.5e-17: "
                       "trouble with xdut.xq3:npn13G2_nx_vbic-instance q.xdut.xq3.qnpn13g2", md)
+        self.assertNotIn("temperature limiter received NaN", md)
         self.assertIn("Missing measurements carry no startup verdict", md)
+
+    def test_vbic_nan_message_is_kept_with_the_abort_line(self):
+        uid = "full_slow100ms_ff_27_120"
+        entry = {"status": "error", "exit_code": 1}
+        stderr = ("The temperature limiting function received NaN.\n"
+                  "doAnalyses: TRAN:  Timestep too small; time = 0.0660675, timestep = 2.5e-17: "
+                  "trouble with xdut.xq3:npn13G2_nx_vbic-instance q.xdut.xq3.qnpn13g2\n")
+        text = record.failure_text(uid, 0, entry, stderr)
+        self.assertTrue(text.endswith("trouble with xdut.xq3:npn13G2_nx_vbic-instance q.xdut.xq3.qnpn13g2; "
+                                      "the VBIC temperature limiter received NaN first"), text)
 
     def test_lists_every_unfinished_unit(self):
         unfinished = {
