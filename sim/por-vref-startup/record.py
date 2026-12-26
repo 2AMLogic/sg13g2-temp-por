@@ -24,36 +24,32 @@ ABORT_RE = re.compile(r"timestep too small|singular matrix|could not converge|no
                       re.IGNORECASE)
 
 
-def parse(text: str) -> dict:
+def parse(text: str, names: set[str] | None = None) -> dict:
     """Measurement name -> value from one unit's ngspice stdout."""
     found = {}
     for line in text.splitlines():
         match = MEAS_RE.match(line)
-        if match:
+        if match and (names is None or match[1] in names):
             found[match.group(1)] = float(match.group(2))
     return found
+
+
+def measurement_names(variant: str, kind: str) -> set[str]:
+    """Names emitted by the deck's meas and print commands."""
+    names = set()
+    for command in run.measurements(variant, kind):
+        words = command.split()
+        if words[0] == "meas":
+            names.add(words[2])
+        elif words[0] == "print":
+            names.add(words[1])
+    return names
 
 
 def read_text(directory: Path, uid: str, name: str) -> str:
     """One unit's ``stdout.bin`` or ``stderr.bin`` under a run directory."""
     path = directory / "artifacts" / uid / name
     return path.read_bytes().decode("utf-8", errors="replace") if path.is_file() else ""
-
-
-def read_results(streams: dict, entries: dict) -> tuple[dict, dict]:
-    """({(variant, kind): {(corner, temp, vdd): values}}, {id: non-``pass`` entry}).
-
-    Only a unit the report marks ``pass`` is read as a result. A unit that
-    ran and failed keeps its transcript (it is in the bundle) but no value.
-    """
-    results, unfinished = {}, {}
-    for uid, variant, kind, corner, temp, vdd in run.units():
-        entry = entries.get(uid)
-        if entry is not None and entry.get("status") != "pass":
-            unfinished[uid] = entry
-        values = {} if uid in unfinished else parse(streams.get(uid, ""))
-        results.setdefault((variant, kind), {})[(corner.name, temp, vdd)] = values
-    return results, unfinished
 
 
 def report_attempt(path: Path) -> int:
@@ -81,17 +77,48 @@ class Campaign:
         for attempt, raw_report, stdout, stderr in sorted(runs, key=lambda run: run[0]):
             self.report_bytes[attempt] = raw_report
             report = json.loads(raw_report)
+            if attempt != len(self.runs) or attempt >= len(run.SOLVERS):
+                raise ValueError(f"unexpected solver attempt {attempt}")
+            units = report.get("units") if isinstance(report, dict) else None
+            if not isinstance(units, list) or not units:
+                raise ValueError(f"attempt {attempt} report contains no unit list")
             self.runs.append((attempt, report))
-            for entry in report.get("units", []):
+            for entry in units:
                 uid = entry["id"]
                 if self.entries.get(uid, {}).get("status") == "pass":
                     continue
                 self.entries[uid], self.attempts[uid] = entry, attempt
                 self.streams[uid], self.errors[uid] = stdout(uid), stderr(uid)
-        for uid, *_ in run.units():
+        self.unfinished = {uid: e for uid, e in self.entries.items() if e.get("status") != "pass"}
+        self.measured: dict[str, dict] = {}
+        self.model_variants: set[str] = set()
+        self.results: dict = {}
+        names = {key: measurement_names(*key) for key in run.plan()}
+        for uid, variant, kind, corner, temp, vdd in run.units():
             self.streams.setdefault(uid, "")
             self.errors.setdefault(uid, "")
-        self.results, self.unfinished = read_results(self.streams, self.entries)
+            values = {}
+            if self.entries.get(uid, {}).get("status") == "pass":
+                values = parse(self.streams[uid], names[(variant, kind)])
+            if values:
+                self.measured[uid] = values
+                if variant != "nostartup" and run.SOLVERS[self.attempts[uid]][1]:
+                    self.model_variants.add(uid)
+                    values = {}  # Only schematic-model results enter the grid tables.
+            self.results.setdefault((variant, kind), {})[(corner.name, temp, vdd)] = values
+
+    def verify_decks(self) -> None:
+        """Bind solver, model and sample-time descriptions to the reported deck hashes."""
+        grid = {uid: params for uid, *params in run.units()}
+        for attempt, report in self.runs:
+            for entry in report["units"]:
+                uid = entry["id"]
+                if uid not in grid:
+                    raise SystemExit(f"incompatible campaign: unknown unit {uid}")
+                expected = run.deck(*grid[uid], attempt)
+                if entry.get("deck_sha256") != hashlib.sha256(expected.encode()).hexdigest():
+                    raise SystemExit(f"incompatible campaign: deck hash for {uid} at attempt "
+                                     f"{attempt} does not match this generator")
 
     @classmethod
     def of_run(cls, out_dir: Path) -> Campaign:
@@ -108,15 +135,20 @@ class Campaign:
         """The archived record ``record_id``, read back from its bundle."""
         bundle = HERE / "records" / record_id
 
-        def archived(name: str) -> dict:
-            path = bundle / name
-            return json.loads(gzip.decompress(path.read_bytes())) if path.is_file() else {}
+        def transcripts(name: str) -> dict:
+            data = json.loads(gzip.decompress((bundle / name).read_bytes()))
+            if not isinstance(data, dict) or not all(isinstance(v, str) for v in data.values()):
+                raise ValueError(f"{name} must map unit IDs to transcripts")
+            return data
 
-        streams, errors = archived("stdout.json.gz"), archived("stderr.json.gz")
-        runs = []
-        for path in sorted(bundle.glob("report*.json.gz"), key=report_attempt):
-            runs.append((report_attempt(path), gzip.decompress(path.read_bytes()), streams.get, errors.get))
-        return cls(runs)
+        try:
+            streams = transcripts("stdout.json.gz")
+            errors = transcripts("stderr.json.gz") if (bundle / "stderr.json.gz").exists() else {}
+            paths = [bundle / "report.json.gz", *bundle.glob("report-retry*.json.gz")]
+            return cls((report_attempt(p), gzip.decompress(p.read_bytes()),
+                        lambda uid: streams.get(uid, ""), lambda uid: errors.get(uid, "")) for p in paths)
+        except (OSError, EOFError, ValueError, KeyError, TypeError) as error:
+            raise SystemExit(f"cannot read record {record_id}: {error}") from error
 
     @property
     def report(self) -> dict:
@@ -246,33 +278,27 @@ def difference(old: dict, new: dict, keys: list) -> tuple[dict, set[str]]:
     return stats, added
 
 
-def supersedes_lines(previous: tuple[str, Campaign], results: dict, unfinished: dict) -> list[str]:
+def supersedes_lines(previous: tuple[str, Campaign], campaign: Campaign) -> list[str]:
     """What this record replaces in an earlier one, and how the two differ."""
     previous_id, earlier = previous
-    old, old_unfinished = earlier.results, earlier.unfinished
-
-    def listed(ids: list[str]) -> str:
-        return ", ".join(f"`{uid}`" for uid in ids)
-
-    recovered = sorted(set(old_unfinished) - set(unfinished))
-    still = sorted(set(old_unfinished) & set(unfinished))
-    fate = []
-    if recovered:
-        fate.append(f"{len(recovered)} have results here ({listed(recovered)})")
-    if still:
-        fate.append(f"{len(still)} are still unfinished and listed below with the "
-                    f"engine's line ({listed(still)})")
+    aborted = set(earlier.unfinished)
+    recovered = aborted.intersection(campaign.measured)
     out = ["", f"## Supersedes `{previous_id}`", "",
-           f"This record replaces `{previous_id}` as the record of this campaign. "
-           "That record and its bundle are unchanged.", "",
-           f"- **Solver option.** Every transient deck now carries {attempt_text(0)} "
-           "(10 fF from each node to ground; ngspice's default is none), and the units "
-           "that still aborted were retried as \"Solver attempts\" describes. The DC "
-           "sweep decks are unchanged.",
-           f"- **Unfinished units.** `{previous_id}` had {len(old_unfinished)} without results; "
-           + ("; ".join(fate) if fate else "every unit that finished there finishes here") + ".",
-           ]
-    out += comparison_lines(previous_id, old, results)
+           f"This record updates `{previous_id}` where the schematic model yielded measurements. "
+           f"The initial transient decks use {attempt_text(0)} and request junction samples at ramp end."]
+    if aborted:
+        out += ["", f"The earlier campaign recorded {len(aborted)} aborted units.", ""]
+    for label, ids in (
+        ("Schematic-model results", recovered - campaign.model_variants),
+        ("Q3 model-variant results only", recovered & campaign.model_variants),
+        ("Aborted again", aborted.intersection(campaign.unfinished)),
+        ("Passed without measured values", aborted.intersection(campaign.entries)
+         - recovered - campaign.unfinished.keys()),
+        ("Absent from this campaign", aborted - campaign.entries.keys()),
+    ):
+        if ids:
+            out.append(f"- **{label} ({len(ids)})** " + ", ".join(f"`{uid}`" for uid in sorted(ids)) + ".")
+    out += comparison_lines(previous_id, earlier.results, campaign.results)
     return out
 
 
@@ -282,10 +308,9 @@ SCOPES = (("Full circuit, `slow100ms`", lambda key: key == ("full", "slow100ms")
 
 
 def comparison_lines(previous_id: str, old: dict, new: dict) -> list[str]:
-    """The option's effect on the units with results in both records, per scope."""
+    """Differences over units with schematic-model results in both records."""
     added: set[str] = set()
-    out = ["", f"Effect of the option on the units with results in both records: largest "
-           f"difference, this record against `{previous_id}`."]
+    out = []
     for title, holds in SCOPES:
         keys = [key for key in new if holds(key)]
         stats, scope_added = difference(old, new, keys)
@@ -298,10 +323,14 @@ def comparison_lines(previous_id: str, old: dict, new: dict) -> list[str]:
                 "|---|---|---|---|"]
         for name, (count, largest, relative) in sorted(stats.items()):
             out.append(f"| `{name}` | {count} | {largest:.3g} | {100 * relative:.3g} % |")
+    if not out:
+        return ["", "The records share no measured quantity at the same schematic-model point."]
+    intro = ["", f"The tables give the largest measured differences from `{previous_id}` over "
+             "matching schematic-model points. They exclude Q3 model variants."]
     if added:
         names = ", ".join(f"`{name}`" for name in sorted(added))
-        out.insert(0, f"- **Added measurements.** {names} (the junction values at the end of the ramp).")
-    return out
+        intro += ["", f"Additional measurements at shared points include {names}."]
+    return intro + out
 
 
 def cold_lines(results: dict, dc: dict) -> list[str]:
@@ -341,22 +370,48 @@ def fleet_lines(report: dict) -> list[str]:
             f"`{remote.get('state')}` after {remote.get('elapsed_seconds')} s"]
 
 
+def model_variant_lines(campaign: Campaign) -> list[str]:
+    """Report successful Q3 overrides apart from the schematic-model grid."""
+    if not campaign.model_variants:
+        return []
+    lines = ["", "## Q3 model experiment", "",
+             "These units disabled Q3 self-heating (`selft=0`). The schematic-model attempts "
+             "yielded no paired measurement to bound the effect at these points.", ""]
+    dc = campaign.results[("full", "dc")]
+    for uid, _, kind, corner, temp, vdd in run.units():
+        if uid not in campaign.model_variants:
+            continue
+        v = campaign.measured[uid]
+        line = f"- `{uid}` (attempt {campaign.attempts[uid]})"
+        if kind != "dc":
+            ref = dc_reference(dc, corner.name, temp, vdd)
+            outcome = "startup undetermined"
+            if ref and "ic1_end" in v and "vref_end" in v:
+                outcome = "started" if has_started(v, ref) else "did not start"
+            line += (f" measured {fmt(v.get('ic1_end'), 1e6)} uA in Q1 and "
+                     f"{fmt(v.get('vref_end'))} V at VREF at the end of the hold "
+                     f"({outcome} against same-supply DC).")
+        else:
+            line += f" measured VREF of {fmt(v.get('vref_120'))} V at 1.20 V."
+        lines.append(line)
+    return lines
+
+
 def markdown(campaign: Campaign, record_id: str,
              previous: tuple[str, Campaign] | None = None) -> str:
+    campaign.verify_decks()
     report, results, unfinished = campaign.report, campaign.results, campaign.unfinished
     dc = results[("full", "dc")]
     out = [f"# Record {record_id}: por_vref startup and DC characterization", ""]
     netlist_sha = hashlib.sha256(run.NETLIST.read_bytes()).hexdigest()
     total = sum(len(units) for units in results.values())
-    ran = sum(bool(v) for units in results.values() for v in units.values())
+    ran = len(campaign.measured)
     if ran < total:
-        missing = ("Every `n/a` and row absent from a table was **not run**, "
-                   "not failed." if not unfinished else
-                   "Every `n/a` and row absent from a table was **not run**, or ran "
-                   "without the engine exiting 0 (see \"Ran without finishing\"); "
-                   "neither is a measured failure.")
-        out += [f"> **PARTIAL RECORD: {ran} of {total} units have results.** {missing} "
-                "Counts below cover only the units that ran.", ""]
+        out += [f"> **PARTIAL RECORD: {ran} of {total} units have results.** "
+                "Missing measurements carry no startup verdict.", ""]
+    if campaign.model_variants:
+        out += [f"{ran - len(campaign.model_variants)} units have schematic-model results. "
+                f"The Q3 model experiment accounts for {len(campaign.model_variants)} more.", ""]
     out += [
         "Characterization against **proposed** spec rows; no pass/fail verdict.",
         "Schematic-level, typical mismatch (none sampled), no layout parasitics.",
@@ -366,7 +421,7 @@ def markdown(campaign: Campaign, record_id: str,
         f"temperatures {run.TEMPS} C",
         f"- Simulator: ngspice, `klt sim` deck-list request, backend "
         f"`{report.get('backend', 'unknown')}` (one deck per unit)",
-        f"- Transient solver options: {attempt_text(0)} on every transient deck "
+        f"- Initial transient solver setting: {attempt_text(0)} "
         "(10 fF from each node to ground). The DC sweep decks carry none.",
         *[f"- {line}" for line in fleet_lines(report)],
         *[f"- Retry {attempt}: {line}" for attempt, retry in campaign.runs[1:]
@@ -384,7 +439,7 @@ def markdown(campaign: Campaign, record_id: str,
         "- **Started**: at the end of the hold, active current AND `v(vref)` within "
         f"+/-{run.TOLERANCE:.0%} of the DC value at the same supply.",
         "",
-        "## Startup, full circuit",
+        "## Startup, full circuit with the schematic Q3 model",
         "",
     ]
     for kind in run.RAMPS:
@@ -416,8 +471,10 @@ def markdown(campaign: Campaign, record_id: str,
         "`vref peak` is the largest value during the ramp and hold: the startup "
         "switch pulls the mirror gate low, so the output overshoots before the "
         "amplifier takes over.",
-        "",
-        "## Negative controls (same discharged start)",
+    ]
+    out += model_variant_lines(campaign)
+    out += [
+        "", "## Negative controls (same discharged start)",
         "",
         "`nostartup` removes " + ", ".join(f"`{n[1:]}`" for n in run.STARTUP)
         + ". `disabled` keeps every device and adds 1 ohm from the mirror gate "
@@ -467,9 +524,9 @@ def markdown(campaign: Campaign, record_id: str,
         "",
         f"Model card validity floor: VBE = {run.VBE_FLOOR_V} V. **A value marked "
         "EXTRAPOLATION lies below it, and every result that depends on that "
-        "junction at that corner is an extrapolation of the model.** Values were "
-        f"sampled at {ramp_ms:g} ms, the end of the {ramp_ms:g} ms ramp to 1.20 V. "
-        f"The end-of-hold sample at {hold_ms:g} ms is in the bundle.",
+        "junction at that corner is an extrapolation of the model.** The decks request "
+        f"junction samples at {ramp_ms:g} ms, the end of the {ramp_ms:g} ms ramp to 1.20 V. "
+        f"The end-of-hold measurements use {hold_ms:g} ms.",
         "",
         "| corner | VBE Q1 (V) | I_C Q1 (uA) | VBE Q2 (V) | I_C Q2 (uA) |",
         "|---|---|---|---|---|",
@@ -484,8 +541,8 @@ def markdown(campaign: Campaign, record_id: str,
             out.append(f"| {corner} | {vbe(v.get('vbe_q1_ramp'))} | {fmt(v.get('ic1_ramp'), 1e6)} "
                        f"| {vbe(v.get('vbe_q2_ramp'))} | {fmt(v.get('ic2_ramp'), 1e6)} |")
     if previous is not None:
-        out += supersedes_lines(previous, results, unfinished)
-    out += ["", "## Run status", "",
+        out += supersedes_lines(previous, campaign)
+    out += ["", "## Schematic-model grid coverage", "",
             "| variant | bench | units | units with a value missing |", "|---|---|---|---|"]
     for (variant, kind), units in results.items():
         names = set().union(*units.values()) if units else set()

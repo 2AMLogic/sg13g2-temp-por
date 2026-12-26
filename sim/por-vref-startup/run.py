@@ -13,12 +13,14 @@ caller stopped inside that wait collects the same job with ``attach`` and the
 id ``submit`` printed to stderr.
 ``submit`` and ``attach`` take ``--capacity on-demand``: the job then runs
 outside the Spot vCPU budget, on capacity Spot cannot reclaim, at the fleet's
-on-demand rates. Give ``attach`` the value the job was submitted with.
-Every transient deck carries the ``.options`` line of SOLVERS[0]; ``retry``
-reruns the units that aborted at the next setting, into OUT/retryN, and the
-record reads each unit from the first attempt that passed. ``record`` names
-the settings and, with ``PREVIOUS`` (an earlier record id), compares the two
-records unit by unit.
+on-demand rates. Attach in the original job directory (OUT/retryN for a
+retry) to reuse the submitted request, capacity and decks. To collect a
+full-grid job in a fresh directory, use the original generator and capacity.
+The initial transient decks carry the ``.options`` line of SOLVERS[0].
+``retry`` reruns unfinished units at the next setting in OUT/retryN. The
+record reads each unit from the first attempt that passed and reports any
+Q3 self-heating overrides separately. With ``PREVIOUS`` (an earlier record
+ID), it compares measurements at matching points.
 Characterization against proposed spec rows: no pass/fail limit is applied.
 Standard library only; PVT sections come from sim/harness/corners.py.
 """
@@ -215,9 +217,8 @@ def capacity_of(args: list[str]) -> tuple[str, list[str]]:
     return value[0], args
 
 
-def klt_sim(out: Path, args: list[str], capacity: str = "spot", attempt: int = 0,
-            only: set[str] | None = None) -> int:
-    request = write_campaign(out, capacity, attempt, only)
+def klt_sim(request: Path, args: list[str]) -> int:
+    out = request.parent
     cmd = ["klt", "sim", str(request), "--backend", "batch", *args,
            "-o", str(out / "artifacts"), "--report-out", str(out / "report.json"),
            "--format", "json"]
@@ -225,42 +226,61 @@ def klt_sim(out: Path, args: list[str], capacity: str = "spot", attempt: int = 0
         return subprocess.run(cmd, stdout=fh, check=False).returncode
 
 
-def submit(out: Path, extra: list[str], capacity: str = "spot") -> int:
-    """Launch the grid and wait for it. The job id is printed to stderr at launch."""
+def submit(out: Path, extra: list[str], capacity: str = "spot", attempt: int = 0,
+           only: set[str] | None = None) -> int:
+    """Launch one attempt and wait for it. The job id is printed at launch."""
+    request = write_campaign(out, capacity, attempt, only)
     wait = os.environ.get("KLT_BATCH_CAPACITY_WAIT_S", "600")
-    return klt_sim(out, ["--wait-for-capacity", wait, *extra], capacity)
+    return klt_sim(request, ["--wait-for-capacity", wait, *extra])
 
 
 def unfinished_ids(out: Path) -> list[str]:
     """Ids of the units of the run in ``out`` that did not pass."""
     report = json.loads((out / "report.json").read_text())
-    return [unit["id"] for unit in report.get("units", []) if unit.get("status") != "pass"]
+    if not report.get("units"):
+        raise SystemExit(f"{out}/report.json contains no unit results")
+    return [unit["id"] for unit in report["units"] if unit.get("status") != "pass"]
 
 
 def campaign_runs(out: Path) -> list[Path]:
     """The campaign directory and its retries, in attempt order."""
-    return [out] + sorted((p for p in out.glob("retry*") if p.is_dir()),
-                          key=lambda p: int(p.name.removeprefix("retry")))
+    retries = sorted((p for p in out.glob("retry*") if p.is_dir() and p.name.removeprefix("retry").isdigit()),
+                     key=lambda p: int(p.name.removeprefix("retry")))
+    runs = [out, *retries]
+    for attempt, directory in enumerate(runs):
+        if attempt and directory.name != f"retry{attempt}":
+            raise SystemExit(f"expected retry{attempt} before {directory.name}")
+        if not (directory / "report.json").is_file():
+            raise SystemExit(f"Missing {directory}/report.json. Collect the job with "
+                             f"run.py attach {directory} JOB_ID")
+    return runs
 
 
 def retry(out: Path, extra: list[str], capacity: str = "spot") -> int:
     """Rerun at the next setting every unit of the last run under ``out`` that
     did not pass."""
     runs = campaign_runs(out)
+    unfinished = set(unfinished_ids(runs[-1]))
+    if not unfinished:
+        print("All units passed. No retry needed.")
+        return 0
     attempt = len(runs)
     if attempt >= len(SOLVERS):
         raise SystemExit(f"solver ladder exhausted after {len(SOLVERS)} attempts")
     directory = out / f"retry{attempt}"
-    return klt_sim(directory, ["--wait-for-capacity", os.environ.get("KLT_BATCH_CAPACITY_WAIT_S", "600"),
-                               *extra], capacity, attempt, set(unfinished_ids(runs[-1])))
+    directory.mkdir()  # Reserve the attempt before writing its request.
+    return submit(directory, extra, capacity, attempt, unfinished)
 
 
 def attach(out: Path, job_id: str, extra: list[str], capacity: str = "spot") -> int:
-    """Collect a job that ``submit`` launched, for a caller cut off while it waited.
-
-    Launches nothing; the decks are regenerated and must match the job's.
-    """
-    return klt_sim(out, ["--attach", job_id, *extra], capacity)
+    """Collect a job using the request and decks saved when it was launched."""
+    request = out / "request.json"
+    if not request.is_file():
+        retry_dir = out.name.startswith("retry") and out.name.removeprefix("retry").isdigit()
+        if retry_dir or (out / "decks").exists():
+            raise SystemExit(f"Missing saved request {request}. Attach in the original job directory.")
+        request = write_campaign(out, capacity)
+    return klt_sim(request, ["--attach", job_id, *extra])
 
 
 def main(argv: list[str]) -> int:

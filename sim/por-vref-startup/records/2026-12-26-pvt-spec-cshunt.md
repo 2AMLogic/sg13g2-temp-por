@@ -1,6 +1,8 @@
 # Record 2026-12-26-pvt-spec-cshunt: por_vref startup and DC characterization
 
-> **PARTIAL RECORD: 504 of 513 units have results.** Every `n/a` and row absent from a table was **not run**, or ran without the engine exiting 0 (see "Ran without finishing"); neither is a measured failure. Counts below cover only the units that ran.
+> **PARTIAL RECORD: 504 of 513 units have results.** Missing measurements carry no startup verdict.
+
+503 units have schematic-model results. The Q3 model experiment accounts for 1 more.
 
 Characterization against **proposed** spec rows; no pass/fail verdict.
 Schematic-level, typical mismatch (none sampled), no layout parasitics.
@@ -8,7 +10,7 @@ Schematic-level, typical mismatch (none sampled), no layout parasitics.
 - DUT netlist: `design/por_vref.spice`, sha256 `07bd87b0d88156d916cfb4cd5845b80a5695ec38739330d02a0094300b492071`
 - Corner set: `spec` (the spec section 4 nine corners); temperatures [-40, 27, 125] C
 - Simulator: ngspice, `klt sim` deck-list request, backend `batch` (one deck per unit)
-- Transient solver options: `.options cshunt=1e-14` on every transient deck (10 fF from each node to ground). The DC sweep decks carry none.
+- Initial transient solver setting: `.options cshunt=1e-14` (10 fF from each node to ground). The DC sweep decks carry none.
 - Fleet job `klt-sim-ac046e0a183d` on `c6i.4xlarge` (on-demand), worker pool 2, job state `failed` after 226 s
 - Retry 1: Fleet job `klt-sim-e785ef447472` on `c6i.4xlarge` (on-demand), worker pool 2, job state `failed` after 22 s
 - Retry 2: Fleet job `klt-sim-a0dff0bec3a0` on `c6i.4xlarge` (on-demand), worker pool 2, job state `failed` after 41 s
@@ -21,16 +23,16 @@ Schematic-level, typical mismatch (none sampled), no layout parasitics.
 - **DC sweep tolerance**: +/-2% of that nominal.
 - **Started**: at the end of the hold, active current AND `v(vref)` within +/-2% of the DC value at the same supply.
 
-## Startup, full circuit
+## Startup, full circuit with the schematic Q3 model
 
-- `slow100ms`: **73 of 73** points started.
+- `slow100ms`: **72 of 72** points started.
 - `fast10us`: **81 of 81** points started.
 
 Ranges over the units that ran:
 
 | ramp | T (C) | I_C(Q1) end (uA) | vref end (V) | vref peak (V) | supply at activation (V) | IDD end (uA) |
 |---|---|---|---|---|---|---|
-| slow100ms | -40 | 0.392 to 0.480 | 0.485 to 0.494 | 0.690 to 0.858 | 0.738 to 0.783 | 5.836 to 7.235 |
+| slow100ms | -40 | 0.392 to 0.480 | 0.485 to 0.494 | 0.690 to 0.858 | 0.747 to 0.783 | 5.836 to 7.235 |
 | slow100ms | 27 | 0.506 to 0.619 | 0.495 to 0.503 | 0.554 to 0.773 | 0.651 to 0.686 | 5.846 to 7.230 |
 | slow100ms | 125 | 0.680 to 0.828 | 0.514 to 0.532 | 0.556 to 0.665 | 0.481 to 0.521 | 6.001 to 7.393 |
 | fast10us | -40 | 0.392 to 0.480 | 0.485 to 0.494 | 0.820 to 0.927 | 0.722 to 0.733 | 5.836 to 7.235 |
@@ -43,7 +45,7 @@ At -40 C, per corner: I_C(Q1) at the end of the hold in uA, at VDD 1.08 / 1.2 / 
 |---|---|---|
 | tt | 0.432 / 0.432 / 0.432 | 0.432 / 0.432 / 0.432 |
 | ss | 0.431 / 0.431 / 0.431 | 0.431 / 0.431 / 0.431 |
-| ff | 0.433 / n/a / n/a | 0.433 / 0.433 / 0.432 |
+| ff | n/a / n/a / n/a | 0.433 / 0.433 / 0.432 |
 | sf | 0.431 / 0.431 / n/a | 0.431 / 0.431 / 0.431 |
 | fs | n/a / n/a / 0.432 | 0.433 / 0.433 / 0.432 |
 | res_bcs | 0.480 / 0.480 / 0.480 | 0.480 / 0.480 / 0.480 |
@@ -52,6 +54,12 @@ At -40 C, per corner: I_C(Q1) at the end of the hold in uA, at VDD 1.08 / 1.2 / 
 | hbt_wcs | 0.432 / 0.431 / 0.431 | 0.432 / 0.431 / 0.431 |
 
 `vref peak` is the largest value during the ramp and hold: the startup switch pulls the mirror gate low, so the output overshoots before the amplifier takes over.
+
+## Q3 model experiment
+
+These units disabled Q3 self-heating (`selft=0`). The schematic-model attempts yielded no paired measurement to bound the effect at these points.
+
+- `full_slow100ms_ff_m40_108` (attempt 2) measured 0.433 uA in Q1 and 0.491 V at VREF at the end of the hold (started against same-supply DC).
 
 ## Negative controls (same discharged start)
 
@@ -100,7 +108,7 @@ DC sweep 1.32 V down to 0.6 V in 5 mV steps. This is a continuation from a biase
 
 ## VBE and junction current at +125 C
 
-Model card validity floor: VBE = 0.65 V. **A value marked EXTRAPOLATION lies below it, and every result that depends on that junction at that corner is an extrapolation of the model.** Values were sampled at 100 ms, the end of the 100 ms ramp to 1.20 V. The end-of-hold sample at 199.8 ms is in the bundle.
+Model card validity floor: VBE = 0.65 V. **A value marked EXTRAPOLATION lies below it, and every result that depends on that junction at that corner is an extrapolation of the model.** The decks request junction samples at 100 ms, the end of the 100 ms ramp to 1.20 V. The end-of-hold measurements use 199.8 ms.
 
 | corner | VBE Q1 (V) | I_C Q1 (uA) | VBE Q2 (V) | I_C Q2 (uA) |
 |---|---|---|---|---|
@@ -116,13 +124,17 @@ Model card validity floor: VBE = 0.65 V. **A value marked EXTRAPOLATION lies bel
 
 ## Supersedes `2026-12-26-pvt-spec`
 
-This record replaces `2026-12-26-pvt-spec` as the record of this campaign. That record and its bundle are unchanged.
+This record updates `2026-12-26-pvt-spec` where the schematic model yielded measurements. The initial transient decks use `.options cshunt=1e-14` and request junction samples at ramp end.
 
-- **Solver option.** Every transient deck now carries `.options cshunt=1e-14` (10 fF from each node to ground; ngspice's default is none), and the units that still aborted were retried as "Solver attempts" describes. The DC sweep decks are unchanged.
-- **Unfinished units.** `2026-12-26-pvt-spec` had 13 without results; 4 have results here (`full_slow100ms_ff_m40_108`, `full_slow100ms_sf_m40_108`, `full_slow100ms_ss_m40_132`, `nostartup_slow100ms_ff_27_120`); 9 are still unfinished and listed below with the engine's line (`full_slow100ms_ff_27_108`, `full_slow100ms_ff_27_120`, `full_slow100ms_ff_27_132`, `full_slow100ms_ff_m40_120`, `full_slow100ms_ff_m40_132`, `full_slow100ms_fs_m40_108`, `full_slow100ms_fs_m40_120`, `full_slow100ms_sf_m40_132`, `nostartup_slow100ms_ff_27_132`).
-- **Added measurements.** `ic1_ramp`, `ic2_ramp`, `vbe_q1_ramp`, `vbe_q2_ramp` (the junction values at the end of the ramp).
+The earlier campaign recorded 13 aborted units.
 
-Effect of the option on the units with results in both records: largest difference, this record against `2026-12-26-pvt-spec`.
+- **Schematic-model results (3)** `full_slow100ms_sf_m40_108`, `full_slow100ms_ss_m40_132`, `nostartup_slow100ms_ff_27_120`.
+- **Q3 model-variant results only (1)** `full_slow100ms_ff_m40_108`.
+- **Aborted again (9)** `full_slow100ms_ff_27_108`, `full_slow100ms_ff_27_120`, `full_slow100ms_ff_27_132`, `full_slow100ms_ff_m40_120`, `full_slow100ms_ff_m40_132`, `full_slow100ms_fs_m40_108`, `full_slow100ms_fs_m40_120`, `full_slow100ms_sf_m40_132`, `nostartup_slow100ms_ff_27_132`.
+
+The tables give the largest measured differences from `2026-12-26-pvt-spec` over matching schematic-model points. They exclude Q3 model variants.
+
+Additional measurements at shared points include `ic1_ramp`, `ic2_ramp`, `vbe_q1_ramp`, `vbe_q2_ramp`.
 
 **Full circuit, `slow100ms`** (70 units in both):
 
@@ -175,11 +187,11 @@ Effect of the option on the units with results in both records: largest differen
 | `vref_end` | 322 | 0.000247 | 5.29 % |
 | `vref_peak` | 322 | 0.000446 | 1.4 % |
 
-## Run status
+## Schematic-model grid coverage
 
 | variant | bench | units | units with a value missing |
 |---|---|---|---|
-| full | slow100ms | 81 | 8 |
+| full | slow100ms | 81 | 9 |
 | full | fast10us | 81 | 0 |
 | nostartup | slow100ms | 81 | 1 |
 | nostartup | fast10us | 81 | 0 |
