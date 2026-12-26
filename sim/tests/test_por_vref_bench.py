@@ -86,6 +86,19 @@ class BenchTests(unittest.TestCase):
         self.assertNotIn("--wait-for-capacity", cmd)
         self.assertEqual(decks, 513)
 
+    def test_on_demand_capacity_reaches_the_request(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            spec = json.loads(run.write_campaign(out, "on-demand").read_text())
+            self.assertEqual(spec["batch"], {"capacity": "on-demand"})
+            self.assertEqual(len(spec["decks"]), 513)
+            self.assertNotIn("batch", json.loads(run.write_campaign(out).read_text()))
+        self.assertEqual(run.capacity_of(["--submit-only", "--capacity", "on-demand"]),
+                         ("on-demand", ["--submit-only"]))
+        self.assertEqual(run.capacity_of(["--submit-only"]), ("spot", ["--submit-only"]))
+        with self.assertRaises(SystemExit):
+            run.capacity_of(["--capacity", "reserved"])
+
 
 if __name__ == "__main__":
     unittest.main()

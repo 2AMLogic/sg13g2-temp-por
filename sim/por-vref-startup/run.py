@@ -10,6 +10,9 @@ The grid is one `klt sim` deck-list request (one fleet launch for all units).
 ``submit`` waits for the fleet to admit the launch and then for the job; a
 caller stopped inside that wait collects the same job with ``attach`` and the
 id ``submit`` printed to stderr.
+``submit`` and ``attach`` take ``--capacity on-demand``: the job then runs
+outside the Spot vCPU budget, on capacity Spot cannot reclaim, at the fleet's
+on-demand rates. Give ``attach`` the value the job was submitted with.
 Characterization against proposed spec rows: no pass/fail limit is applied.
 Standard library only; PVT sections come from sim/harness/corners.py.
 """
@@ -149,21 +152,40 @@ def generated() -> dict[str, str]:
     return {f"{v}_{k}.spice": body(v, k) for v, k in plan()}
 
 
-def write_campaign(out: Path) -> Path:
-    """Write every unit deck and the one deck-list request into ``out``."""
+def write_campaign(out: Path, capacity: str = "spot") -> Path:
+    """Write every unit deck and the one deck-list request into ``out``.
+
+    ``capacity`` is the purchase model the fleet is asked for. The default
+    writes no ``batch`` key, which the fleet reads as Spot.
+    """
     (out / "decks").mkdir(parents=True, exist_ok=True)
     entries = []
     for uid, variant, kind, corner, temp, vdd in units():
         (out / "decks" / f"{uid}.spice").write_text(deck(variant, kind, corner, temp, vdd))
         entries.append({"id": uid, "deck": f"decks/{uid}.spice", "timeout_s": 300})
+    spec = {"models": {"pdk": "ihp-sg13g2"}, "decks": entries}
+    if capacity != "spot":
+        spec["batch"] = {"capacity": capacity}
     request = out / "request.json"
-    request.write_text(json.dumps(
-        {"models": {"pdk": "ihp-sg13g2"}, "decks": entries}, indent=1) + "\n")
+    request.write_text(json.dumps(spec, indent=1) + "\n")
     return request
 
 
-def klt_sim(out: Path, args: list[str]) -> int:
-    request = write_campaign(out)
+def capacity_of(args: list[str]) -> tuple[str, list[str]]:
+    """(--capacity VALUE) and the arguments left for `klt sim`."""
+    args = list(args)
+    if "--capacity" not in args:
+        return "spot", args
+    at = args.index("--capacity")
+    value = args[at + 1:at + 2]
+    if value not in (["on-demand"], ["spot"]):
+        raise SystemExit("--capacity takes `spot` or `on-demand`")
+    del args[at:at + 2]
+    return value[0], args
+
+
+def klt_sim(out: Path, args: list[str], capacity: str = "spot") -> int:
+    request = write_campaign(out, capacity)
     cmd = ["klt", "sim", str(request), "--backend", "batch", *args,
            "-o", str(out / "artifacts"), "--report-out", str(out / "report.json"),
            "--format", "json"]
@@ -171,18 +193,18 @@ def klt_sim(out: Path, args: list[str]) -> int:
         return subprocess.run(cmd, stdout=fh, check=False).returncode
 
 
-def submit(out: Path, extra: list[str]) -> int:
+def submit(out: Path, extra: list[str], capacity: str = "spot") -> int:
     """Launch the grid and wait for it. The job id is printed to stderr at launch."""
     wait = os.environ.get("KLT_BATCH_CAPACITY_WAIT_S", "600")
-    return klt_sim(out, ["--wait-for-capacity", wait, *extra])
+    return klt_sim(out, ["--wait-for-capacity", wait, *extra], capacity)
 
 
-def attach(out: Path, job_id: str, extra: list[str]) -> int:
+def attach(out: Path, job_id: str, extra: list[str], capacity: str = "spot") -> int:
     """Collect a job that ``submit`` launched, for a caller cut off while it waited.
 
     Launches nothing; the decks are regenerated and must match the job's.
     """
-    return klt_sim(out, ["--attach", job_id, *extra])
+    return klt_sim(out, ["--attach", job_id, *extra], capacity)
 
 
 def main(argv: list[str]) -> int:
@@ -192,9 +214,11 @@ def main(argv: list[str]) -> int:
             (BENCH / name).write_text(text)
         return 0
     if argv[:1] == ["submit"] and len(argv) >= 2:
-        return submit(Path(argv[1]).resolve(), argv[2:])
+        capacity, extra = capacity_of(argv[2:])
+        return submit(Path(argv[1]).resolve(), extra, capacity)
     if argv[:1] == ["attach"] and len(argv) >= 3:
-        return attach(Path(argv[1]).resolve(), argv[2], argv[3:])
+        capacity, extra = capacity_of(argv[3:])
+        return attach(Path(argv[1]).resolve(), argv[2], extra, capacity)
     if argv[:1] == ["record"] and len(argv) == 3:
         from record import write_record
         write_record(Path(argv[1]).resolve(), argv[2])
