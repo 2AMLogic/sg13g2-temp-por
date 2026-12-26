@@ -554,5 +554,35 @@ class CliSmokeTests(unittest.TestCase):
         self.assertIn("SG13G2_PDK_PATH", reason)
 
 
+class ReportCheckTests(unittest.TestCase):
+    def test_an_unswept_axis_fails_its_by_axis_check(self):
+        for kind in ("min_spread_pct_by_axis", "max_spread_pct_by_axis"):
+            with self.subTest(kind=kind):
+                checks = {"vptat": {kind: {"temperature": 10.0}}}
+                failures = report.evaluate_checks(checks, [], {}, None)
+                self.assertEqual(len(failures), 1, failures)
+                failure = failures[0]
+                self.assertEqual(
+                    (failure["measurement"], failure["kind"], failure["axis"], failure["at"]),
+                    ("vptat", kind, "temperature", "axis:temperature"),
+                )
+                self.assertIsNone(failure["value"])
+                self.assertIn("never swept", failure["note"])
+
+    def test_a_swept_axis_passes_while_an_unswept_one_fails(self):
+        results = [
+            runner.PointResult(point=corners.PvtPoint(corners.CORNERS["tt"], temp_c, 1.2),
+                               status="ok", measurements={"vptat": value})
+            for temp_c, value in ((-40.0, 0.5), (27.0, 0.6), (125.0, 0.7))
+        ]
+        checks = {"vptat": {"min_spread_pct_by_axis": {"temperature": 10.0, "supply": 10.0}}}
+        failures = report.evaluate_checks(
+            checks, results, report.summarize(results, ["vptat"]),
+            report.axis_sensitivity(results, ["vptat"]),
+        )
+        self.assertEqual([(f["axis"], f["at"]) for f in failures],
+                         [("supply", "axis:supply")])
+
+
 if __name__ == "__main__":
     unittest.main()
