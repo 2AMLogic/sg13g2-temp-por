@@ -69,6 +69,18 @@ UNIT_TIMEOUT_S = 1500       # per deck; a typical unit takes about four minutes
 FLEET_JOB_CEILING_S = 3600  # max_job_seconds in the archived sim fleet reports
 JOB_OVERHEAD_S = 120        # klt's per-job startup allowance
 POLL_S = 5                  # how often a capped submit checks its batch jobs
+#: An analysis ngspice aborts is retried on these settings, in order, until one
+#: reaches its stop time; the rung that completed is printed as `recoveries_N`.
+#: At -40 C in the slow MOS corners trapezoidal steps at the default tolerance
+#: now and then stop with "Timestep too small" at `xdut.vsense` on a crossing of
+#: the comparator, and no single setting removes it: `method=gear` passed three
+#: such decks and failed in two others, as did `cshunt`, and `itl4` or `trtol`
+#: changed nothing. The default tolerance is restored after each analysis.
+RECOVERY = ("reltol=1.2e-3", "reltol=1.5e-3", "reltol=2e-3", "method=gear")
+#: Before a single transient: drop every earlier plot.
+FRESH = ["destroy all", "let const.reached = 0"]
+#: Before a bisection trial, whose stop time is a vector of the constant plot.
+SEARCH = ["destroy all", "setplot const", "let const.reached = 0"]
 JOB_FILES = ("request.json", "report.json", "stdout.json", "stderr.log")
 IMMUNITY_V = 0.60           # 4a bottom
 REJECT_S = 1e-6             # 4a bottom hold
@@ -294,15 +306,26 @@ def _f(x: float) -> str:
     return f"{x:.12g}"
 
 
+def attempt(tran: str, check: str, prepare: list[str]) -> list[str]:
+    """One transient analysis, then a retry per rung of RECOVERY while the
+    check says it did not reach its stop time. `prepare` drops earlier plots
+    and selects the plot the tran line reads its variables from."""
+    lines = [tran, check]
+    for i, option in enumerate(RECOVERY):
+        lines += ["if const.reached eq 0", f"  option {option}", *[f"  {ln}" for ln in prepare],
+                  f"  {tran}", f"  {check}", "  if const.reached",
+                  f"    let const.rec{i} = const.rec{i} + 1", "  end", "end"]
+    return [*prepare, *lines, "option reltol=1e-3 method=trap"]
+
+
 def transient(step: str, stop: float) -> list[str]:
     """Reject an aborted analysis before measuring a partial window."""
     # An analysis that dies at its first point leaves no `time` vector, and a
     # failed expression does not stop the script. Drop earlier plots and
     # require positive evidence that this transient reached its stop time.
-    return ["destroy all", "let const.reached = 0",
-            f"tran {step} {_f(stop)} 0 {step} uic",
-            f"let const.reached = time[length(time)-1] ge {_f(stop - 1e-12)}",
-            "if const.reached eq 0", "  quit 1", "end"]
+    tran = f"tran {step} {_f(stop)} 0 {step} uic"
+    return [*attempt(tran, f"let const.reached = time[length(time)-1] ge {_f(stop - 1e-12)}",
+                     FRESH), "if const.reached eq 0", "  quit 1", "end"]
 
 
 def rising_search(key: str, rate: float, step: str, pause: float = 0.) -> list[str]:
@@ -332,8 +355,7 @@ def rising_search(key: str, rate: float, step: str, pause: float = 0.) -> list[s
           alter vh = level
           let reached = 0
           let pin = -1e9
-          tran {step} $&stop 0 {step} uic
-          let const.reached = time[length(time)-1] ge const.check
+{chr(10).join("          " + ln for ln in attempt(f"tran {step} $&stop 0 {step} uic", "let const.reached = time[length(time)-1] ge const.check", SEARCH))}
           if const.reached
             let since_check = time - const.check
             meas tran held_pin FIND v(rst_n) WHEN since_check=0 RISE=1
@@ -549,6 +571,7 @@ def control(variant: str, vc: float) -> list[str]:
     # the first analysis (sim/harness/README.md, SG13G2 layer).
     pdk = "$PDK_ROOT/ihp-sg13g2/libs.tech/ngspice"
     lines = ["set num_threads=1", "set numdgt=12", "set measureprec=12", "let fault_bottom = -1"]
+    lines += [f"let const.rec{i} = 0" for i in range(len(RECOVERY))]
     lines += [f"pre_osdi {pdk}/osdi/{n}.osdi" for n in OSDI]
     benches = VARIANTS[variant]
     if "trips" in benches:
@@ -579,6 +602,8 @@ def deck(u: Unit) -> str:
         lines += [f"Vhold hold 0 PULSE(0 1 1000 {_f(FINE_S)} {_f(FINE_S)} {_f(FINE_S)} "
                   f"{_f(4 * FINE_S)} 1)", "Rhold hold 0 1k"]
     lines += [".control", *control(u.variant, u.vdd)]
+    lines += [f"let recoveries_{i} = const.rec{i}" for i in range(len(RECOVERY))]
+    lines += [f"print {' '.join(f'recoveries_{i}' for i in range(len(RECOVERY)))}"]
     # klt reports can omit the stdout digest. Bind the final output marker to
     # all simulation inputs, including the exported DUT and the control script.
     fingerprint = hashlib.sha256("\n".join(lines).encode()).hexdigest()

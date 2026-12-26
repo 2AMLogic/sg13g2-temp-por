@@ -2,9 +2,9 @@
 
 > **PARTIAL RECORD: 58 of 165 units have results.**
 
-The fleet ran the `ss`, `sf` and `res_bcs` corners (27 `full` units) and all 33 `nocap` controls. In five `full` units, ngspice reported "Timestep too small" at `xdut.vsense` on the rising crossing of the 12 V/s ramp. Two decks failed. Three finished with a missing 1.30 V search endpoint for the bisected rising trip.
+The fleet ran the `ss`, `sf` and `res_bcs` corners (27 `full` units) and all 33 `nocap` controls. The deck generator at `67183f8b7b1fb6a4fbf638ac48e20f1ec574abf1` reproduces all 60 archived deck hashes. In five `full` units, ngspice reported "Timestep too small" at `xdut.vsense` on the rising crossing of the 12 V/s ramp. Two decks failed. Three finished with a missing 1.30 V search endpoint for the bisected rising trip.
 
-The fleet refused the `nohys` job for lack of capacity. Three `full` slices (`tt`, `ff`, `fs`) were withdrawn while waiting. Issue #25 tracks the 107 units without verified results (72 unrun `full`, 33 `nohys` and the two failed decks) and a solver setting that completes the crossing.
+The fleet refused the `nohys` job for lack of capacity. Three `full` slices (`tt`, `ff`, `fs`) were withdrawn while waiting. This leaves 107 units without verified results in this record (72 unrun `full`, 33 `nohys` and the two failed decks). Issue #25 tracks the remaining runs and verification of solver recovery across the grid.
 
 - `nohys` submission: batch_no_capacity (6 launch attempts). Diagnostic in `2026-12-26-first-fleet-slices/nohys-stderr.log.gz`.
 

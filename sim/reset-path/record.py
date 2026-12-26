@@ -573,18 +573,27 @@ def measurement_tables(results):
 
 
 def aborted_lines(results: dict, aborted: dict) -> list[str]:
-    """Units whose deck completed although ngspice aborted one of its analyses."""
-    done = {u.uid for u, v in results.items() if v}
-    listed = {uid: lines for uid, lines in aborted.items() if uid in done}
-    if not listed:
+    """Units in which ngspice aborted an analysis, and what the retry ladder recovered."""
+    rows = []
+    for u, v in results.items():
+        if not v:
+            continue
+        rungs = [f"{int(v[f'recoveries_{i}'])} at `{option}`"
+                 for i, option in enumerate(run.RECOVERY) if v.get(f"recoveries_{i}")]
+        if aborted.get(u.uid) or rungs:
+            rows.append((u.uid, aborted.get(u.uid, []), rungs))
+    if not rows:
         return []
+    ladder = ", ".join(f"`{option}`" for option in run.RECOVERY)
     out = ["", "## Aborted analyses inside completed units", "",
-           "These units finished their deck, but ngspice aborted an analysis in each. The "
-           "measurements that analysis owed are `n/a` above and are never counted as within. "
-           "The bisected rising trip needs its 1.30 V search endpoint; without it the sweep "
-           "crossing `Vrise on the 12 V/s ramp` is the only rising trip measured.", ""]
-    for uid, lines in sorted(listed.items()):
-        out.append(f"- `{uid}`: " + " | ".join(lines))
+           "ngspice aborted an analysis in each of these units; the deck then retried it on "
+           f"{ladder}, in that order, and restored the default tolerance afterwards. An analysis "
+           "no rung completed leaves the measurements it owed as `n/a` above, never counted as "
+           "within: the bisected rising trip needs its 1.30 V search endpoint, and without it "
+           "the sweep crossing is the only rising trip measured.", ""]
+    for uid, lines, rungs in sorted(rows):
+        out.append(f"- `{uid}`: " + " | ".join(lines) + "; "
+                   + ("recovered " + ", ".join(rungs) if rungs else "no rung completed it"))
     return out
 
 
@@ -684,6 +693,9 @@ def markdown(results: dict, streams: dict, unfinished: dict, backends: dict, rec
         "- The nocap control removes CF. A negative 4a margin from a released state shows a "
         "false assertion. The nohys control bypasses RB2 permanently; compare its paired "
         "difference with the 5 mV resolution.",
+        "- An analysis ngspice aborts is retried on " + ", ".join(f"`{o}`" for o in run.RECOVERY) +
+        ", in that order, and the default tolerance is restored afterwards. Each retry that "
+        "reached its stop time is counted under the unit below.",
         "",
         "## Counts against the proposed targets",
         "",
