@@ -78,8 +78,8 @@ def is_long(stim: supply.Stimulus) -> bool:
     return (end - start) / max_step > LONG_WINDOW_STEPS
 
 
-def select(pattern: str, long: bool) -> dict[str, supply.Stimulus]:
-    return {k: s for k, s in units(pattern).items() if long or not is_long(s)}
+def select(matched: dict[str, supply.Stimulus], long: bool) -> dict[str, supply.Stimulus]:
+    return {k: s for k, s in matched.items() if long or not is_long(s)}
 
 
 def deck_text(stim: supply.Stimulus) -> str:
@@ -153,10 +153,10 @@ def grade_unit(stim: supply.Stimulus, path: Path, lim: por_checks.PorLimits) -> 
     return row
 
 
-def grade(out: Path, pattern: str, long: bool = False) -> int:
+def grade(out: Path, matched: dict[str, supply.Stimulus], long: bool = False) -> int:
     lim = por_checks.load_por_limits()
     rows = {}
-    selected = select(pattern, long)
+    selected = select(matched, long)
     for uid, stim in selected.items():
         name = unit_dir(uid, deck_text(stim))
         path = next(iter(sorted(
@@ -187,18 +187,20 @@ def main(argv: list[str]) -> int:
     long = "--long" in argv
     argv = [a for a in argv if a != "--long"]
     if argv[:1] == ["submit"] and len(argv) in (2, 3):
-        pattern = argv[2] if len(argv) == 3 else ""
-        members = select(pattern, long)
-        skipped = len(units(pattern)) - len(members)
+        matched = units(argv[2] if len(argv) == 3 else "")
+        members = select(matched, long)
+        skipped = len(matched) - len(members)
         if skipped:
             print(f"left out {skipped} long unit(s); add --long to run them", file=sys.stderr)
         if not members:
             return 2
         return simulate(Path(argv[1]).resolve(), members, "batch")
-    if argv[:1] == ["local"] and len(argv) == 3 and argv[2] in units():
-        return simulate(Path(argv[1]).resolve(), {argv[2]: units()[argv[2]]}, "local")
+    if argv[:1] == ["local"] and len(argv) == 3:
+        matched = units()
+        if argv[2] in matched:
+            return simulate(Path(argv[1]).resolve(), {argv[2]: matched[argv[2]]}, "local")
     if argv[:1] == ["grade"] and len(argv) in (2, 3):
-        return grade(Path(argv[1]).resolve(), argv[2] if len(argv) == 3 else "", long)
+        return grade(Path(argv[1]).resolve(), units(argv[2] if len(argv) == 3 else ""), long)
     print(__doc__, file=sys.stderr)
     return 2
 
