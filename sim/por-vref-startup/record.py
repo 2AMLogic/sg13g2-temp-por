@@ -17,10 +17,6 @@ import run
 
 HERE = Path(__file__).resolve().parent
 
-#: Unit ids listed per line in "Ran without finishing" before "and N more".
-LISTED = 12
-
-
 MEAS_RE = re.compile(r"^(\w+)\s*=\s*([-+]?[0-9.]+(?:[eE][-+]?[0-9]+)?)(?:\s|$)")
 
 
@@ -60,12 +56,17 @@ def fmt(value, scale: float = 1.0, digits: int = 3) -> str:
     return "n/a" if value is None else f"{value * scale:.{digits}f}"
 
 
-def is_active(v: dict, vref_dc: float | None) -> bool:
+def has_active_current(v: dict) -> bool:
+    ic1 = v.get("ic1_end")
+    return ic1 is not None and ic1 >= run.ACTIVE_IC_A
+
+
+def has_started(v: dict, vref_dc: float | None) -> bool:
     """Q1 current at or above the threshold and vref within tolerance of DC."""
-    if v.get("ic1_end") is None or v.get("vref_end") is None or not vref_dc:
+    vref = v.get("vref_end")
+    if vref is None or not vref_dc:
         return False
-    return (v["ic1_end"] >= run.ACTIVE_IC_A
-            and abs(v["vref_end"] / vref_dc - 1) <= run.TOLERANCE)
+    return has_active_current(v) and abs(vref / vref_dc - 1) <= run.TOLERANCE
 
 
 def dc_reference(dc: dict, corner: str, temp: int, vdd: float) -> float | None:
@@ -94,25 +95,28 @@ def unfinished_lines(unfinished: dict) -> list[str]:
     groups: dict[str, list[str]] = {}
     for uid, entry in unfinished.items():
         codes = ", ".join(d.get("code", "?") for d in entry.get("diagnostics", []))
-        groups.setdefault(f"{entry.get('status')} ({codes or 'no diagnostic'})", []).append(uid)
+        label = f"{entry.get('status')} ({codes or 'no diagnostic'})"
+        if entry.get("exit_code") is not None:
+            label += f", exit {entry['exit_code']}"
+        groups.setdefault(label, []).append(uid)
     out = ["", "## Ran without finishing", "",
            "These units have a report entry whose status is not `pass`. Their "
            "partial output is kept in the bundle and is **not** read as a result "
-           "in any table above.", ""]
+           "in any table above. The report's per-unit `diagnostics` contain any "
+           "captured engine messages and output tails.", ""]
     for label, ids in sorted(groups.items()):
-        shown = ", ".join(f"`{uid}`" for uid in sorted(ids)[:LISTED])
-        out.append(f"- {label}: {len(ids)} unit(s): {shown}"
-                   + (f" and {len(ids) - LISTED} more" if len(ids) > LISTED else ""))
+        out.append(f"- Units with {label} ({len(ids)})")
+        out.extend(f"  - `{uid}`" for uid in sorted(ids))
     return out
 
 
 def cold_lines(results: dict, dc: dict) -> list[str]:
-    """I_C(Q1) at the coldest temperature at the end of each ramp, per corner."""
+    """I_C(Q1) at the coldest temperature near the end of each hold, per corner."""
     cold = min(run.TEMPS)
     supplies = " / ".join(f"{v:g}" for v in run.SUPPLIES)
     out = ["", f"At {cold} C, per corner: I_C(Q1) at the end of the hold in uA, at "
-            f"VDD {supplies} V. `not started` marks a point that was not active "
-            "there; `n/a` one with no result.", "",
+            f"VDD {supplies} V. `not started` marks a point that missed the startup "
+            "criterion. `n/a` marks a point with no result.", "",
             "| corner | " + " | ".join(run.RAMPS) + " |",
             "|---|" + "---|" * len(run.RAMPS)]
     for corner in run.resolve_corners([run.CORNER_SET]):
@@ -125,7 +129,7 @@ def cold_lines(results: dict, dc: dict) -> list[str]:
                 if not v or v.get("ic1_end") is None:
                     parts.append("n/a")
                 else:
-                    started = is_active(v, dc_reference(dc, corner.name, cold, vdd))
+                    started = has_started(v, dc_reference(dc, corner.name, cold, vdd))
                     parts.append(f"{v['ic1_end'] * 1e6:.3f}" + ("" if started else " (not started)"))
             cells.append(" / ".join(parts))
         out.append(f"| {corner.name} | " + " | ".join(cells) + " |")
@@ -176,17 +180,16 @@ def markdown(report: dict, results: dict, record_id: str, unfinished: dict) -> s
         f"- **Active current**: Q1 collector current >= {run.ACTIVE_IC_A * 1e6:g} uA.",
         "- **Nominal reference**: the DC `v(vref)` at VDD = 1.2 V, same corner and "
         "temperature.",
-        f"- **Tolerance**: +/-{run.TOLERANCE:.0%} of that nominal.",
+        f"- **DC sweep tolerance**: +/-{run.TOLERANCE:.0%} of that nominal.",
         "- **Started**: at the end of the hold, active current AND `v(vref)` within "
-        "tolerance of the DC value at the same supply.",
+        f"+/-{run.TOLERANCE:.0%} of the DC value at the same supply.",
         "",
         "## Startup, full circuit",
         "",
     ]
     for kind in run.RAMPS:
         units = {k: v for k, v in results[("full", kind)].items() if v}
-        ok = [k for k, v in units.items()
-              if is_active(v, dc_reference(dc, k[0], k[1], k[2]))]
+        ok = [key for key, v in units.items() if has_started(v, dc_reference(dc, *key))]
         bad = sorted(set(units) - set(ok))
         out.append(f"- `{kind}`: **{len(ok)} of {len(units)}** points started."
                    + (" Not started: " + "; ".join(
@@ -221,18 +224,19 @@ def markdown(report: dict, results: dict, record_id: str, unfinished: dict) -> s
         "`vg` to `vdd` (the startup switch then drives that short, so IDD is "
         "large).",
         "",
-        "| variant | ramp | points | points active | max I_C(Q1) end (uA) "
+        "| variant | ramp | points | points active | points started | max I_C(Q1) end (uA) "
         "| max vref end (V) |",
-        "|---|---|---|---|---|---|",
+        "|---|---|---|---|---|---|---|",
     ]
     for variant in ("nostartup", "disabled"):
         for kind in run.RAMPS:
             units = {k: v for k, v in results[(variant, kind)].items() if v}
             ic = [v["ic1_end"] for v in units.values() if v.get("ic1_end") is not None]
             vr = [v["vref_end"] for v in units.values() if v.get("vref_end") is not None]
-            active = sum(i >= run.ACTIVE_IC_A for i in ic)
+            active = sum(has_active_current(v) for v in units.values())
+            started = sum(has_started(v, dc_reference(dc, *key)) for key, v in units.items())
             out.append(f"| {variant} | {kind} | {len(units)} "
-                       f"| {active} | {fmt(max(ic, default=None), 1e6, 6)} "
+                       f"| {active} | {started} | {fmt(max(ic, default=None), 1e6, 6)} "
                        f"| {fmt(max(vr, default=None), 1.0, 4)} |")
     out += [
         "",
@@ -254,14 +258,18 @@ def markdown(report: dict, results: dict, record_id: str, unfinished: dict) -> s
                    f"| {fmt(v.get('vref_108'), 1, 4)} | {fmt(v.get('vref_120'), 1, 4)} "
                    f"| {fmt(v.get('vref_132'), 1, 4)} "
                    f"| {lowest_in_tolerance(v.get('vdd_out_max'))} |")
+    hot_ramp = "slow100ms"
+    ramp_ms = run.RAMPS[hot_ramp][0] * 1000
+    sample_ms = run.hold_sample_time(hot_ramp) * 1000
     out += [
         "",
         "## VBE and junction current at +125 C",
         "",
         f"Model card validity floor: VBE = {run.VBE_FLOOR_V} V. **A value marked "
         "EXTRAPOLATION lies below it, and every result that depends on that "
-        "junction at that corner is an extrapolation of the model.** Values are "
-        "from the end of the 100 ms ramp to 1.20 V.",
+        "junction at that corner is an extrapolation of the model.** Values were "
+        f"sampled at {sample_ms:g} ms from ramp start, during the hold after the "
+        f"rail reached 1.20 V at {ramp_ms:g} ms.",
         "",
         "| corner | VBE Q1 (V) | I_C Q1 (uA) | VBE Q2 (V) | I_C Q2 (uA) |",
         "|---|---|---|---|---|",
@@ -271,7 +279,7 @@ def markdown(report: dict, results: dict, record_id: str, unfinished: dict) -> s
         mark = "" if x is None or x >= run.VBE_FLOOR_V else " EXTRAPOLATION"
         return fmt(x) + mark
 
-    for (corner, temp, vdd), v in results[("full", "slow100ms")].items():
+    for (corner, temp, vdd), v in results[("full", hot_ramp)].items():
         if temp == 125 and vdd == 1.2 and v:
             out.append(f"| {corner} | {vbe(v.get('vbe_q1'))} | {fmt(v.get('ic1_end'), 1e6)} "
                        f"| {vbe(v.get('vbe_q2'))} | {fmt(v.get('ic2_end'), 1e6)} |")
