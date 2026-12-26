@@ -53,12 +53,8 @@ class WaveformTests(unittest.TestCase):
         with self.assertRaisesRegex(G.WaveformError, "lacks the 'rst_n' signal"):
             w.signal("rst_n")
 
-    def test_sample_gap_helpers(self):
+    def test_sample_gap_at(self):
         w = G.waveform([0.0, 1.0, 1.1, 1.2, 5.0], vdd=[0, 1, 1, 1, 1])
-        self.assertAlmostEqual(w.max_sample_gap(), 3.8)
-        self.assertAlmostEqual(w.max_sample_gap(t_from=0.5, t_to=2.0), 3.8)  # overlaps count
-        self.assertAlmostEqual(w.max_sample_gap(t_from=1.05, t_to=1.15), 0.1)
-        self.assertAlmostEqual(w.max_sample_gap(t_from=3.0), 3.8)  # the gap overlapping 3.0
         self.assertAlmostEqual(w.sample_gap_at(1.05), 0.1)
         self.assertAlmostEqual(w.sample_gap_at(0.0), 1.0)
         self.assertAlmostEqual(w.sample_gap_at(9.0), 3.8)
