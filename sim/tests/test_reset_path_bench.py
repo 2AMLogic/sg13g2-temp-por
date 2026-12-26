@@ -30,7 +30,13 @@ def _load(name: str, filename: str):
 run = _load("reset_path_run", "run.py")
 _saved = sys.modules.get("run")
 sys.modules["run"] = run
-record = _load("reset_path_record", "record.py")
+_saved_record = sys.modules.get("record")
+sys.modules["record"] = record = _load("reset_path_record", "record.py")
+differences = _load("reset_path_differences", "differences.py")
+if _saved_record is None:
+    del sys.modules["record"]
+else:
+    sys.modules["record"] = _saved_record
 if _saved is None:
     del sys.modules["run"]
 else:
@@ -646,6 +652,81 @@ class BenchTests(unittest.TestCase):
             self.assertEqual(sorted(p.name for p in bundle.iterdir()),
                              ["full-100-report.json.gz", "full-101-stderr.log.gz", "full-99-report.json.gz",
                               "nocap-00-report.json.gz", "nocap-01-report.json.gz", "stdout.json.gz"])
+
+    def test_differences_name_the_units_that_change_a_verdict(self):
+        fine = differences.with_fine_return()
+        text = "\n".join(differences.section("2026-12-26-fine-return-ff-fs-tt"))
+        self.assertIn(f"measured in {len(fine['full'])} of the 99 `full` units: 8 in this record and "
+                      f"{len(fine['full']) - 8} in earlier records. The other {99 - len(fine['full'])} "
+                      "still carry the 198 ns return and no `rel4` verdict.", text)
+        self.assertIn(f"The controls: `nocap` {len(fine['nocap'])} of 33, `nohys` {len(fine['nohys'])} of 33;", text)
+        # The trip − 50 mV fault of full_tt_125_120 goes from within to unscored; all else stands.
+        table = text.partition("**Units that change a verdict**\n\n")[2].split("\n\n", 1)[0]
+        self.assertIn("| full_tt_125_120 | 4b, 3 µs fault at falling trip − 50 mV | within | unscored |", table)
+        self.assertEqual([line.split(" | ")[0].strip("| ") for line in table.splitlines()
+                          if line.startswith("| full_")], ["full_tt_125_120"])
+        self.assertIn("7 of the 8 units with an earlier result keep every verdict before the "
+                      "return; 1 change at least one.", text)
+        # Its falling decision moved by 52 µV, as the record says, and the bracket did not.
+        row = next(line for line in text.splitlines() if line.startswith("| full_tt_125_120 | no "))
+        self.assertIn("| unchanged | 0.891731 V → 0.891679 V |", row)
+        text = "\n".join(differences.section("2026-12-26-fine-return-bcs-wcs"))
+        self.assertIn("5 of the 6 units with an earlier result keep every verdict before the "
+                      "return; 1 change at least one.", text)
+        table = text.partition("**Units that change a verdict**\n\n")[2].split("\n\n", 1)[0]
+        self.assertEqual({line.split(" | ")[0].strip("| ") for line in table.splitlines()
+                          if line.startswith("| full_")}, {"full_bcs_125_120"})
+
+    def test_sizing_note_counts_the_units_with_the_10_ns_return(self):
+        fine = differences.with_fine_return()
+        sizing = (SIM.parent / "design" / "por_reset-sizing.md").read_text()
+        self.assertIn(f"The 10 ns return is measured at {len(fine['full'])} of the 99 `full` units;", sizing)
+
+    def test_record_lists_the_units_of_a_refused_slice(self):
+        out = Path(tempfile.mkdtemp())
+        refused = out / "full" / "90"
+        refused.mkdir(parents=True)
+        (refused / "request.json").write_text(json.dumps(
+            {"decks": [{"id": "full_tt_27_108"}, {"id": "full_tt_27_132"}]}))
+        (refused / "stderr.log").write_text('[batch_no_capacity] batch backend failed: '
+                                            'shared vCPU budget exhausted after 8 launch attempts\n')
+        md = record.markdown({}, {}, {}, {"full": "batch"}, "t", record.fleet_refusals(out))
+        self.assertIn("- `full/90` submission (2 units: `full_tt_27_108`, `full_tt_27_132`): "
+                      "batch_no_capacity (8 launch attempts). Diagnostic in `t/full-90-stderr.log.gz`.", md)
+
+    def test_return_table_agrees_with_the_release_delay_table_of_each_record(self):
+        units = {u.uid: u for u in run.units()}
+        for path in sorted((SIM / "reset-path" / "records").glob("*/stdout.json.gz")):
+            record_id = path.parent.name
+            now = differences.load(record_id)
+            if not any(differences.traces_return(v) for v in now.values()):
+                continue
+            with self.subTest(record=record_id):
+                md = (SIM / "reset-path" / "records" / f"{record_id}.md").read_text()
+                delays = md.split("## Release delay intervals\n", 1)[1].split("\n## ", 1)[0]
+                rows = [line.strip("|").split("|") for line in delays.splitlines()
+                        if "| 12 V/s recovery from 0.4 V |" in line]
+                self.assertEqual(len(rows), sum(differences.traces_return(v) for v in now.values()))
+                for cells in rows:
+                    cells = [cell.strip() for cell in cells]
+                    # The record's table also carries the independent 1.06 V deadline
+                    # column, and words its verdicts yes / no / n/a.
+                    cells[7] = {"yes": "within", "no": "outside"}.get(cells[7], "unscored")
+                    self.assertEqual(differences.return_cells(units[cells[0]], now[cells[0]])[1:],
+                                     cells[2:6] + [cells[7]])
+
+    def test_every_traced_return_has_a_ten_nanosecond_step_and_a_bracket(self):
+        records = SIM / "reset-path" / "records"
+        for path in sorted(records.glob("*/stdout.json.gz")):
+            for uid, stream in json.loads(gzip.decompress(path.read_bytes())).items():
+                v = record.parse(stream)
+                if "vrise_rel4_lo" not in v:
+                    continue
+                with self.subTest(record=path.parent.name, unit=uid):
+                    self.assertTrue(differences.traces_return(v))
+                    self.assertTrue(record.resolved(v, "m_4c_hold_step"))
+                    self.assertLessEqual(v["vrise_rel4_hi"] - v["vrise_rel4_lo"],
+                                         (run.BISECT_HI_V - run.BISECT_LO_V) / 2 ** run.REL4_BISECT_ITERS + 1e-9)
 
     def test_an_aborted_analysis_is_retried_on_the_ladder_and_counted(self):
         u = run.unit("full", "tt", 27, 1.2)

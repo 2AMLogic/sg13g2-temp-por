@@ -87,9 +87,12 @@ def fleet_refusals(out_dir: Path) -> dict:
                                  data, re.MULTILINE)
                 if code:
                     tries = re.search(r"after (\d+) launch attempt", data)
+                    request = directory / "request.json"
+                    decks = json.loads(request.read_text()).get("decks", []) if request.is_file() else []
                     out[job_label(out_dir, directory)] = {
                         "code": code.group(1) or code.group(2),
                         "attempts": tries.group(1) if tries else "?",
+                        "units": [deck["id"] for deck in decks],
                         "path": path, "file": bundle_name(out_dir, path)}
                     break
     return out
@@ -444,8 +447,9 @@ def sweep_score(v):
     return True if states == (1, 1) else None
 
 
-def summary(results):
-    checks = [
+def checks():
+    """Proposed target -> its score for one unit's measurements and supply."""
+    listed = [
         ("Bisected rising trip, 0.92 to 1.06 V", lambda v, vc: rising_score(v)),
         ("Rising trip, 100 µs paused startup", lambda v, vc: rising_score(v, "vrise_cold1")),
         ("Rising trip, 10 µs paused startup", lambda v, vc: rising_score(v, "vrise_cold2")),
@@ -459,12 +463,15 @@ def summary(results):
         ("4c, cold 10 µs ramp", lambda v, vc: cold_score(v, 2)),
         ("Released high without pull-up", lambda v, vc: npu_score(v, vc)),
     ]
-    checks += [(f"4d, {label}", lambda v, vc, tag=tag: release_score(v, vc, tag))
-               for tag, label in RELEASES]
+    return listed + [(f"4d, {label}", lambda v, vc, tag=tag: release_score(v, vc, tag))
+                     for tag, label in RELEASES]
+
+
+def summary(results):
+    full = [(u, v) for u, v in results.items() if u.variant == "full"]
     out = ["| Proposed target | Within | Outside | Inconclusive or inapplicable | No verified run |",
            "|---|---:|---:|---:|---:|"]
-    full = [(u, v) for u, v in results.items() if u.variant == "full"]
-    for label, check in checks:
+    for label, check in checks():
         scores = [check(v, u.vdd) for u, v in full if v]
         out.append(f"| {label} | {scores.count(True)} | {scores.count(False)} | "
                    f"{scores.count(None)} | {len(full) - len(scores)} |")
@@ -645,7 +652,11 @@ def markdown(results: dict, streams: dict, unfinished: dict, backends: dict, rec
         out += [subset_reason, ""]
     if refusals:
         for job, detail in refusals.items():
-            out.append(f"- `{job}` submission: {detail['code']} ({detail['attempts']} launch attempts). "
+            units = detail.get("units", [])
+            out.append(f"- `{job}` submission"
+                       + (f" ({len(units)} units: {', '.join(f'`{uid}`' for uid in units)}): "
+                          if units else ": ")
+                       + f"{detail['code']} ({detail['attempts']} launch attempts). "
                        f"Diagnostic in `{record_id}/{detail['file']}`.")
         out.append("")
     out += [
