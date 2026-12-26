@@ -228,8 +228,9 @@ corner, with the decks before the retry ladder.
   their deck and three their bisected rising trip. The decks now retry an
   aborted analysis on a tolerance ladder (`run.RECOVERY`).
 
-`sim/reset-path/records/2026-12-26-retry-ladder-rerun-and-res-wcs.md`: those
-five units re-run with the ladder, and the `res_wcs` corner (14 units).
+The [retry-ladder record](../sim/reset-path/records/2026-12-26-retry-ladder-rerun-and-res-wcs.md)
+covers the five re-runs and nine units at the `res_wcs` corner (14 units
+in total).
 
 - **The ladder recovers the crossings.** `full_ss_m40_108` aborted five
   analyses and recovered all five at `reltol=1.2e-3`; both `sf` units
@@ -240,13 +241,21 @@ five units re-run with the ladder, and the `res_wcs` corner (14 units).
   1.30 V endpoint: its rising trip stays unmeasured.
 - **Resistor and capacitor skew swings the filter the other way.** In
   `res_wcs` (τ +21 %) the 1 µs dip is held in all nine units (margin
-  +0.29 V) where `res_bcs` (τ −17 %) asserted in all nine. The same slower
-  filter misses the assertion side: at 0.60 V six of nine units never
-  assert inside the 3 µs fault and three assert at 2.90 to 2.95 µs; at
-  trip − 50 mV they assert in 2.0 to 2.5 µs (within), and the step to
-  0.4 V takes 4.1 to 6.7 µs (all outside). The paired hysteresis narrows
-  to 54 mV at 125 °C, still inside 50 to 150 mV, with the rising trip at
-  0.9459 V.
+  +0.29 V) where `res_bcs` (τ −17 %) asserted in all nine. On the step to
+  0.4 V, all nine `res_wcs` units assert late, in 4.1 to 6.7 µs. The
+  paired hysteresis narrows to 54 mV at 125 °C, still inside 50 to
+  150 mV, with the rising trip at 0.9459 V.
+
+| 3 µs fault at `res_wcs` | Within proposed 4b | Outside | Unscored | Assertion delay from overdrive entry (µs) |
+|---|---:|---:|---:|---:|
+| 0.60 V | 2 | 7 | 0 | 2.900 to 2.947 |
+| trip − 50 mV | 6 | 0 | 3 | 1.980 to 2.539 |
+
+At 0.60 V the pin stayed above 0.20 V throughout the fault in every unit
+outside 4b. For the trip-relative fault, the unscored units reached valid
+low, but their measured supply minima were just above the overdrive
+threshold. Only the six units with a verified entry contribute to that
+delay range.
 
 ## What the first record shows (2026-12-26)
 

@@ -38,6 +38,27 @@ else:
 
 
 class BenchTests(unittest.TestCase):
+    def test_res_wcs_sizing_summary_matches_recorded_faults(self):
+        record_id = "2026-12-26-retry-ladder-rerun-and-res-wcs"
+        source = (SIM / "reset-path" / "records" / f"{record_id}.md").read_text()
+        faults = source.split("## 3 µs faults\n", 1)[1].split("\n## ", 1)[0]
+        rows = [line.strip("| ").split(" | ") for line in faults.splitlines()
+                if line.startswith("| full_res_wcs_")]
+        sizing = (SIM.parent / "design" / "por_reset-sizing.md").read_text()
+        summary = sizing.split(f"{record_id}.md", 1)[1].split("\n## ", 1)[0]
+        summary_rows = [line.strip("| ").split(" | ") for line in summary.splitlines()
+                        if line.startswith("|")]
+
+        for fault in ("0.60 V", "trip − 50 mV"):
+            with self.subTest(fault=fault):
+                matching = [row for row in rows if row[1] == fault]
+                self.assertEqual(len({row[0] for row in matching}), 9)
+                scores = [row[-1] for row in matching]
+                counts = [str(scores.count(score)) for score in ("yes", "no", "n/a")]
+                delays = [float(row[5]) for row in matching if row[5] != "n/a"]
+                delay_range = f"{min(delays):.3f} to {max(delays):.3f}"
+                self.assertIn([fault, *counts, delay_range], summary_rows)
+
     def test_committed_testbenches_match_generator(self):
         for name, text in run.generated().items():
             self.assertEqual((run.BENCH / name).read_text(), text,
