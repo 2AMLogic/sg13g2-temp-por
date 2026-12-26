@@ -306,6 +306,13 @@ units at the end of this section.
 | `bcs` | 0.91855 | n/a | n/a | no | n/a |
 | `wcs` | 0.96777 | 0.87964 | 88.13 | yes | yes |
 
+The `bcs` row above, and the 4 crossings reported for `bcs` at 1.20 V, are
+superseded by the later
+[10 ns return record](../sim/reset-path/records/2026-12-26-fine-return-bcs-wcs.md):
+on its changed deck the comparator crosses twice, the falling decision is
+0.91663 V and the paired difference 1.92 mV (outside 50 to 150 mV). That unit
+therefore also loses the hysteresis; see the end of this section.
+
 - **The 1 µs dip asserts in every `bcs` unit** (nine of nine outside 4a,
   margins −0.54 to −0.66 V). `tt` and both HBT corners assert at −40 °C at
   1.08 and 1.20 V and at 27 °C and 1.08 V (six of nine within), `ff` at −40 °C
@@ -347,9 +354,15 @@ largest step over the return window is 9.901 ns and each crossing has its own
 10.7 µV bracket. The pin leaves valid low 1.46 to 2.38 µs after the crossing
 in `bcs` at −40 °C, 1.87 to 2.78 µs at 27 °C, and 3.00 to 4.24 µs in `wcs` at
 every temperature: within both 4d limits. In `bcs` at 125 °C it leaves at
-1.31 to 2.22 µs but reads 0.598 V, half-rail, 2 ms after the return, so the
-release does not hold: outside. Every measurement before the return equals
-the earlier record of the same unit.
+1.31 to 2.22 µs and is still released 2 ms after the return (0.598 V above
+half-rail), but it reaches half-rail with VDD at 0.917 V, below the 0.92 V
+floor, so it is outside: the same low trip that puts the unit outside row 2.
+Measurements before the return differ from the earlier record. In `bcs` at
+125 °C the comparator now yields a falling decision, which also scores its
+0.60 V fault (within 4b) and runs the trip − 50 mV fault (unscored), the step
+(within 4c, 2.859 µs) and that fault's return (leaves at 0.820 to 0.965 µs,
+outside 4d). The other five units move slightly and keep every verdict; the
+record lists the differences.
 
 ## What the first record shows (2026-12-26)
 

@@ -2,7 +2,7 @@
 
 > **PARTIAL RECORD: 6 of 165 units have results.**
 
-Six `full` units at 1.20 V, `bcs` and `wcs` at −40, 27 and 125 °C, on the decks that trace the 12 V/s return from 0.4 V at 10 ns and bracket its crossing (issue #53): one fleet job, `klt-sim-eeb736642aa8` on `m6i.4xlarge` (pool of 8), submitted with `klt sim --submit-only --wait-for-capacity 600` and attached by job id. These are the first units beyond TT / 27 °C / 1.20 V on these decks ([fine-return record](2026-12-26-fine-return-tt.md)). The other 92 `full` units ran the earlier decks, whose return was traced at 198 ns and counts no `rel4` pass ([remaining corners record](2026-12-26-remaining-corners-and-nohys.md)); every other unit of the grid is in an earlier record. Every measurement before the return matches the earlier record of the same unit.
+Six `full` units at 1.20 V, `bcs` and `wcs` at −40, 27 and 125 °C, on the decks that trace the 12 V/s return from 0.4 V at 10 ns and bracket its crossing (issue #53): one fleet job, `klt-sim-eeb736642aa8` on `m6i.4xlarge` (pool of 8), submitted with `klt sim --submit-only --wait-for-capacity 600` and attached by job id. These are the first units beyond TT / 27 °C / 1.20 V on these decks ([fine-return record](2026-12-26-fine-return-tt.md)). The other 92 `full` units ran the earlier decks, whose return was traced at 198 ns and counts no `rel4` pass ([remaining corners record](2026-12-26-remaining-corners-and-nohys.md)); every other unit of the grid is in an earlier record. Measurements taken before the return do not all equal the earlier ones: `full_bcs_125_120` changes verdicts, and the other five units move slightly without changing any (see Campaign coverage).
 
 Characterization against proposed spec rows 2–4. Schematic devices, ideal reference, no mismatch or layout parasitics.
 
@@ -17,11 +17,39 @@ Characterization against proposed spec rows 2–4. Schematic devices, ideal refe
 
 The 12 V/s return from 0.4 V at 10 ns is now measured in seven of the 99
 `full` units: TT, 27 °C and 1.20 V in the
-[fine-return record](2026-12-26-fine-return-tt.md), and the six here. Every
-measurement before the return equals the
-[remaining-corners record](2026-12-26-remaining-corners-and-nohys.md) of the
-same unit. The other 92 `full` units still carry the 198 ns return and no
-`rel4` verdict.
+[fine-return record](2026-12-26-fine-return-tt.md), and the six here. The other
+92 `full` units still carry the 198 ns return and no `rel4` verdict.
+
+### Differences before the return from the remaining-corners record
+
+This record supersedes the
+[remaining-corners record](2026-12-26-remaining-corners-and-nohys.md) for these
+six units. The trips script did not change between the two, but the deck around
+it did (issue #53 added the return's bracket-search sources and changed the dip
+clock). The differences are attributed to the solver taking a different path on
+the changed deck; no controlled rerun isolates that.
+
+**`full_bcs_125_120` changes verdicts.** The comparator crosses half-rail twice
+on the 12 V/s cycle, against 4 times before, so a falling decision now
+qualifies. With a paired difference of 1.92 mV the unit has almost no
+hysteresis, and the crossing count is evidently sensitive to the solver path.
+
+| Measurement | Earlier record | This record |
+|---|---|---|
+| Falling decision / paired difference | n/a | 0.91663 V / 1.92 mV, outside 50 to 150 mV |
+| Comparator / pin transitions, row 3 | 4 / 2, outside | 2 / 2, within |
+| 4b at 0.60 V | unscored | within |
+| 4b at trip − 50 mV | not run | pin asserted; unscored (the recorded bottom, 0.866634 V, is 17 nV above the trip − 50 mV the grader recomputes) |
+| 4c step to 0.4 V | not run | within, 2.859 µs |
+| 4d return from trip − 50 mV | not run | leaves valid low at 0.820 to 0.965 µs, outside |
+
+**The other five units keep every earlier verdict.** Rising brackets are
+identical. Falling decisions, paired differences and measured fault bottoms move
+by at most 0.12 mV, the minimum pin voltage in the 0.60 V fault of
+`full_wcs_125_120` by 0.3 mV, the largest pin voltage after the step deadline in
+`full_bcs_27_120` from 0.36098 to 0.36047 V, and assertion and release delays by
+a few nanoseconds, except the 12 V/s startup interval of `full_wcs_m40_120`,
+which moves about 5 µs (−143.840 to 104.025 µs, now −138.772 to 109.093 µs).
 
 ## Measurement criteria
 
