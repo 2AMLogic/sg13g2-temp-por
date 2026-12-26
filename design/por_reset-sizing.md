@@ -82,7 +82,7 @@ comparator (bias `(VDD − Vgs) / RBIAS` falls as `Vgs` rises) with the
 longest filter (τ +21 % at R and C both +10 %), giving about 1.7 µs of filter
 plus a slower comparator; `bcs` is the fastest pair with the shortest filter
 (τ −17 %), where the 1 µs dip is closest to asserting. The nine section 4
-corners exercise neither combination on its own. The record runs all eleven.
+corners exercise neither combination on its own. The benches cover all eleven.
 
 The timing window is narrow by construction: between a 1 µs pulse plus the
 edge and comparator time (about 1.3 µs) and the 3 µs deadline, a single RC
@@ -107,11 +107,12 @@ With LV-only devices the valid-low bound at 0.4 V is reached where the NMOS
 threshold allows it and not elsewhere; widening `ON` cannot buy seven decades
 of sub-threshold current. If 4c is to hold at the cold slow corner it needs a
 low-threshold device or a change to the row through a decision record. The
-record reports `RST_N` at 0.4 V per corner, both at cold start and after the
-step from released.
+benches report `RST_N` at 0.4 V per corner (`m_cold1_lo`, `m_4c_lo`), both at
+cold start and after the step from released.
 
 Released, `OP` charges 10 pF in well under a microsecond and `RST_N` sits at
-`VDD` with no pull-up; the record shows that level beside the loaded one.
+`VDD` with no pull-up; the benches report that level (`m_npu`) beside the
+loaded one.
 
 ## Supply current
 
@@ -136,7 +137,7 @@ spacing, about 38 % of the proposed 0.04 mm² for the whole macro.
   1 / 0.76, the divider ratio and `RB2` set the trips and hysteresis, and
   none of their spreads is sampled.
 - The input pair's tail is in triode below about 0.7 V; the decision survives
-  but slows, which the 0.60 V fault delay in the record shows.
+  but slows, which the 0.60 V fault delay bench shows.
 - Only the section 3 waveforms the issue names are benched: the five ramp
   rates for row 2, the 10 ns and 1 ns edges and the ramp-recovery set are not.
 - The divider resistors are 1 µm wide, below the 2 µm the process

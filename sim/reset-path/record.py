@@ -21,6 +21,9 @@ HERE = Path(__file__).resolve().parent
 LISTED = 12
 
 MEAS_RE = re.compile(r"^(\w+)\s*=\s*([-+]?[0-9.]+(?:[eE][-+]?[0-9]+)?)(?:\s|$)")
+#: The last name each variant's script prints; a stdout that carries it ran to
+#: the end of its deck.
+LAST_PRINT = {"full": "m_npu_t", "nocap": "vb", "nohys": "m_vsense"}
 
 #: Proposed targets the tables are read against (spec rows 2 to 4).
 RISE_MIN, RISE_MAX = 0.92, 1.06
@@ -83,10 +86,23 @@ def collect(out_dir: Path) -> tuple[dict, dict, dict, dict]:
         for unit in report.get("units", []):
             if unit.get("status") != "pass":
                 unfinished[unit["id"]] = unit
+    no_report = []
     for u in run.units():
         data = find_stdout(out_dir, u)
         streams[u.uid] = data.decode("utf-8", errors="replace")
-        results[u] = {} if (not data or u.uid in unfinished) else parse(streams[u.uid])
+        if not data or u.uid in unfinished:
+            results[u] = {}
+        elif (out_dir / u.group / "report.json").is_file():
+            results[u] = parse(streams[u.uid])
+        elif LAST_PRINT[u.variant] in parse(streams[u.uid]):
+            # No report yet (a job still running or collected by hand): a unit
+            # whose script reached its last print is a result; the rest are not.
+            results[u] = parse(streams[u.uid])
+            no_report.append(u.uid)
+        else:
+            results[u] = {}
+            no_report.append(u.uid)
+    collect.no_report = no_report
     return results, streams, unfinished, backends
 
 
