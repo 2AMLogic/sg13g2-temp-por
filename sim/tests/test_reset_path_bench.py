@@ -398,8 +398,10 @@ class BenchTests(unittest.TestCase):
         self.assertIn("alter vd = 0\nalter vs = 0\nalter vl4 = 1\nsetplot const\n", search)
         self.assertIn(f"let check = {run._f(resume)} + (level - 0.4) / 12 + 0.001", search)
         self.assertIn(f"while it lt 2 or (it lt {2 + run.REL4_BISECT_ITERS} and bracket)", search)
-        self.assertIn(f"tran {run._f(run.REL4_SEARCH_STEP_S)} $&stop 0 {run._f(run.REL4_SEARCH_STEP_S)} uic",
-                      search)
+        # An aborted return trial retries at the same search level and time step on every rung.
+        step = run._f(run.REL4_SEARCH_STEP_S)
+        trials = [line.strip() for line in search.splitlines() if line.strip().startswith("tran ")]
+        self.assertEqual(trials, [f"tran {step} $&stop 0 {step} uic"] * (1 + len(run.RECOVERY)))
         self.assertIn("let vrise_rel4_lo = lo", search)
         # The return bracket is narrow enough to resolve the 1 µs floor at
         # 12 V/s; the eight-halving bracket of the other searches is not.
@@ -588,7 +590,7 @@ class BenchTests(unittest.TestCase):
         lines = run.deck(u).splitlines()
         self.assertEqual(lines[-8:-4], [f"let recoveries_{i} = const.rec{i}" for i in range(4)])
         self.assertEqual(lines[-4], "print recoveries_0 recoveries_1 recoveries_2 recoveries_3")
-        # Every transient analysis site (three bisection loops, five single transients) is
+        # Every transient analysis site (four bisection loops, five single transients) is
         # prepared by dropping earlier plots, followed by one retry per rung gated on the one
         # before not reaching its stop time, and ends by restoring the default tolerance.
         def prepare_of(i):
@@ -599,7 +601,7 @@ class BenchTests(unittest.TestCase):
 
         sites = [i for i, ln in enumerate(lines) if ln.strip().startswith("tran ")
                  and not prepare_of(i)[1].startswith("option ")]
-        self.assertEqual(len(sites), 8)
+        self.assertEqual(len(sites), 9)
         for i in sites:
             tran, check = lines[i].strip(), lines[i + 1].strip()
             indent = lines[i][:len(lines[i]) - len(lines[i].lstrip())]
@@ -610,17 +612,16 @@ class BenchTests(unittest.TestCase):
             else:
                 self.assertEqual(prepare, run.FRESH)
             self.assertIn("let const.reached = time[length(time)-1] ge", check)
-            block = lines[i + 2:i + 2 + (8 + len(prepare)) * len(run.RECOVERY)]
             expected = []
             for n, option in enumerate(run.RECOVERY):
                 expected += [f"{indent}if const.reached eq 0", f"{indent}  option {option}",
                              *[f"{indent}  {ln}" for ln in prepare],
                              f"{indent}  {tran}", f"{indent}  {check}", f"{indent}  if const.reached",
                              f"{indent}    let const.rec{n} = const.rec{n} + 1", f"{indent}  end", f"{indent}end"]
-            self.assertEqual(block, expected, lines[i] + "\n" + "\n".join(lines[i + 1:i + 44]))
-            self.assertEqual(lines[i + 2 + (8 + len(prepare)) * len(run.RECOVERY)],
-                             f"{indent}option reltol=1e-3 method=trap")
-        self.assertEqual(sum("$&stop" in lines[i] for i in sites), 3)
+            end = i + 2 + len(expected)
+            self.assertEqual(lines[i + 2:end], expected)
+            self.assertEqual(lines[end], f"{indent}option reltol=1e-3 method=trap")
+        self.assertEqual(sum("$&stop" in lines[i] for i in sites), 4)
         self.assertEqual(lines.count("let const.rec0 = 0"), 1)
 
     def test_control_interpretation_follows_measurements(self):
@@ -892,18 +893,17 @@ Rsense vsense vdd 100k
         self.assertEqual(calls[0][calls[0].index("--wait-for-capacity") + 1], "600")
         self.assertEqual(request["options"], {"max_workers": run.WORKERS})
         self.assertEqual(request["decks"], [{"id": uid, "deck": f"decks/{uid}.spice",
-                                             "timeout_s": run.UNIT_TIMEOUT_S}
+                                             "timeout_s": 3300}
                                             for uid in ("full_tt_27_108", "full_tt_27_120", "full_tt_27_132")])
 
     def test_submit_caps_default_and_requested_slices_at_whole_worker_waves(self):
         controls = [u for u in run.units() if u.group == "nocap"]
-        # 120 s startup plus two 1500 s waves fits exactly at 3120 s.
+        # One wave fits at 3420 s. Even an oversized request is capped at eight workers.
         for count, ceiling, flags, sizes in (
-            (33, 3600, [], [11, 11, 11]),
-            (33, 7200, [], [11, 11, 11]),
-            (16, 3120, [], [16]),
-            (17, 3120, ["--units-per-job", "99"], [8, 9]),
-            (16, 3119, [], [8, 8]),
+            (33, 3600, [], [6, 7, 6, 7, 7]),
+            (33, 7200, [], [6, 7, 6, 7, 7]),
+            (8, 3420, [], [8]),
+            (9, 3420, ["--units-per-job", "99"], [4, 5]),
         ):
             with self.subTest(count=count, ceiling=ceiling, flags=flags), tempfile.TemporaryDirectory() as tmp:
                 out = Path(tmp)
@@ -928,11 +928,18 @@ Rsense vsense vdd 100k
                     bound = run.JOB_OVERHEAD_S + waves * max(deck["timeout_s"] for deck in decks)
                     self.assertLessEqual(bound, min(ceiling, run.FLEET_JOB_CEILING_S))
 
+    def test_batch_unit_limit_adds_workers_only_for_a_complete_second_wave(self):
+        two_waves = run.JOB_OVERHEAD_S + 2 * run.UNIT_TIMEOUT_S
+        with mock.patch.object(run, "FLEET_JOB_CEILING_S", two_waves):
+            for ceiling, waves in ((two_waves - 1, 1), (two_waves, 2)):
+                with mock.patch.dict(os.environ, KLT_BATCH_MAX_JOB_SECONDS=str(ceiling)):
+                    self.assertEqual(run.batch_unit_limit(), waves * run.WORKERS, ceiling)
+
     def test_batch_refuses_if_one_wave_cannot_fit_and_local_still_runs(self):
-        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {"KLT_BATCH_MAX_JOB_SECONDS": "1619"}):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {"KLT_BATCH_MAX_JOB_SECONDS": "3419"}):
             out = Path(tmp) / "campaign"
             with mock.patch.object(subprocess, "Popen") as launch:
-                with self.assertRaisesRegex(SystemExit, "exceeds the 1619 s batch job ceiling"):
+                with self.assertRaisesRegex(SystemExit, "3300 s deck plus 120 s startup exceeds the 3419 s"):
                     run.submit(out, "^full_tt_27_")
                 launch.assert_not_called()
                 self.assertFalse(out.exists())
@@ -992,13 +999,13 @@ Rsense vsense vdd 100k
             events.append(("start", name))
             return Job(name)
 
-        wanted = [u.uid for u in run.units() if u.uid.startswith(("full_tt_", "full_ss_", "full_ff_"))]
-        self.assertEqual(len(wanted), 27)
+        wanted = [u.uid for u in run.units() if u.uid.startswith("full_tt_")]
+        self.assertEqual(len(wanted), 9)
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp)
             with mock.patch.object(subprocess, "Popen", side_effect=popen), \
                     mock.patch.object(time, "sleep", side_effect=lambda s: events.append("poll")):
-                self.assertEqual(run.submit(out, "^full_(tt|ss|ff)_", "batch", units_per_job=9, in_flight=2), 0)
+                self.assertEqual(run.submit(out, "^full_tt_", "batch", units_per_job=3, in_flight=2), 0)
             # Two jobs run at a time: nothing starts before one of them has exited.
             steps = [e for e in events if e != "poll"]
             self.assertEqual(steps, [("start", "00"), ("start", "01"), ("exit", "00"), ("exit", "01"),
@@ -1012,7 +1019,7 @@ Rsense vsense vdd 100k
                 self.assertEqual(cmd[cmd.index("--report-out") + 1], str(Path(cmd[2]).parent / "report.json"))
             requests = [json.loads(Path(cmd[2]).read_text()) for cmd in calls]
             self.assertEqual([[e["id"] for e in r["decks"]] for r in requests],
-                             [wanted[:9], wanted[9:18], wanted[18:]])
+                             [wanted[:3], wanted[3:6], wanted[6:]])
             self.assertTrue(all(r["options"] == {"max_workers": run.WORKERS} for r in requests))
             # An unsplit group keeps its own directory and is never reused.
             with mock.patch.object(subprocess, "Popen", side_effect=AssertionError("no launch")):
@@ -1022,7 +1029,7 @@ Rsense vsense vdd 100k
             (out / "full" / "99").mkdir()
             with mock.patch.object(subprocess, "Popen", side_effect=popen), \
                     mock.patch.object(time, "sleep"):
-                self.assertEqual(run.submit(out, "^full_tt_27_108$", "batch", units_per_job=9, in_flight=1), 0)
+                self.assertEqual(run.submit(out, "^full_tt_27_108$", "batch", units_per_job=3, in_flight=1), 0)
             self.assertEqual(Path(calls[-1][2]).parent.relative_to(out).as_posix(), "full/100")
             self.assertEqual([e["id"] for e in json.loads(Path(calls[-1][2]).read_text())["decks"]],
                              ["full_tt_27_108"])

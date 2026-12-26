@@ -68,7 +68,7 @@ HOLD_S = 2e-3               # hold after a ramp or a recovery (section 3)
 PAUSE_S = 100e-6            # 4c pause / hold at 0.4 V
 EDGE_S = 100e-9             # dip edges, 10-90 %
 WORKERS = 8                 # ngspice processes per fleet instance (one per physical core)
-UNIT_TIMEOUT_S = 1500       # per deck; a typical unit takes about four minutes
+UNIT_TIMEOUT_S = 3300       # the full TT deck with the 10 ns return took 2570 s
 FLEET_JOB_CEILING_S = 3600  # max_job_seconds in the archived sim fleet reports
 JOB_OVERHEAD_S = 120        # klt's per-job startup allowance
 POLL_S = 5                  # how often a capped submit checks its batch jobs
@@ -96,7 +96,6 @@ AFTER_REJECT_S = 10e-6      # 4a: stay high for 10 us after recovery
 FINE_S = 10e-9              # time step for 100 ns edges, adjacent holds and the 12 V/s return
 DIP_MAX_STEP_S = 2e-6       # ordinary ngspice tmax on the dip transient
 REL4_SEARCH_STEP_S = 20e-6  # the 12 V/s bracket search replays the dips without the fine clock
-UNIT_TIMEOUT_S = 3300       # per deck; the 10 ns return takes about 40 minutes per unit
 PAD_S = 100e-9              # dip window: 100 ns before the fall, 100 ns after the return
 NPU_HOLD_S = T_REL_MAX_S + 20e-6    # no-pull-up bench: past the release deadline
 
