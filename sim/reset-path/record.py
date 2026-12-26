@@ -185,6 +185,25 @@ def rising_key(tag):
     return "vrise" if tag == "ramp" else f"vrise_{tag}"
 
 
+def event_step(v, vc, tag, event):
+    """Time step the trace used around a release event."""
+    if tag in ("rel2", "rel3"):
+        fine_end = release_edge(v, vc, tag)[0] + run.EDGE_S / 0.8 + run.AFTER_REJECT_S
+        return run.FINE_S if event + run.FINE_S < fine_end else 2e-6
+    return {"ramp": 10e-6, "rel4": 2e-6, "cold1": 0.5e-6, "cold2": 50e-9}[tag]
+
+
+def release_rail(v, vc, tag):
+    """VDD interval at which the pin reached half-rail, from the ideal supply edge."""
+    edge, event = release_edge(v, vc, tag), v.get(f"m_{tag}_high")
+    if edge is None or event is None:
+        return None
+    start, bottom, rate, top, _ = edge
+    step = event_step(v, vc, tag, event)
+    return tuple(min(max(bottom + rate * (t - start), bottom), top)
+                 for t in (event - step, event + step))
+
+
 def release_bounds(v, vc, tag):
     """Intervals for leaving low and reaching high, with bracket and step uncertainty.
 
@@ -205,18 +224,17 @@ def release_bounds(v, vc, tag):
     def interval(event):
         if event is None:
             return None
-        if tag in ("rel2", "rel3"):
-            fine_end = start + run.EDGE_S / 0.8 + run.AFTER_REJECT_S
-            step = run.FINE_S if event + run.FINE_S < fine_end else 2e-6
-        else:
-            step = {"ramp": 10e-6, "rel4": 2e-6, "cold1": 0.5e-6,
-                    "cold2": 50e-9}[tag]
+        step = event_step(v, vc, tag, event)
         return event - late - step, event - early + step
 
     return interval(v.get(f"m_{tag}_t")), interval(v.get(f"m_{tag}_high")), end - late
 
 
 def release_score(v, vc, tag):
+    # The floor is absolute: no trip bracket is needed to show a release below it.
+    rail = release_rail(v, vc, tag)
+    if rail and rail[1] < RISE_MIN:
+        return False
     prior, final = v.get(f"m_{tag}_start"), v.get(f"m_{tag}_end")
     if prior is None or final is None:
         return None
@@ -239,7 +257,8 @@ def release_score(v, vc, tag):
         return False
     if high is None and final < 0 and observed >= run.T_REL_MAX_S:
         return False
-    if leaving and leaving[0] >= run.T_REL_MIN_S and high and high[1] <= run.T_REL_MAX_S and final >= 0:
+    if leaving and leaving[0] >= run.T_REL_MIN_S and high and high[1] <= run.T_REL_MAX_S and final >= 0 \
+            and rail and rail[0] >= RISE_MIN:
         return True
     return None
 
@@ -256,6 +275,30 @@ def immunity_score(v):
     return None
 
 
+def resolved(v, key):
+    """The trace sampled the whole hold at the fine step (section 3)."""
+    step = v.get(key)
+    return step is not None and step <= run.FINE_S * 1.001
+
+
+def cold_score(v, i):
+    """A sampled excursion is evidence; a held claim also needs the resolution."""
+    held = within(v.get(f"m_cold{i}_max"), -float("inf"), run.VALID_LOW_V)
+    if held and not resolved(v, f"m_cold{i}_hold_step"):
+        return None
+    return held
+
+
+def npu_score(v, vc):
+    """Both the startup and the recovery must be high by the release deadline."""
+    keys = ("m_npu", "m_npu_recovered")
+    if any(v.get(f"{key}_late", vc) < vc / 2 for key in keys):
+        return False
+    if all(v.get(key, 0) >= vc / 2 and f"{key}_late" in v for key in keys):
+        return True
+    return None
+
+
 def step_score(v):
     """Valid low from the deadline on, and from the first assertion on."""
     if v.get("m_4c_start", -1) < 0:
@@ -264,7 +307,7 @@ def step_score(v):
     held = within(v.get("m_4c_max"), -float("inf"), run.VALID_LOW_V)
     if latched is False or held is False:
         return False
-    return True if latched and held else None
+    return True if latched and held and resolved(v, "m_4c_hold_step") else None
 
 
 def hysteresis(v):
@@ -312,9 +355,9 @@ def summary(results):
         ("4b, 3 µs fault at 0.60 V", lambda v, vc: fault_score(v, vc, "4b60")),
         ("4b, 3 µs fault at falling trip − 50 mV", lambda v, vc: fault_score(v, vc, "4bod")),
         ("4c, step to 0.4 V", lambda v, vc: step_score(v)),
-        ("4c, cold 100 µs ramp", lambda v, vc: within(v.get("m_cold1_max"), -float("inf"), run.VALID_LOW_V)),
-        ("4c, cold 10 µs ramp", lambda v, vc: within(v.get("m_cold2_max"), -float("inf"), run.VALID_LOW_V)),
-        ("Released high without pull-up", lambda v, vc: within(v.get("m_npu"), vc/2, float("inf"))),
+        ("4c, cold 100 µs ramp", lambda v, vc: cold_score(v, 1)),
+        ("4c, cold 10 µs ramp", lambda v, vc: cold_score(v, 2)),
+        ("Released high without pull-up", lambda v, vc: npu_score(v, vc)),
     ]
     checks += [(f"4d, {label}", lambda v, vc, tag=tag: release_score(v, vc, tag))
                for tag, label in RELEASES]
@@ -379,18 +422,22 @@ def measurement_tables(results):
     out += ["", "## Valid low and released high", "",
             "| Unit | Cold 100 µs ramp max pin (V) | Cold 10 µs ramp max pin (V) | "
             "Step max pin after deadline (V) | Step assertion from overdrive entry (µs) | "
-            "10 pF only: released / after 10 µs at 0.60 V / recovered (V) |",
-            "|---|---:|---:|---:|---:|---|"]
+            "10 pF only: released / after 10 µs at 0.60 V / recovered (V) | "
+            "Largest step in 100 µs / 10 µs / step holds (ns) |",
+            "|---|---:|---:|---:|---:|---|---|"]
     for u, v in ran:
         if u.variant == "full":
             pins = [fmt(v.get(k), digits=5) for k in ("m_cold1_max", "m_cold2_max", "m_4c_max")]
             start, event = entry_time(v, u.vdd, "4c"), v.get("m_4c_t")
             pins.append(fmt(None if start is None or event is None else event - start, 1e6))
             pins.append(" / ".join(fmt(v.get(k), digits=5) for k in ("m_npu", "m_npu_low", "m_npu_recovered")))
+            pins.append(" / ".join(fmt(v.get(k), 1e9, 2) for k in
+                                   ("m_cold1_hold_step", "m_cold2_hold_step", "m_4c_hold_step")))
             out.append(f"| {u.uid} | " + " | ".join(pins) + " |")
     out += ["", "## Release delay intervals", "",
-            "| Unit | Edge | Rising bracket (V) | Leaving 0.20 V (µs) | Reaching half-rail (µs) | Within 4d |",
-            "|---|---|---|---|---|---|"]
+            "| Unit | Edge | Rising bracket (V) | Leaving 0.20 V (µs) | Reaching half-rail (µs) | "
+            "VDD at half-rail (V) | Within 4d |",
+            "|---|---|---|---|---|---|---|"]
     for u, v in ran:
         if u.variant != "full":
             continue
@@ -398,8 +445,10 @@ def measurement_tables(results):
             bounds = release_bounds(v, u.vdd, tag)
             intervals = (None, None) if bounds is None else bounds[:2]
             times = ["n/a" if i is None else f"{fmt(i[0], 1e6)} to {fmt(i[1], 1e6)}" for i in intervals]
+            rail = release_rail(v, u.vdd, tag)
+            at = "n/a" if rail is None else f"{fmt(rail[0])} to {fmt(rail[1])}"
             out.append(f"| {u.uid} | {name} | {trip_bracket(v, rising_key(tag))} | "
-                       f"{' | '.join(times)} | {label[release_score(v, u.vdd, tag)]} |")
+                       f"{' | '.join(times)} | {at} | {label[release_score(v, u.vdd, tag)]} |")
     return out
 
 
@@ -466,12 +515,17 @@ def markdown(results: dict, streams: dict, unfinished: dict, backends: dict, rec
         "0.20 V from the first assertion to the recovery edge.",
         "- 4c uses the maximum pin voltage throughout each 100 µs cold pause at 0.4 V, and "
         "from the 4b deadline to the end of the 100 µs step hold. The step must also stay at "
-        "or below 0.20 V from its first assertion to the recovery.",
+        "or below 0.20 V from its first assertion to the recovery. Each 0.4 V hold counts "
+        f"within only if the largest time step in it is at most {run.FINE_S*1e9:g} ns.",
+        "- The no-pull-up bench counts both the startup and the recovery: within if the pin "
+        "is half-rail or more 1 ms after the supply edge starts, outside if it is below "
+        "half-rail 1 ms after the edge ends.",
         "- 4d requires leaving valid low at least 1 µs after the rising crossing and reaching "
         "half-rail within 1 ms. The paused startups each have a separate bracket at their "
         "own ramp rate and pause. Dip recoveries lack a matching bracket, so the start and "
         "end of the recovery edge bound their crossing. A timing interval that straddles a "
-        "boundary is inconclusive.",
+        "boundary is inconclusive. A pin that reaches half-rail with VDD below "
+        f"{RISE_MIN:g} V is outside whatever the trip uncertainty.",
         "- The nocap control removes CF. A negative 4a margin from a released state shows a "
         "false assertion. The nohys control bypasses RB2 permanently; compare its paired "
         "difference with the 5 mV resolution.",

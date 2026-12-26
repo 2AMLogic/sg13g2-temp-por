@@ -200,11 +200,38 @@ class BenchTests(unittest.TestCase):
         self.assertIsNone(record.rising_score(edge))
 
     def test_step_latch_is_checked_from_the_first_assertion(self):
-        v = {"m_4c_start": .6, "m_4c_max": 0.0, "m_4c_latched_max": .2, "m_rel4_start": 0.0}
+        v = {"m_4c_start": .6, "m_4c_max": 0.0, "m_4c_latched_max": .2, "m_rel4_start": 0.0,
+             "m_4c_hold_step": run.FINE_S}
         self.assertIs(record.step_score(v), True)
+        # A coarse trace cannot claim a hold, but a sampled excursion still counts.
+        self.assertIsNone(record.step_score(dict(v, m_4c_hold_step=2e-6)))
+        self.assertIs(record.step_score(dict(v, m_4c_hold_step=2e-6, m_4c_max=.4)), False)
+        cold = {"m_cold1_max": .001, "m_cold1_hold_step": run.FINE_S}
+        self.assertIs(record.cold_score(cold, 1), True)
+        self.assertIsNone(record.cold_score(dict(cold, m_cold1_hold_step=.5e-6), 1))
+        self.assertIs(record.cold_score({"m_cold1_max": .3}, 1), False)
         self.assertIs(record.step_score(dict(v, m_4c_latched_max=.4)), False)
         del v["m_4c_latched_max"]
         self.assertIsNone(record.step_score(v))
+
+    def test_release_below_the_floor_needs_no_trip_bracket(self):
+        rise = run.dips_wave(1.2).marks["rise4"][0]
+        at = rise + (.5 - run.VALID_V) / run.QS_RATE
+        v = {"m_4c_vdd": .4, "m_rel4_start": 0.0, "m_rel4_end": .6,
+             "m_rel4_t": at - 1e-6, "m_rel4_high": at}
+        self.assertIs(record.release_score(v, 1.2, "rel4"), False)
+        low, high = record.release_rail(v, 1.2, "rel4")
+        self.assertAlmostEqual(low, .5, places=3)
+        self.assertAlmostEqual(high, .5, places=3)
+
+    def test_no_pull_up_counts_both_states_at_the_deadline(self):
+        v = {key: 1.2 for key in ("m_npu", "m_npu_late", "m_npu_recovered", "m_npu_recovered_late")}
+        self.assertIs(record.npu_score(v, 1.2), True)
+        self.assertIs(record.npu_score(dict(v, m_npu_recovered=0, m_npu_recovered_late=0), 1.2), False)
+        self.assertIsNone(record.npu_score(dict(v, m_npu=0), 1.2))
+        wave = run.npu_wave(1.2)
+        for edge, next_time in (("ramp", wave.marks["fall"][0]), ("rise", wave.t)):
+            self.assertGreater(next_time, wave.marks[edge][1] + run.T_REL_MAX_S)
 
     def test_fast_start_needs_its_own_threshold_bracket(self):
         resume = run.cold_wave(1.2, run.RATE_FAST).marks["resume"][0]
@@ -358,6 +385,18 @@ Rsense vsense vdd 100k
             self.assertAlmostEqual(v["m_npu"], 1.2)
             self.assertLess(v["m_npu_low"], .2)
             self.assertAlmostEqual(v["m_npu_recovered"], 1.2)
+            self.assertIs(record.npu_score(v, u.vdd), True)
+            for key in ("m_cold1_hold_step", "m_cold2_hold_step", "m_4c_hold_step"):
+                self.assertTrue(record.resolved(v, key), (key, v.get(key)))
+
+            # A 0.5 µs release 60 µs into the 0.4 V step hold, long after the deadline.
+            hold = run.dips_wave(u.vdd).marks["fall4"][1]
+            late = simulate(core.replace("Rfilter cmp flt 2k", "Rfilter cmp flt 350").replace(
+                pin, f"time > {hold + 60.3e-6:.12g} && time < {hold + 60.8e-6:.12g} "
+                     f"? v(vdd) : ({pin})"))
+            self.assertGreater(late["m_4c_max"], .39)
+            self.assertGreater(late["m_4c_latched_max"], .39)
+            self.assertIs(record.step_score(late), False)
 
             # On the 0.4 V step: assert, return high, reassert before the deadline.
             fall4 = run.dips_wave(u.vdd).marks["fall4"][1]

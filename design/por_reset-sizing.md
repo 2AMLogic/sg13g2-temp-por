@@ -101,21 +101,23 @@ faster path for deep faults.
 
 ## Output at 0.4 V
 
-`ON` is 100 µm / 0.15 µm (W / L = 667) for one reason: at `VDD = 0.4 V` its
-gate is at most 0.4 V, below `Vth`, and it conducts only in sub-threshold.
+`ON` is 100 µm / 0.15 µm (W / L = 667) so that it can hold `RST_N` low at
+`VDD = 0.4 V`, where its gate is at most 0.4 V.
 
-| Corner (estimate) | `I_D` at `Vgs` = 0.4 V, `Vds` = 0.2 V | Against the 2 µA the 100 kΩ pull-up supplies at 0.4 V / 0.20 V |
-|---|---|---|
-| `tt`, 27 °C | 2 to 3 µA | met, `RST_N` near 0.15 V |
-| `ff`, 125 °C | tens of µA | met |
-| `ss` / `sf`, −40 °C (`Vth` ≈ 0.6 V) | about 10 nA | **missed**: `RST_N` follows the pull-up |
+**Steady-state sink.** A DC operating point of `XON` alone at `mos_ss`,
+−40 °C, `Vgs` = 0.4 V and `Vds` = 0.2 V gives 43.18 µA, against the 2 µA the
+100 kΩ pull-up supplies at 0.4 V / 0.20 V. An earlier estimate here of about
+10 nA at that point was wrong, and it does not support a low-threshold device
+or a change to row 4c.
 
-With LV-only devices the valid-low bound at 0.4 V is reached where the NMOS
-threshold allows it and not elsewhere; widening `ON` cannot buy seven decades
-of sub-threshold current. If 4c is to hold at the cold slow corner it needs a
-low-threshold device or a change to the row through a decision record. The
-benches report `RST_N` at 0.4 V per corner (`m_cold1_max`, `m_cold2_max`, `m_4c_max`), both at
-cold start and after the step from released.
+**Startup transient.** Sink capability once the gate has followed the rail is
+not the whole of row 4c. With the DUT and specified load in isolated
+cold-pause transients at `mos_ss` with `res_typ`/`cap_typ`, as in the `ss`
+corner, −40 °C, both ramps were at about 3.3 mV by the end of the 0.4 V pause.
+The 10 µs ramp was at 0.278 V on entering the pause, above the 0.20 V limit:
+a transient miss. The full `full_ss_m40_120` unit has not completed (ngspice
+"Timestep too small" at `xdut.vsense`), so there is no record for this point;
+these figures are probes, not campaign results.
 
 Released, `OP` charges 10 pF in well under a microsecond and `RST_N` sits at
 `VDD` with no pull-up; the benches report that level (`m_npu`) beside the
@@ -154,27 +156,27 @@ spacing, about 38 % of the proposed 0.04 mm² for the whole macro.
 ## Corrected typical-point characterization
 
 With the ideal 0.75 V reference at TT, 27 °C and 1.20 V, the rising
-bracket was 0.97734–0.98008 V. Its midpoint and the 0.88010 V falling
-decision give 98.61 mV hysteresis. Disabling the switched leg reduced
+bracket was 0.97734–0.98008 V. Its midpoint and the 0.88014 V falling
+decision give 98.57 mV hysteresis. Disabling the switched leg reduced
 the paired difference to −0.28 mV, within the 5 mV measurement resolution.
 The released circuit drew 6.35 µA.
 
 The full circuit held high through the 1 µs dip and its recovery with a
 minimum half-rail margin of +0.272 V. Removing CF produced a false assertion.
 The 3 µs faults reached valid low 2.643 µs after entering overdrive for the
-0.60 V bottom and 1.905 µs for the measured 0.83010 V bottom. Without the
+0.60 V bottom and 1.905 µs for the measured 0.83014 V bottom. Without the
 pull-up, the 10 pF pin released to 1.19999 V, asserted below 1 µV on a
 sustained dip to 0.60 V and recovered to 1.19999 V.
 
 One proposed timing condition was missed at this point. Cold-start pins
 stayed below 0.48 mV during both 0.4 V holds, but the step from release to
-0.4 V took 4.329 µs from overdrive entry to valid low (3 µs allowed).
+0.4 V took 4.307 µs from overdrive entry to valid low (3 µs allowed).
 Release timing after the two 100 ns returns is unresolved: neither has a
 rising-trip bracket at its own rate, and bounded by the recovery edge the
 pin left valid low 0.930–1.075 µs and 0.889–1.034 µs after the crossing,
 both straddling the 1 µs minimum. The 12 V/s release intervals also
 straddle it. The other PVT points remain open.
-[Typical-point record and raw results](../sim/reset-path/records/2026-12-26-bracket-scored-tt.md).
+[Typical-point record and raw results](../sim/reset-path/records/2026-12-26-resolved-holds-tt.md).
 
 Replay all three variants at this point with a fresh output directory:
 

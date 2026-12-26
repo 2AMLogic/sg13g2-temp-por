@@ -69,6 +69,7 @@ DEADLINE_S = 3e-6           # 4b
 AFTER_REJECT_S = 10e-6      # 4a: stay high for 10 us after recovery
 FINE_S = 10e-9              # time step inside a dip window (edge / 10)
 PAD_S = 100e-9              # dip window: 100 ns before the fall, 100 ns after the return
+NPU_HOLD_S = T_REL_MAX_S + 20e-6    # no-pull-up bench: past the release deadline
 
 FAMILY_LIBS = {"mos_lv": "cornerMOSlv.lib", "hbt": "cornerHBT.lib",
                "res": "cornerRES.lib", "cap": "cornerCAP.lib"}
@@ -182,14 +183,15 @@ def cold_wave(vc: float, rate: float, hold: float = HOLD_S) -> Wave:
 
 
 def npu_wave(vc: float) -> Wave:
-    """Startup, sustained dip and recovery with only the 10 pF load."""
+    """Startup, sustained dip and recovery with only the 10 pF load. Both holds
+    outlast the latest permitted release (row 4d)."""
     w = Wave()
     w.to(vc, rate=RATE_FAST, name="ramp")
-    w.hold(100e-6)
+    w.hold(NPU_HOLD_S)
     w.to(IMMUNITY_V, edge=EDGE_S, name="fall")
     w.hold(10e-6)
     w.to(vc, edge=EDGE_S, name="rise")
-    w.hold(100e-6)
+    w.hold(NPU_HOLD_S)
     return w
 
 
@@ -396,6 +398,25 @@ def dip_windows(vc: float) -> list[tuple[float, float]]:
     return windows
 
 
+def hold_ticks(window: tuple[float, float] | None = None) -> str:
+    """Point the hold tick source at a 0.4 V hold, or park it beyond any stop
+    time. A pulse train costs nothing in the transients that do not use it,
+    which matters for the many bisection trials."""
+    start, stop = window or (1e3, 1e3)
+    start, stop = start - PAD_S, stop + PAD_S
+    count = max(1, round((stop - start) / (4 * FINE_S)) + 1)
+    return (f"alter @vhold[pulse] = [ 0 1 {_f(start)} {_f(FINE_S)} {_f(FINE_S)} "
+            f"{_f(FINE_S)} {_f(4 * FINE_S)} {count} ]")
+
+
+def max_step(key: str, start: float, stop: float) -> list[str]:
+    """The largest time step the trace took anywhere in [start, stop]."""
+    return ["let last = length(time) - 1", "let prior = last - 1",
+            "let t_from = time[0, prior]", "let t_to = time[1, last]",
+            f"let steps = (t_to - t_from) * (t_to gt {_f(start)}) * (t_from lt {_f(stop)})",
+            f"let {key} = vecmax(steps)", f"print {key}"]
+
+
 def dips_script(vc: float, with_trips: bool) -> list[str]:
     w = dips_wave(vc)
     m = w.marks
@@ -404,7 +425,8 @@ def dips_script(vc: float, with_trips: bool) -> list[str]:
     if with_trips:
         lines += [f"if const.fault_bottom ge {VALID_V} and const.fault_bottom lt {vc}",
                   "  alter vb = floor(const.fault_bottom * 1e6) / 1e6", "end"]
-    lines += [*transient("2u", w.t),
+    lines += [hold_ticks((m["fall4"][0], m["rise4"][0])),
+              *transient("2u", w.t), hold_ticks(),
               "let pin_margin = v(rst_n) - 0.5 * v(vdd)"]
     a, b = m["fall1"][0], m["rise1"][1]
     lines += [f"meas tran m_4a_start FIND pin_margin AT={_f(a)}",
@@ -429,6 +451,7 @@ def dips_script(vc: float, with_trips: bool) -> list[str]:
                   f"  meas tran m_{tag}_latched_max MAX latched_pin FROM={_f(a)} TO={_f(b)}",
                   "end"]
         if i == 4:
+            lines += max_step("m_4c_hold_step", a, b)
             lines += [f"if const.fault_bottom ge {VALID_V} and const.fault_bottom lt {vc}",
                       f"  let deadline = {_f(a)} + {_f(EDGE_S/0.8)} * ({vc} - const.fault_bottom) / ({vc} - {VALID_V}) + {_f(DEADLINE_S)}",
                       "  let elapsed = time - deadline",
@@ -449,8 +472,9 @@ def cold_script(vc: float) -> list[str]:
         w = cold_wave(vc, rate)
         a, b = w.marks["ramp"][1], w.marks["resume"][0]
         lines += [*rising_search(f"vrise_cold{i}", rate, step, PAUSE_S),
-                  f"alter vc{i} = 1", *transient(step, w.t),
+                  f"alter vc{i} = 1", hold_ticks((a, b)), *transient(step, w.t), hold_ticks(),
                   f"meas tran m_cold{i}_max MAX v(rst_n) FROM={_f(a)} TO={_f(b)}",
+                  *max_step(f"m_cold{i}_hold_step", a, b),
                   "let pin_margin = v(rst_n) - 0.5 * v(vdd)",
                   *release_measures(f"cold{i}", b, w.t),
                   f"meas tran m_cold{i}_pin FIND v(rst_n) AT={_f(w.t - 1e-12)}",
@@ -459,12 +483,16 @@ def cold_script(vc: float) -> list[str]:
 
 
 def npu_script(vc: float) -> list[str]:
+    """The rising crossing lies on the supply edge, so the release deadline is
+    between T_REL_MAX after the edge starts and T_REL_MAX after it ends."""
     w = npu_wave(vc)
-    return ["alter vn = 1", "alter vrl = 1e15", *transient("10n", w.t),
-            "let pin_margin = v(rst_n) - 0.5 * v(vdd)",
-            f"meas tran m_npu FIND v(rst_n) AT={_f(w.marks['fall'][0])}",
-            f"meas tran m_npu_low FIND v(rst_n) AT={_f(w.marks['rise'][0])}",
-            f"meas tran m_npu_recovered FIND v(rst_n) AT={_f(w.t - 1e-12)}"]
+    lines = ["alter vn = 1", "alter vrl = 1e15", *transient("10n", w.t),
+             f"meas tran m_npu_low FIND v(rst_n) AT={_f(w.marks['rise'][0])}"]
+    for key, edge in (("m_npu", "ramp"), ("m_npu_recovered", "rise")):
+        a, b = w.marks[edge]
+        lines += [f"meas tran {key} FIND v(rst_n) AT={_f(a + T_REL_MAX_S)}",
+                  f"meas tran {key}_late FIND v(rst_n) AT={_f(b + T_REL_MAX_S)}"]
+    return lines
 
 
 def control(variant: str, vc: float) -> list[str]:
@@ -497,6 +525,8 @@ def deck(u: Unit) -> str:
     lines.append(body(u.variant, u.vdd).rstrip("\n"))
     if "dips" in VARIANTS[u.variant]:
         lines += tick_source(dip_windows(u.vdd))
+        lines += [f"Vhold hold 0 PULSE(0 1 1000 {_f(FINE_S)} {_f(FINE_S)} {_f(FINE_S)} "
+                  f"{_f(4 * FINE_S)} 1)", "Rhold hold 0 1k"]
     lines += [".control", *control(u.variant, u.vdd)]
     # klt reports can omit the stdout digest. Bind the final output marker to
     # all simulation inputs, including the exported DUT and the control script.
