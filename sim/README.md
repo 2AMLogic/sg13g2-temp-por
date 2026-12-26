@@ -14,6 +14,7 @@ generic sim-harness-core, extended in place for this block -- see
 | `decks/ideal_por_ptat.spice` | Ideal behavioral stand-in used by the smoke run only |
 | `por-vref-startup/` | Startup, negative-control and DC benches for `design/por_vref` (issue #24); run through `klt sim` on the batch fleet, see `run.py` |
 | `temp-core/` | PTAT/CTAT temperature, startup and inserted-offset benches for `design/ptat_ctat_core` (issue #26); run through `klt sim`, see `run.py` |
+| `reset-path/` | Trip, dip, fault, 0.4 V and negative-control benches for `design/por_reset` (issue #25) with an ideal reference; run through `klt sim`, see `run.py` |
 | `smoke-*/` | The four smoke testbenches (slow ramp, fast ramp, brown-out dip-and-recover, PTAT transfer) |
 
 ```
@@ -24,7 +25,8 @@ python3 -m unittest discover -s sim/harness/tests  # from the repo root; hermeti
 
 Records (`<slug>/records/`), evidence bundles (`<slug>/corners/`) and
 netlist snapshots are append-only evidence; the only records against
-a design so far are `por-vref-startup/records/` and `temp-core/records/`. Scratch workspaces (`<slug>/_build/`,
+a design so far are `por-vref-startup/records/`, `temp-core/records/` and
+`reset-path/records/`. Scratch workspaces (`<slug>/_build/`,
 `<slug>/_selftest/`) are git-ignored and never evidence.
 
 tools/ carries repo-level checks that CI runs on every push and pull request — `python3 sim/tools/repo_hygiene.py` keeps tracked files free of unfilled scaffold FILL placeholders, the flow's JSON parseable, and the README status fence on the five-rung ladder — and tests/ carries their unit tests: `python3 -m unittest discover -s sim/tests -t sim/tests`. Both are standard library only.
