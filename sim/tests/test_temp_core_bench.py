@@ -66,8 +66,13 @@ class BenchTests(unittest.TestCase):
     def test_measurement_names_do_not_shadow_signals(self):
         for u in run.units():
             for cmd in run.measurements(u):
-                if cmd.startswith("meas tran ") and " WHEN " not in cmd:
+                if cmd.startswith("meas tran "):
                     self.assertTrue(cmd.split()[2].startswith("m_"), cmd)
+
+    def test_no_deck_measures_a_crossing_time(self):
+        for u in run.units():
+            for cmd in run.measurements(u):
+                self.assertNotIn(" WHEN ", cmd, u.uid)
 
     def test_insertions_edit_exactly_one_device(self):
         text = run.NETLIST.read_text()
