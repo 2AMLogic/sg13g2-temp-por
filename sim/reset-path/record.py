@@ -592,9 +592,17 @@ def aborted_lines(results: dict, aborted: dict) -> list[str]:
            "within: the bisected rising trip needs its 1.30 V search endpoint, and without it "
            "the sweep crossing is the only rising trip measured.", ""]
     for uid, lines, rungs in sorted(rows):
-        out.append(f"- `{uid}`: " + " | ".join(lines) + "; "
+        out.append(f"- `{uid}`: {abort_summary(lines)}; "
                    + ("recovered " + ", ".join(rungs) if rungs else "no rung completed it"))
     return out
+
+
+def abort_summary(lines: list[str]) -> str:
+    """Count ngspice's abort lines, quote the first, and name any other message once."""
+    errors = [ln for ln in lines if ln.startswith("doAnalyses")]
+    others = sorted({ln for ln in lines if not ln.startswith("doAnalyses")})
+    text = f"{len(errors)} abort line(s), the first: {errors[0]}" if errors else "no abort line kept"
+    return text + ("; " + "; ".join(others) if others else "")
 
 
 def unfinished_lines(unfinished: dict) -> list[str]:

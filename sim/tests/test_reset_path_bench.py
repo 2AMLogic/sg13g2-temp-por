@@ -438,7 +438,8 @@ class BenchTests(unittest.TestCase):
                 md = (record.HERE / "records" / "slices.md").read_text()
             self.assertIn("- Job `full/99`: klt-sim-0123456789ab, m6i.4xlarge, pool of 8, 412 s.", md)
             # A unit that passed can still carry an aborted analysis: it is named with ngspice's line.
-            self.assertIn(f"- `{second.uid}`: {trouble} | tran simulation(s) aborted; no rung completed it", md)
+            self.assertIn(f"- `{second.uid}`: 1 abort line(s), the first: {trouble}; "
+                          "tran simulation(s) aborted; no rung completed it", md)
             self.assertIn("- Job `full/100`: on this host, pool of None, None s.", md)
             self.assertLess(md.index("- Job `full/99`"), md.index("- Job `full/100`"))
             self.assertIn("- `full/101` submission: batch_no_capacity (3 launch attempts). "
