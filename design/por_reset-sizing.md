@@ -276,7 +276,8 @@ and `wcs` and all 33 `nohys` controls, which completes the 165-unit grid:
 every unit now has a verified result in a committed record. Every number
 below is from that record. Its decks predate issue #53's change: the 12 V/s
 return from 0.4 V is traced at 198 ns and counts no 4d pass, so that
-coverage stays open at every point but TT, 27 °C and 1.20 V.
+coverage stays open at every point but TT, 27 °C and 1.20 V and the six
+units at the end of this section.
 
 - **The HBT corners are the TT corner.** `hbt_bcs` and `hbt_wcs` reproduce
   every TT measurement to the printed digit. The netlist has no bipolar
@@ -304,6 +305,13 @@ coverage stays open at every point but TT, 27 °C and 1.20 V.
 | `fs` | 0.87480 | 0.86695 | 7.86 | no | no |
 | `bcs` | 0.91855 | n/a | n/a | no | n/a |
 | `wcs` | 0.96777 | 0.87964 | 88.13 | yes | yes |
+
+The `bcs` row above, and the 4 crossings reported for `bcs` at 1.20 V, are
+superseded by the later
+[10 ns return record](../sim/reset-path/records/2026-12-26-fine-return-bcs-wcs.md):
+on its changed deck the comparator crosses twice, the falling decision is
+0.91663 V and the paired difference 1.92 mV (outside 50 to 150 mV). That unit
+therefore also loses the hysteresis; see the end of this section.
 
 - **The 1 µs dip asserts in every `bcs` unit** (nine of nine outside 4a,
   margins −0.54 to −0.66 V). `tt` and both HBT corners assert at −40 °C at
@@ -338,6 +346,23 @@ coverage stays open at every point but TT, 27 °C and 1.20 V.
 - **Solver**: at −40 °C in `wcs`, "Timestep too small" at `xdut.vsense`
   stopped 5 and 6 analyses; every one completed at `reltol=1.2e-3`, as did
   the one in `wcs` at 27 °C and 1.08 V.
+
+**The 12 V/s return at 10 ns in `bcs` and `wcs` at 1.20 V**
+([record](../sim/reset-path/records/2026-12-26-fine-return-bcs-wcs.md)).
+Six units on the decks of issue #53, about 30 minutes each on the fleet: the
+largest step over the return window is 9.901 ns and each crossing has its own
+10.7 µV bracket. The pin leaves valid low 1.46 to 2.38 µs after the crossing
+in `bcs` at −40 °C, 1.87 to 2.78 µs at 27 °C, and 3.00 to 4.24 µs in `wcs` at
+every temperature: within both 4d limits. In `bcs` at 125 °C it leaves at
+1.31 to 2.22 µs and is still released 2 ms after the return (0.598 V above
+half-rail), but it reaches half-rail with VDD at 0.917 V, below the 0.92 V
+floor, so it is outside: the same low trip that puts the unit outside row 2.
+Measurements before the return differ from the earlier record. In `bcs` at
+125 °C the comparator now yields a falling decision, which also scores its
+0.60 V fault (within 4b) and runs the trip − 50 mV fault (unscored), the step
+(within 4c, 2.859 µs) and that fault's return (leaves at 0.820 to 0.965 µs,
+outside 4d). The other five units move slightly and keep every verdict; the
+record lists the differences.
 
 ## What the first record shows (2026-12-26)
 
