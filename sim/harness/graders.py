@@ -3,31 +3,24 @@
 BLOCK-SPECIFIC. The generic core (``runner.py``) simulates one PVT point and
 parses scalar ``measure`` expressions; these graders read the *whole
 transient* a testbench declares in its ``waveform`` block (``vdd``,
-``por_raw``, ``rst_n`` ... -- one ``wrdata`` column per signal) and grade the
-behaviour the project's startup discipline names, the way the sibling
-canaries do (``2AMLogic/gf180-temp-por`` ``sim/por-vth`` / ``por-brownout`` /
-``por-output-chain-floor``, ``2AMLogic/sky130-temp-por``
-``sim/supply-ramp-top/ramp_checker.py`` / ``brownout-top/brownout_checker.py``),
+``por_raw``, ``tset``, ``ptat`` -- one ``wrdata`` column per signal) and
+grade the behaviour the project's startup discipline names, the way the
+sibling canaries do (``2AMLogic/gf180-temp-por`` ``sim/por-vth``,
+``2AMLogic/sky130-temp-por`` ``sim/supply-ramp-top/ramp_checker.py``),
 retargeted to the 1.2 V rail:
 
 * :func:`grade_thresholds` -- ``V_POR,rise`` (the supply at which the
   comparator releases) and ``V_POR,fall`` (the supply at which it asserts)
   on the comparator decision node ``por_raw``, and their hysteresis.
-* :func:`grade_chatter` -- false-chatter count on ``RST_N``: assertions that
-  begin while the supply is still above the highest legitimate assert
-  threshold, and runt (partial) releases.
-* :func:`grade_reset_floor` -- ``RST_N`` is a valid low
-  (``V(RST_N) <= min(ratio * VDD, V_abs)``) at every asserted sample with
-  ``VDD >= floor``, i.e. the minimum supply the reset is guaranteed valid
-  down to.
-* :func:`grade_brownout` -- each supply dip is classified (must assert / must
-  be rejected / either) from its own depth and dwell, then ``RST_N`` is held
-  to that verdict: assert in time and valid-low for a qualifying dip, no
-  assertion for a rejectable one, and a full regenerated reset pulse and
-  exactly one re-release after every assertion.
 * :func:`grade_temperature` -- the temperature error a 1-point trim leaves,
   across ``-40 .. +125 C``: the gain is trimmed at one reference
   temperature and the residual ``T_hat - T`` is bounded at every other.
+
+The ``RST_N`` pin's behaviour on the spec section 3 waveforms (valid low,
+release timing, dip response) is not graded here: those checks, P1-P4, are
+:mod:`harness.por_checks`, with their own bounds in
+``sim/por-supply/limits.json``. Only :mod:`harness.smoke` calls these two
+graders, on the ideal deck.
 
 No limit is hardcoded here. Every threshold comes from a :class:`Limits`
 loaded from a config file (:func:`load_limits`, ``sim/limits.json``), so the
@@ -41,9 +34,10 @@ when grades are aggregated with :func:`worst`):
                 strictly increasing (:class:`WaveformError`).
 ``FAIL``        a resolved failure; ``codes`` name it.
 ``UNRESOLVED``  no failure was detected but the evidence cannot support a
-                pass: the sample gap across the grading window exceeds the
+                pass: the sample gap bracketing a reading exceeds the
                 grader's resolution limit, or the stimulus does not contain
-                what the grader needs (no dip, no released baseline).
+                what the grader needs (a transfer curve that does not span
+                the required range).
 ``PASS``        none of the above.
 
 A detected failure stays ``FAIL`` even when the resolution check also
@@ -255,33 +249,6 @@ def interp_at(t: Sequence[float], y: Sequence[float], when: float) -> float:
     return y[lo] + (when - t[lo]) * (y[hi] - y[lo]) / (t[hi] - t[lo]) if t[hi] != t[lo] else y[hi]
 
 
-def schmitt(
-    t: Sequence[float],
-    y: Sequence[float],
-    lo: float,
-    hi: float,
-    init_high: bool = False,
-    t_from: float = 0.0,
-) -> tuple[list[float], list[float]]:
-    """``(rise_times, fall_times)`` of a two-threshold detector on ``y``:
-    a rise is a crossing up through ``hi`` while low, a fall a crossing down
-    through ``lo`` while high. Starting state ``init_high``."""
-    state = init_high
-    rises: list[float] = []
-    falls: list[float] = []
-    for i in range(1, len(t)):
-        if t[i] <= t_from:
-            continue
-        a, b = y[i - 1], y[i]
-        if not state and b >= hi:
-            rises.append(interp_cross(t[i - 1], a, t[i], b, hi) if a < hi else t[i])
-            state = True
-        elif state and b <= lo:
-            falls.append(interp_cross(t[i - 1], a, t[i], b, lo) if a > lo else t[i])
-            state = False
-    return rises, falls
-
-
 def episodes_below(
     t: Sequence[float], y: Sequence[float], level: float, t_from: float = 0.0
 ) -> list[dict]:
@@ -315,25 +282,6 @@ def episodes_below(
     return episodes
 
 
-def runt_episodes(t: Sequence[float], y: Sequence[float], v_runt: float, v_ih: float) -> int:
-    """Episodes where ``y`` rises above ``v_runt`` while asserted and returns
-    to or below ``v_runt`` without ever reaching ``v_ih`` -- a partial
-    release."""
-    count = 0
-    inside = False
-    peak = 0.0
-    for value in y[1:]:
-        if not inside and value > v_runt:
-            inside, peak = True, value
-        elif inside:
-            peak = max(peak, value)
-            if value <= v_runt:
-                if peak < v_ih:
-                    count += 1
-                inside = False
-    return count
-
-
 # ---------------------------------------------------------------------------
 # Limits (every bound comes from a config file -- none is hardcoded)
 # ---------------------------------------------------------------------------
@@ -348,15 +296,11 @@ class Limits:
     """Grading limits, as loaded by :func:`load_limits`.
 
     ``*_frac`` levels are fractions of the waveform's final (peak) supply.
-    The threshold, chatter, floor and brown-out groups carry their own
-    ``max_sample_gap_s``: the largest sample gap the grader tolerates over
-    the window it judges, beyond which a point with no detected failure is
-    ``UNRESOLVED`` rather than ``PASS``.
+    The threshold group carries its own ``max_sample_gap_s``: the largest
+    sample gap the grader tolerates over the window it judges, beyond which
+    a point with no detected failure is ``UNRESOLVED`` rather than ``PASS``.
     """
 
-    rst_n_vih_frac: float
-    rst_n_vil_frac: float
-    rst_n_runt_frac: float
     por_mid_frac: float
     vpor_rise_min_v: float
     vpor_rise_max_v: float
@@ -364,19 +308,6 @@ class Limits:
     vpor_fall_max_v: float
     v_hys_min_v: float
     thresholds_max_sample_gap_s: float
-    max_false_chatter: int
-    chatter_max_sample_gap_s: float
-    reset_floor_min_v: float
-    reset_low_ratio_max: float
-    reset_low_abs_max_v: float
-    reset_floor_settle_s: float
-    reset_floor_max_sample_gap_s: float
-    brownout_recover_frac: float
-    brownout_dip_min_s: float
-    brownout_reject_max_s: float
-    brownout_assert_max_s: float
-    brownout_pulse_min_s: float
-    brownout_max_sample_gap_s: float
     temp_min_c: float
     temp_max_c: float
     temp_trim_c: float
@@ -384,73 +315,44 @@ class Limits:
     temp_max_abs_error_c: float
     temp_max_gap_c: float
 
-    def rst_n_levels(self, final_supply_v: float) -> tuple[float, float, float]:
-        """``(V_IH, V_IL, V_RUNT)`` of ``RST_N`` at a supply of ``final_supply_v``."""
-        return (self.rst_n_vih_frac * final_supply_v,
-                self.rst_n_vil_frac * final_supply_v,
-                self.rst_n_runt_frac * final_supply_v)
 
-    def valid_low_max_v(self, vdd_v: float) -> float:
-        """Highest ``RST_N`` that still counts as a valid low at supply ``vdd_v``."""
-        return min(self.reset_low_ratio_max * vdd_v, self.reset_low_abs_max_v)
-
-
-#: ``(section, key, field, kind)`` of every limit, where ``field`` is the
-#: :class:`Limits` attribute and ``kind`` is ``"number"`` or ``"int"``. The
-#: limits file must carry all of them; anything else is a typo.
-_LIMIT_SCHEMA: tuple[tuple[str, str, str, str], ...] = (
-    ("levels", "rst_n_vih_frac", "rst_n_vih_frac", "number"),
-    ("levels", "rst_n_vil_frac", "rst_n_vil_frac", "number"),
-    ("levels", "rst_n_runt_frac", "rst_n_runt_frac", "number"),
-    ("levels", "por_mid_frac", "por_mid_frac", "number"),
-    ("thresholds", "vpor_rise_min_v", "vpor_rise_min_v", "number"),
-    ("thresholds", "vpor_rise_max_v", "vpor_rise_max_v", "number"),
-    ("thresholds", "vpor_fall_min_v", "vpor_fall_min_v", "number"),
-    ("thresholds", "vpor_fall_max_v", "vpor_fall_max_v", "number"),
-    ("thresholds", "v_hys_min_v", "v_hys_min_v", "number"),
-    ("thresholds", "max_sample_gap_s", "thresholds_max_sample_gap_s", "number"),
-    ("chatter", "max_false_chatter", "max_false_chatter", "int"),
-    ("chatter", "max_sample_gap_s", "chatter_max_sample_gap_s", "number"),
-    ("reset_floor", "vdd_min_v", "reset_floor_min_v", "number"),
-    ("reset_floor", "low_ratio_max", "reset_low_ratio_max", "number"),
-    ("reset_floor", "low_abs_max_v", "reset_low_abs_max_v", "number"),
-    ("reset_floor", "settle_s", "reset_floor_settle_s", "number"),
-    ("reset_floor", "max_sample_gap_s", "reset_floor_max_sample_gap_s", "number"),
-    ("brownout", "recover_frac", "brownout_recover_frac", "number"),
-    ("brownout", "dip_min_s", "brownout_dip_min_s", "number"),
-    ("brownout", "reject_max_s", "brownout_reject_max_s", "number"),
-    ("brownout", "assert_max_s", "brownout_assert_max_s", "number"),
-    ("brownout", "pulse_min_s", "brownout_pulse_min_s", "number"),
-    ("brownout", "max_sample_gap_s", "brownout_max_sample_gap_s", "number"),
-    ("temperature", "min_c", "temp_min_c", "number"),
-    ("temperature", "max_c", "temp_max_c", "number"),
-    ("temperature", "trim_c", "temp_trim_c", "number"),
-    ("temperature", "trim_tolerance_c", "temp_trim_tolerance_c", "number"),
-    ("temperature", "max_abs_error_c", "temp_max_abs_error_c", "number"),
-    ("temperature", "max_gap_c", "temp_max_gap_c", "number"),
+#: ``(section, key, field)`` of every limit, where ``field`` is the
+#: :class:`Limits` attribute. The limits file must carry all of them;
+#: anything else is a typo.
+_LIMIT_SCHEMA: tuple[tuple[str, str, str], ...] = (
+    ("levels", "por_mid_frac", "por_mid_frac"),
+    ("thresholds", "vpor_rise_min_v", "vpor_rise_min_v"),
+    ("thresholds", "vpor_rise_max_v", "vpor_rise_max_v"),
+    ("thresholds", "vpor_fall_min_v", "vpor_fall_min_v"),
+    ("thresholds", "vpor_fall_max_v", "vpor_fall_max_v"),
+    ("thresholds", "v_hys_min_v", "v_hys_min_v"),
+    ("thresholds", "max_sample_gap_s", "thresholds_max_sample_gap_s"),
+    ("temperature", "min_c", "temp_min_c"),
+    ("temperature", "max_c", "temp_max_c"),
+    ("temperature", "trim_c", "temp_trim_c"),
+    ("temperature", "trim_tolerance_c", "temp_trim_tolerance_c"),
+    ("temperature", "max_abs_error_c", "temp_max_abs_error_c"),
+    ("temperature", "max_gap_c", "temp_max_gap_c"),
 )
-LIMIT_SECTIONS: tuple[str, ...] = tuple(dict.fromkeys(s for s, _, _, _ in _LIMIT_SCHEMA))
+LIMIT_SECTIONS: tuple[str, ...] = tuple(dict.fromkeys(s for s, _, _ in _LIMIT_SCHEMA))
 
 
-def _finite(value, where: str, source: str, *, integer: bool = False):
+def _finite(value, where: str, source: str):
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise LimitError(
-            f"{source}: {where} must be a {'whole ' if integer else ''}number, "
-            f"got {type(value).__name__} {value!r}"
+            f"{source}: {where} must be a number, got {type(value).__name__} {value!r}"
         )
     number = float(value)
     if not math.isfinite(number):
         raise LimitError(f"{source}: {where} must be finite, got {value!r}")
-    if integer and number != int(number):
-        raise LimitError(f"{source}: {where} must be a whole number, got {value!r}")
-    return int(number) if integer else number
+    return number
 
 
 def validate_limits(doc: object, source: str = "limits") -> Limits:
     """Validate a limits mapping (the parsed file, or one built in code) and
     return it as :class:`Limits`. Every key must be present and finite;
-    fractions must lie in ``(0, 1)``, bounds must be ordered, durations
-    positive, and the ``RST_N`` thresholds must not overlap."""
+    the fraction must lie in ``(0, 1)``, bounds must be ordered and
+    durations positive."""
     if not isinstance(doc, dict):
         raise LimitError(f"{source} must contain a JSON object")
     unknown_sections = sorted(
@@ -461,7 +363,7 @@ def validate_limits(doc: object, source: str = "limits") -> Limits:
             f"{source}: unknown section(s) {', '.join(map(repr, unknown_sections))}; "
             f"known: {', '.join(LIMIT_SECTIONS)} (prefix commentary keys with '_')"
         )
-    values: dict[str, float | int] = {}
+    values: dict[str, float] = {}
     for section in LIMIT_SECTIONS:
         block = doc.get(section)
         if block is None:
@@ -470,28 +372,24 @@ def validate_limits(doc: object, source: str = "limits") -> Limits:
             raise LimitError(
                 f"{source}: section {section!r} must be an object, got {type(block).__name__}"
             )
-        entries = [(key, field_, kind) for sec, key, field_, kind in _LIMIT_SCHEMA if sec == section]
-        unknown = sorted(set(block) - {key for key, _, _ in entries})
+        entries = [(key, field_) for sec, key, field_ in _LIMIT_SCHEMA if sec == section]
+        unknown = sorted(set(block) - {key for key, _ in entries})
         if unknown:
             raise LimitError(
                 f"{source}: section {section!r} has unknown key(s) {', '.join(map(repr, unknown))}; "
-                f"known: {', '.join(key for key, _, _ in entries)}"
+                f"known: {', '.join(key for key, _ in entries)}"
             )
-        for key, field_, kind in entries:
+        for key, field_ in entries:
             if key not in block:
                 raise LimitError(f"{source}: section {section!r} is missing {key!r}")
-            values[field_] = _finite(block[key], f"{section}.{key}", source, integer=(kind == "int"))
+            values[field_] = _finite(block[key], f"{section}.{key}", source)
 
     def v(name: str):
         return values[name]
 
     problems: list[str] = []
-    for name in ("rst_n_vih_frac", "rst_n_vil_frac", "rst_n_runt_frac", "por_mid_frac",
-                 "brownout_recover_frac", "reset_low_ratio_max"):
-        if not 0 < v(name) < 1:
-            problems.append(f"{name} must be a fraction in (0, 1), got {v(name)!r}")
-    if not v("rst_n_runt_frac") < v("rst_n_vil_frac") < v("rst_n_vih_frac"):
-        problems.append("levels: rst_n_runt_frac < rst_n_vil_frac < rst_n_vih_frac must hold")
+    if not 0 < v("por_mid_frac") < 1:
+        problems.append(f"por_mid_frac must be a fraction in (0, 1), got {v('por_mid_frac')!r}")
     if v("vpor_rise_min_v") >= v("vpor_rise_max_v"):
         problems.append("thresholds: vpor_rise_min_v must be below vpor_rise_max_v")
     if v("vpor_fall_min_v") >= v("vpor_fall_max_v"):
@@ -500,19 +398,9 @@ def validate_limits(doc: object, source: str = "limits") -> Limits:
         problems.append("thresholds: vpor_fall_max_v must be below vpor_rise_min_v (no overlap)")
     if v("v_hys_min_v") < 0:
         problems.append("thresholds: v_hys_min_v must not be negative")
-    if v("max_false_chatter") < 0:
-        problems.append("chatter: max_false_chatter must not be negative")
-    if v("reset_floor_min_v") <= 0 or v("reset_low_abs_max_v") < 0:
-        problems.append("reset_floor: vdd_min_v must be > 0 and low_abs_max_v >= 0")
-    for name in ("thresholds_max_sample_gap_s", "chatter_max_sample_gap_s",
-                 "reset_floor_settle_s", "reset_floor_max_sample_gap_s", "brownout_max_sample_gap_s",
-                 "brownout_dip_min_s", "brownout_reject_max_s", "brownout_assert_max_s",
-                 "brownout_pulse_min_s", "temp_trim_tolerance_c"):
+    for name in ("thresholds_max_sample_gap_s", "temp_trim_tolerance_c"):
         if v(name) <= 0:
             problems.append(f"{name} must be > 0")
-    if v("brownout_reject_max_s") >= v("brownout_dip_min_s"):
-        problems.append("brownout: reject_max_s must be below dip_min_s (a dip cannot both "
-                        "have to be rejected and have to assert)")
     if v("temp_min_c") >= v("temp_max_c"):
         problems.append("temperature: min_c must be below max_c")
     if not v("temp_min_c") <= v("temp_trim_c") <= v("temp_max_c"):
@@ -607,40 +495,28 @@ def worst(verdicts: Iterable[str]) -> str:
 # ---------------------------------------------------------------------------
 
 
-def _signals(w: Waveform, lim: Limits, *names: str) -> tuple[tuple, tuple, dict, dict]:
-    """``(time, vdd, levels, signals)`` for a POR waveform: the time axis, the
-    supply, the ``RST_N`` levels ``{"ih", "il", "runt"}`` and the comparator
-    mid level ``{"por_mid"}`` taken at the waveform's final (peak) supply,
-    and the requested signals. Any missing signal is a :class:`WaveformError`
-    naming it (the caller reports ``ERROR``)."""
-    t = w.time
-    vdd = w.signal("vdd")
-    final = max(vdd)
-    v_ih, v_il, v_runt = lim.rst_n_levels(final)
-    levels = {"ih": v_ih, "il": v_il, "runt": v_runt, "por_mid": lim.por_mid_frac * final}
-    return t, vdd, levels, {name: w.signal(name) for name in names}
-
-
 def grade_thresholds(w: Waveform, lim: Limits, *, expect_fall: bool = True) -> Grade:
     """``V_POR,rise`` / ``V_POR,fall`` / hysteresis from the comparator's
     decision node ``por_raw``.
 
-    ``por_raw`` must rise through its mid level once the supply has risen
-    far enough (release) and -- when ``expect_fall`` -- fall through it again
-    as the supply comes down (assert). Each threshold is the supply at that
-    crossing, interpolated on the saved samples; the hysteresis is their
-    difference. Any further crossing of ``por_raw`` is comparator chatter.
-    The sample gap bracketing each crossing must be within
-    ``thresholds.max_sample_gap_s`` for the reading to count.
+    ``por_raw`` must rise through its mid level (``levels.por_mid_frac`` of
+    the final supply) once the supply has risen far enough (release) and --
+    when ``expect_fall`` -- fall through it again as the supply comes down
+    (assert). Each threshold is the supply at that crossing, interpolated on
+    the saved samples; the hysteresis is their difference. Any further
+    crossing of ``por_raw`` is comparator chatter. The sample gap bracketing
+    each crossing must be within ``thresholds.max_sample_gap_s`` for the
+    reading to count.
     """
     g = Grade("thresholds", "ERROR")
     try:
-        t, vdd, lv, sig = _signals(w, lim, "por_raw")
+        t = w.time
+        vdd = w.signal("vdd")
+        por = w.signal("por_raw")
     except WaveformError as exc:
         g.detail = str(exc)
         return g
-    por = sig["por_raw"]
-    v_mid = lv["por_mid"]
+    v_mid = lim.por_mid_frac * max(vdd)
     rises = crossings(t, por, v_mid, "rise")
     falls = crossings(t, por, v_mid, "fall")
     t_rise = rises[0] if rises else None
@@ -684,324 +560,6 @@ def grade_thresholds(w: Waveform, lim: Limits, *, expect_fall: bool = True) -> G
         "n_rise": len(rises), "n_fall": len(falls), "por_mid_v": v_mid,
         "final_supply_v": max(vdd),
     }
-    return g
-
-
-def grade_chatter(w: Waveform, lim: Limits) -> Grade:
-    """False-chatter count on ``RST_N``.
-
-    ``RST_N`` is released once its Schmitt state goes high (a rising
-    ``V_IH`` crossing) and asserted again on a falling ``V_IL`` crossing.
-    An assertion that begins while ``VDD`` is still at or above
-    ``vpor_fall_max_v`` -- the highest supply any legitimate assert may
-    occur at -- is false chatter; so is a runt (a partial release that
-    returns without reaching ``V_IH``) and a release below
-    ``vpor_rise_min_v``. The released window must be resolved finer than
-    ``chatter.max_sample_gap_s`` for a clean count to be a ``PASS``.
-    """
-    g = Grade("chatter", "ERROR")
-    try:
-        t, vdd, lv, sig = _signals(w, lim, "rst_n")
-    except WaveformError as exc:
-        g.detail = str(exc)
-        return g
-    rst = sig["rst_n"]
-    rises, falls = schmitt(t, rst, lv["il"], lv["ih"], init_high=False)
-    false_asserts = [tf for tf in falls if interp_at(t, vdd, tf) >= lim.vpor_fall_max_v]
-    early_releases = [tr for tr in rises if interp_at(t, vdd, tr) < lim.vpor_rise_min_v]
-    runts = runt_episodes(t, rst, lv["runt"], lv["ih"])
-    chatter = len(false_asserts) + len(early_releases) + runts
-
-    codes: list[str] = []
-    if not rises:
-        codes.append("no_release")
-    if false_asserts:
-        codes.append("false_assertion")
-    if early_releases:
-        codes.append("early_release")
-    if runts:
-        codes.append("runt_release")
-    if chatter > lim.max_false_chatter:
-        codes.append("false_chatter_exceeds_limit")
-    issues: list[str] = []
-    if rises:
-        gap = w.max_sample_gap(t_from=rises[0])
-        if gap > lim.chatter_max_sample_gap_s:
-            issues.append(
-                f"max sample gap {gap:.3g} s after the first release exceeds "
-                f"{lim.chatter_max_sample_gap_s:.3g} s"
-            )
-    g.verdict = _verdict(codes, issues)
-    g.codes = codes + issues
-    g.measurements = {
-        "false_chatter": chatter,
-        "false_assertions": len(false_asserts),
-        "early_releases": len(early_releases),
-        "runt_releases": runts,
-        "n_release": len(rises),
-        "n_assert": len(falls),
-        "max_false_chatter": lim.max_false_chatter,
-    }
-    return g
-
-
-def _asserted_intervals(
-    t: Sequence[float], rises: Sequence[float], falls: Sequence[float], init_high: bool = False
-) -> list[tuple[float, float]]:
-    """``[start, end]`` spans over which ``RST_N`` is asserted: from the
-    first sample (unless it starts released, ``init_high``) to the first
-    release, between each assert and the next release, and from the last
-    assert to the end when it is never released."""
-    events = sorted([(r, "rise") for r in rises] + [(f, "fall") for f in falls])
-    spans: list[tuple[float, float]] = []
-    start: float | None = None if init_high else t[0]
-    for when, kind in events:
-        if kind == "rise":
-            if start is not None:
-                spans.append((start, when))
-            start = None
-        else:
-            start = when
-    if start is not None:
-        spans.append((start, t[-1]))
-    return [(a, b) for a, b in spans if b > a]
-
-
-def _settled_samples(t: Sequence[float], edges: Sequence[float], settle_s: float) -> set[int]:
-    """Indices of the samples at least ``settle_s`` away from every edge in
-    ``edges``. The samples within ``settle_s`` of a release or assert edge
-    hold a mid-transition value, not a logic level: a level check must
-    neither read them as a violation nor lean on them as evidence."""
-    out: set[int] = set()
-    for i, ti in enumerate(t):
-        if all(abs(ti - edge) >= settle_s for edge in edges):
-            out.add(i)
-    return out
-
-
-def _invalid_low_samples(t, vdd, rst, edges, settle_s, t_from, t_to, lim) -> tuple[int, int]:
-    """``(violations, covered)``: settled samples in ``[t_from, t_to]`` with
-    ``VDD >= reset_floor.vdd_min_v`` whose ``RST_N`` is not a valid low."""
-    settled = _settled_samples(t, edges, settle_s)
-    violations = covered = 0
-    for i, (ti, vi, ri) in enumerate(zip(t, vdd, rst)):
-        if i not in settled or not (t_from <= ti <= t_to) or vi < lim.reset_floor_min_v:
-            continue
-        covered += 1
-        if ri > lim.valid_low_max_v(vi):
-            violations += 1
-    return violations, covered
-
-
-def grade_reset_floor(w: Waveform, lim: Limits) -> Grade:
-    """``RST_N`` valid low down to ``reset_floor.vdd_min_v``.
-
-    While ``RST_N`` is asserted (from the start until its first release, and
-    again after every assert) every sample with ``VDD >= vdd_min_v`` must
-    have ``V(RST_N) <= min(low_ratio_max * VDD, low_abs_max_v)``; samples
-    within ``reset_floor.settle_s`` of a release or assert edge are
-    mid-transition and are not read. Passing requires a settled sample at the
-    floor or adjacent settled samples bracketing it in one asserted span.
-    For a bracket the reset level is interpolated at the floor. All asserted
-    spans must meet ``reset_floor.max_sample_gap_s``.
-    """
-    g = Grade("reset_floor", "ERROR")
-    try:
-        t, vdd, lv, sig = _signals(w, lim, "rst_n")
-    except WaveformError as exc:
-        g.detail = str(exc)
-        return g
-    rst = sig["rst_n"]
-    # A waveform that starts with RST_N already high has no asserted start.
-    rises, falls = schmitt(t, rst, lv["il"], lv["ih"], init_high=rst[0] >= lv["ih"])
-    spans = _asserted_intervals(t, rises, falls, init_high=rst[0] >= lv["ih"])
-    settled = _settled_samples(t, rises + falls, lim.reset_floor_settle_s)
-
-    max_ratio = 0.0
-    max_low = 0.0
-    worst_vdd: float | None = None
-    min_checked_vdd: float | None = None
-    floor = lim.reset_floor_min_v
-    floor_exercised = False
-    invalid_at_floor = False
-    violations = 0
-    covered = 0
-    for (a, b) in spans:
-        for i, (ti, vi, ri) in enumerate(zip(t, vdd, rst)):
-            # A sample within settle_s of a release or assert edge holds a
-            # mid-transition value, not a level: neither a violation nor evidence.
-            if i not in settled or not (a <= ti <= b):
-                continue
-            if vi == floor:
-                floor_exercised = True
-            elif (i > 0 and i - 1 in settled and t[i - 1] >= a
-                  and ti - t[i - 1] <= lim.reset_floor_max_sample_gap_s):
-                previous_vdd = vdd[i - 1]
-                if min(previous_vdd, vi) < floor < max(previous_vdd, vi):
-                    fraction = (floor - previous_vdd) / (vi - previous_vdd)
-                    level = rst[i - 1] + fraction * (ri - rst[i - 1])
-                    invalid_at_floor |= level > lim.valid_low_max_v(floor)
-                    floor_exercised = True
-            if vi < floor:
-                continue
-            covered += 1
-            min_checked_vdd = vi if min_checked_vdd is None else min(min_checked_vdd, vi)
-            ratio = ri / vi
-            if ri > lim.valid_low_max_v(vi):
-                violations += 1
-            if worst_vdd is None or ratio > max_ratio:
-                max_ratio, max_low, worst_vdd = ratio, ri, vi
-    codes: list[str] = []
-    if violations:
-        codes.append("invalid_low_above_floor")
-    if invalid_at_floor:
-        codes.append("invalid_low_at_floor")
-    issues: list[str] = []
-    if not covered:
-        issues.append(f"no asserted sample with VDD >= {floor:g} V")
-    else:
-        if not floor_exercised:
-            issues.append(f"settled asserted samples do not reach or bracket the {floor:g} V floor")
-        gaps = [w.max_sample_gap(t_from=a, t_to=b) for a, b in spans]
-        gap = max(gaps)
-        if gap > lim.reset_floor_max_sample_gap_s:
-            issues.append(
-                f"max sample gap {gap:.3g} s in the asserted spans exceeds "
-                f"{lim.reset_floor_max_sample_gap_s:.3g} s"
-            )
-    g.verdict = _verdict(codes, issues)
-    g.codes = codes + issues
-    g.measurements = {
-        "floor_vdd_v": floor,
-        "min_checked_vdd_v": min_checked_vdd,
-        "floor_exercised": floor_exercised,
-        "max_low_ratio": max_ratio,
-        "max_rst_n_v": max_low,
-        "max_rst_n_at_vdd_v": worst_vdd,
-        "n_violations": violations,
-        "n_samples_covered": covered,
-    }
-    return g
-
-
-def grade_brownout(w: Waveform, lim: Limits) -> Grade:
-    """Brown-out pulse rejection and assertion on a dip-and-recover waveform.
-
-    After a released baseline, every episode of ``VDD`` below
-    ``brownout.recover_frac`` of the final supply is one dip, with its
-    depth, width and the dwell it spends below ``vpor_fall_max_v``
-    (interpolated). A dip is *qualifying* when that dwell is at least
-    ``dip_min_s`` and ``RST_N`` must assert within ``assert_max_s`` of its
-    start; *rejectable* when its whole width is under ``reject_max_s`` and
-    ``RST_N`` must not assert; anything in between may do either. Every
-    assertion requires settled valid-low evidence at or above the reset
-    floor and must end in exactly one re-release at least ``pulse_min_s``
-    later and before the next dip. Each dip must show supply recovery and
-    meet ``brownout.max_sample_gap_s``.
-    """
-    g = Grade("brownout", "ERROR")
-    try:
-        t, vdd, lv, sig = _signals(w, lim, "rst_n")
-    except WaveformError as exc:
-        g.detail = str(exc)
-        return g
-    rst = sig["rst_n"]
-    rst_starts_released = rst[0] >= lv["ih"]
-    rises, falls = schmitt(t, rst, lv["il"], lv["ih"], init_high=rst_starts_released)
-    v_recover = lim.brownout_recover_frac * max(vdd)
-    if vdd[0] >= v_recover:
-        baseline_t = t[0]  # already recovered: the first dip is a dip, not the ramp
-    else:
-        baseline = crossings(t, vdd, v_recover, "rise")
-        baseline_t = baseline[0] if baseline else 0.0
-    dips = episodes_below(t, vdd, v_recover, t_from=baseline_t)
-
-    codes: list[str] = []
-    issues: list[str] = []
-    if not dips:
-        issues.append(f"no supply dip below {v_recover:.4g} V after the baseline")
-    first_release = t[0] if rst_starts_released else (rises[0] if rises else None)
-    if first_release is None:
-        issues.append("RST_N never releases (no viable baseline)")
-        dips = []
-    elif dips and first_release >= dips[0]["t_start"] and not rst_starts_released:
-        issues.append("RST_N was not released before the first dip (no viable baseline)")
-        dips = []
-    rows: list[dict] = []
-    below_assert_level = episodes_below(t, vdd, lim.vpor_fall_max_v, t_from=t[0])
-    for index, dip in enumerate(dips):
-        t_start = dip["t_start"]
-        t_end = dip["t_end"]
-        observed_end = t_end if t_end is not None else t[-1]
-        next_dip = dips[index + 1]["t_start"] if index + 1 < len(dips) else math.inf
-        window_end = min(next_dip, t[-1])
-        dwell = 0.0
-        for episode in below_assert_level:
-            end = episode["t_end"] if episode["t_end"] is not None else t[-1]
-            dwell += max(0.0, min(end, observed_end) - max(episode["t_start"], t_start))
-        width = dip["duration"]
-        qualifying = dwell >= lim.brownout_dip_min_s
-        rejectable = width is not None and width < lim.brownout_reject_max_s and not qualifying
-        asserts = [tf for tf in falls if t_start <= tf < next_dip]
-        releases = [tr for tr in rises if t_start <= tr < next_dip]
-        tag = f"dip{index + 1}"
-        row: dict = {
-            "dip": index + 1, "t_start_s": t_start, "depth_v": dip["min"],
-            "t_end_s": t_end,
-            "width_s": width, "dwell_below_assert_v_s": dwell,
-            "qualifying": qualifying, "rejectable": rejectable,
-            "asserted": False, "n_assert": len(asserts), "n_release": len(releases),
-            "t_reassert_s": (asserts[0] - t_start) if asserts else None,
-            "pulse_s": (releases[0] - asserts[0]) if asserts and releases else None,
-        }
-        if t_end is None:
-            issues.append(f"{tag}:supply_recovery_not_observed")
-        if qualifying:
-            if not asserts and (t_end is not None or observed_end - t_start >= lim.brownout_assert_max_s):
-                codes.append(f"{tag}:missed_assertion")
-            elif asserts and asserts[0] - t_start > lim.brownout_assert_max_s:
-                codes.append(f"{tag}:late_assertion")
-        if rejectable and asserts:
-            codes.append(f"{tag}:spurious_assertion")
-        if len(asserts) > 1:
-            codes.append(f"{tag}:reassert_chatter")
-        if asserts:
-            invalid, covered = _invalid_low_samples(
-                t, vdd, rst, rises + falls, lim.reset_floor_settle_s, asserts[0],
-                releases[0] if releases else window_end, lim,
-            )
-            row["n_invalid_low"] = invalid
-            row["n_low_samples_checked"] = covered
-            row["asserted"] = covered > invalid
-            if not covered:
-                issues.append(f"{tag}:no_valid_low_samples")
-            if invalid:
-                codes.append(f"{tag}:invalid_low_in_dip")
-            if not releases and t_end is not None:
-                codes.append(f"{tag}:no_recovery")
-            if releases and releases[0] - asserts[0] < lim.brownout_pulse_min_s:
-                codes.append(f"{tag}:pulse_too_short")
-        gap = w.max_sample_gap(
-            t_from=t_start,
-            t_to=min(window_end, observed_end + lim.brownout_assert_max_s + lim.brownout_pulse_min_s),
-        )
-        row["max_sample_gap_s"] = gap
-        if gap > lim.brownout_max_sample_gap_s:
-            issues.append(
-                f"{tag}: max sample gap {gap:.3g} s exceeds {lim.brownout_max_sample_gap_s:.3g} s"
-            )
-        rows.append(row)
-    if rows and rows[-1]["t_end_s"] is not None and rst[-1] < lv["ih"]:
-        codes.append("not_released_at_end")
-    g.verdict = _verdict(codes, issues)
-    g.codes = codes + issues
-    summary = {
-        "n_dips": len(rows),
-        "n_qualifying": sum(1 for r in rows if r["qualifying"]),
-        "n_rejectable": sum(1 for r in rows if r["rejectable"]),
-        "n_asserted": sum(1 for r in rows if r["asserted"]),
-    }
-    g.measurements = {**summary, "dips": rows}
     return g
 
 

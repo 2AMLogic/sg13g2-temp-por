@@ -1,8 +1,0 @@
-* smoke-por-brownout: power-up (0 -> 1.2 V in 100 us), a released baseline,
-* a 0.5 us dip to 0.6 V (must be rejected), then a 50 us dip to 0.6 V (must
-* assert and regenerate the reset pulse), into the ideal POR
-* (sim/decks/ideal_por_ptat.spice, injected by sim/harness/smoke.py).
-Xdut vdd 0 por_raw rst_n ptat tset ideal_temp_por
-Vvdd  vdd 0 pwl(0 0 100u 1.2 150u 1.2 150.1u 0.6 150.6u 0.6 150.7u 1.2
-+ 200u 1.2 200.1u 0.6 250u 0.6 250.1u 1.2 300u 1.2)
-Vtset tset 0 dc 27

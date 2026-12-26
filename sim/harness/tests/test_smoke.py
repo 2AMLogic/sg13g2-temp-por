@@ -32,7 +32,7 @@ def tools_present() -> str | None:
 @unittest.skipIf(tools_present() is not None, tools_present() or "PDK and ngspice present")
 class SmokeEndToEndTests(unittest.TestCase):
     """Runs only where sim/pdk.json resolves to an install and ngspice is on
-    PATH: four single-point ngspice runs (about a second in total)."""
+    PATH: two single-point ngspice runs (about a second in total)."""
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -49,9 +49,9 @@ class SmokeEndToEndTests(unittest.TestCase):
         report = self.run_smoke(load_limits())
         self.assertEqual(report.verdict, "PASS", report.lines())
         self.assertTrue(report.ok)
-        self.assertEqual(len(report.grades), 9)
+        self.assertEqual(len(report.grades), 2)
         self.assertEqual({s.slug for s, _ in report.grades}, {s.slug for s in smoke.SCENARIOS})
-        self.assertEqual(len(report.waves), 4)
+        self.assertEqual(len(report.waves), 2)
         for scenario, grade in report.grades:
             with self.subTest(scenario=scenario.slug, grader=grade.grader):
                 self.assertEqual(grade.verdict, "PASS", grade.codes)
@@ -59,7 +59,7 @@ class SmokeEndToEndTests(unittest.TestCase):
         as_dict = report.as_dict()
         self.assertEqual(as_dict["verdict"], "PASS")
         self.assertEqual(as_dict["deck"], "ideal_por_ptat.spice")
-        self.assertEqual(len(as_dict["grades"]), 9)
+        self.assertEqual(len(as_dict["grades"]), 2)
 
     def test_smoke_with_spaces_in_pdk_and_work_paths(self):
         pdk_path = self.work / "PDK with space"
@@ -69,21 +69,15 @@ class SmokeEndToEndTests(unittest.TestCase):
         self.assertEqual(pdk.path, pdk_path)
         report = smoke.run_scenarios(pdk, load_limits(), workdir_root=self.work / "with space")
         self.assertEqual(report.verdict, "PASS", report.lines())
-        self.assertEqual(len(report.grades), 9)
+        self.assertEqual(len(report.grades), 2)
 
     def test_thresholds_read_the_deck_s_own_values(self):
         report = self.run_smoke(load_limits())
         by = {(s.slug, g.grader): g for s, g in report.grades}
-        for slug in ("smoke-por-slow", "smoke-por-fast"):
-            m = by[(slug, "thresholds")].measurements
-            with self.subTest(slug=slug):
-                self.assertAlmostEqual(m["vpor_rise_v"], 1.0, delta=0.01)
-                self.assertAlmostEqual(m["vpor_fall_v"], 0.9, delta=0.01)
-                self.assertGreaterEqual(m["v_hys_v"], 0.08)
-        dips = by[("smoke-por-brownout", "brownout")].measurements
-        self.assertEqual(dips["n_dips"], 2)
-        self.assertEqual((dips["n_qualifying"], dips["n_rejectable"], dips["n_asserted"]), (1, 1, 1))
-        self.assertGreaterEqual(dips["dips"][1]["pulse_s"], load_limits().brownout_pulse_min_s)
+        m = by[("smoke-por-slow", "thresholds")].measurements
+        self.assertAlmostEqual(m["vpor_rise_v"], 1.0, delta=0.01)
+        self.assertAlmostEqual(m["vpor_fall_v"], 0.9, delta=0.01)
+        self.assertGreaterEqual(m["v_hys_v"], 0.08)
         temp = by[("smoke-temp-transfer", "temperature")].measurements
         self.assertEqual(temp["n_points"], 34)
         self.assertAlmostEqual(temp["gain_v_per_k"], 4.3e-3, delta=1e-6)
@@ -94,8 +88,6 @@ class SmokeEndToEndTests(unittest.TestCase):
         base = load_limits()
         cases = {
             "thresholds": Limits(**{**base.__dict__, "vpor_rise_min_v": 1.02}),
-            "reset_floor": Limits(**{**base.__dict__, "reset_low_ratio_max": 0.01}),
-            "brownout": Limits(**{**base.__dict__, "brownout_dip_min_s": 1e-12}),
             "temperature": Limits(**{**base.__dict__, "temp_max_abs_error_c": 0.5}),
         }
         for grader, lim in cases.items():
@@ -137,9 +129,9 @@ class SmokeHermeticTests(unittest.TestCase):
 
         lim = G.Limits(**{**G.load_limits().__dict__})
         wave = tu.triangle_waveform()
-        fast = smoke.Scenario("x", ("thresholds", "reset_floor"))
-        grades = smoke.grade_waveform(fast, wave, lim)
-        self.assertEqual([g.grader for g in grades], ["thresholds", "reset_floor"])
+        por = smoke.Scenario("x", ("thresholds",))
+        grades = smoke.grade_waveform(por, wave, lim)
+        self.assertEqual([g.grader for g in grades], ["thresholds"])
         curve = G.waveform([0.0, 1.0, 2.0], tset=[-40.0, 25.0, 125.0], ptat=[1.0, 1.28, 1.71])
         (grade,) = smoke.grade_waveform(smoke.Scenario("t", temperature=True), curve, lim)
         self.assertEqual(grade.grader, "temperature")

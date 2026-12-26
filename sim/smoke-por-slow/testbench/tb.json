@@ -1,6 +1,6 @@
 {
   "name": "smoke-por-slow",
-  "description": "Slow-ramp startup discipline on the ideal behavioral deck: VDD 0 -> 1.2 V -> 0 as a 12 V/s triangle (100 ms ramps, a 1 ms hold) into sim/decks/ideal_por_ptat.spice, saved as vdd / por_raw / rst_n for the threshold and reset-floor graders. Graded by sim/harness/smoke.py, not by this manifest's scalars.",
+  "description": "Slow-ramp startup discipline on the ideal behavioral deck: VDD 0 -> 1.2 V -> 0 as a 12 V/s triangle (100 ms ramps, a 1 ms hold) into sim/decks/ideal_por_ptat.spice, saved as vdd / por_raw / rst_n; the threshold grader reads vdd and por_raw. Graded by sim/harness/smoke.py, not by this manifest's scalars.",
   "claim": "Harness smoke check only -- an ideal behavioral stand-in, not the design. No claim about the block.",
   "netlist": "tb_smoke_por_slow.spice",
   "netlist_provenance": "schematic (ideal behavioral smoke deck)",

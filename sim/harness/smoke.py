@@ -1,18 +1,19 @@
 """Smoke verification: the ideal behavioral deck through ngspice and the graders.
 
-BLOCK-SPECIFIC. ``python3 -m harness.cli smoke`` runs the four
+BLOCK-SPECIFIC. ``python3 -m harness.cli smoke`` runs the two
 ``sim/smoke-*/`` testbenches -- the ideal stand-in of
 ``sim/decks/ideal_por_ptat.spice`` under the project's startup discipline
-(a slow ``100 ms`` supply ramp, a fast ``10 us`` one, a brown-out
-dip-and-recover, and a PTAT transfer sweep) -- once each, at one point
-(``tt``, ``27 C``, ``1.2 V``), through the same deck composition and
-ngspice invocation the real grid uses, then grades each saved waveform with
-:mod:`harness.graders` against :func:`harness.graders.load_limits`.
+(a slow ``100 ms`` supply ramp and a PTAT transfer sweep) -- once each, at
+one point (``tt``, ``27 C``, ``1.2 V``), through the same deck composition
+and ngspice invocation the real grid uses, then grades each saved waveform
+with :mod:`harness.graders` against :func:`harness.graders.load_limits`.
 
 It proves the harness -- PDK resolution, OSDI loading, corner sections,
 waveform export and every grader -- works end to end on this host. It
 proves nothing about the design: the deck is ideal and its answers are
-known by construction.
+known by construction. The ``RST_N`` checks of spec section 3 (P1-P4) are
+:mod:`harness.por_checks` on the ``sim/por-supply/`` waveforms, not part of
+this run.
 
 When the PDK or ngspice is not installed the run *skips*: it writes
 ``SKIP: <reason>`` and exits 0, so a PDK-free unit-test CI stays green
@@ -32,9 +33,6 @@ from .graders import (
     Limits,
     Waveform,
     describe,
-    grade_brownout,
-    grade_chatter,
-    grade_reset_floor,
     grade_temperature,
     grade_thresholds,
     load_wrdata,
@@ -66,22 +64,16 @@ class Scenario:
         return SIM_DIR / self.slug
 
 
-#: Scenarios in run order. The slow ramp is saved at 50 us steps, far too
-#: coarse to resolve microsecond chatter, so it feeds the threshold and
-#: reset-floor graders only; the fast-ramp and brown-out waveforms are saved
-#: at 5 ns and carry the chatter grade.
+#: Scenarios in run order. The slow ramp is saved at 50 us steps and feeds
+#: the threshold grader, whose crossings that step resolves; the transfer
+#: sweep feeds the temperature grader.
 SCENARIOS: tuple[Scenario, ...] = (
-    Scenario("smoke-por-slow", ("thresholds", "reset_floor")),
-    Scenario("smoke-por-fast", ("thresholds", "chatter", "reset_floor")),
-    Scenario("smoke-por-brownout", ("brownout", "chatter", "reset_floor")),
+    Scenario("smoke-por-slow", ("thresholds",)),
     Scenario("smoke-temp-transfer", temperature=True),
 )
 
 _GRADERS = {
     "thresholds": grade_thresholds,
-    "chatter": grade_chatter,
-    "reset_floor": grade_reset_floor,
-    "brownout": grade_brownout,
 }
 
 
