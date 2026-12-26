@@ -1,5 +1,6 @@
 """The committed reset-path benches stay in step with the netlist and generator."""
 
+import gzip
 import hashlib
 import importlib.util
 import json
@@ -9,6 +10,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 SIM = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(SIM))
@@ -141,10 +143,12 @@ class BenchTests(unittest.TestCase):
         self.assertIn("| 4b, 3 µs fault at 0.60 V | 0 | 1 | 0 | 0 |", record.summary({u: v}))
         self.assertIsNone(record.fault_score(dict(v, m_vfall=.62), 1.2, "4b60"))
         self.assertIsNone(record.fault_score(dict(v, m_4b60_start=-.2), 1.2, "4b60"))
-        self.assertIs(record.fault_score(dict(v, m_4b60_lo=.01, m_4b60_t=start+2e-6),
-                                         1.2, "4b60"), True)
-        self.assertIsNone(record.fault_score(dict(v, m_4b60_lo=.01, m_4b60_t=start+3e-6),
-                                             1.2, "4b60"))
+        v.update(m_4b60_lo=.01, m_4b60_t=start+2e-6, m_rel2_start=.01)
+        self.assertIsNone(record.fault_score(v, 1.2, "4b60"))
+        v["m_4b60_latched_max"] = .20
+        self.assertIs(record.fault_score(v, 1.2, "4b60"), True)
+        self.assertIs(record.fault_score(dict(v, m_rel2_start=.21), 1.2, "4b60"), False)
+        self.assertIsNone(record.fault_score(dict(v, m_4b60_t=start+3e-6), 1.2, "4b60"))
 
     def test_release_uses_both_events_and_the_third_edge_and_its_bottom(self):
         u = run.unit("full", "tt", 27, 1.2)
@@ -153,6 +157,11 @@ class BenchTests(unittest.TestCase):
         v = {"vrise_lo": .999, "vrise_hi": 1.001, "m_4bod_vdd": .85,
              "m_rel3_start": .01, "m_rel3_end": .6, "m_rel3_t": cross+2e-6,
              "m_rel3_high": cross+2.1e-6}
+        self.assertIsNone(record.release_bounds(v, u.vdd, "rel3"))
+        self.assertIsNone(record.release_score(v, u.vdd, "rel3"))
+        self.assertIs(record.release_score(dict(v, m_rel3_t=a+.5e-6), u.vdd, "rel3"), False)
+        self.assertIs(record.release_score(dict(v, m_rel3_low_again=cross+2.2e-6), u.vdd, "rel3"), False)
+        v.update(vrise_rel3_lo=.999, vrise_rel3_hi=1.001)
         left, high, observed = record.release_bounds(v, u.vdd, "rel3")
         self.assertLess(left[0], 2e-6)
         self.assertGreater(left[1], 2e-6)
@@ -165,6 +174,25 @@ class BenchTests(unittest.TestCase):
         # A 2 mV rail bracket at 12 V/s is much wider than the 1 µs minimum.
         v.update(m_ramp_start=0, m_ramp_end=.6, m_ramp_t=1/12+5e-6, m_ramp_high=1/12+6e-6)
         self.assertIsNone(record.release_score(v, u.vdd, "ramp"))
+
+    def test_completed_failed_rising_endpoint_is_outside_without_a_trip(self):
+        u = run.unit("full", "tt", 27, 1.2)
+        for values in ({"vrise_lo_pin": .60}, {"vrise_hi_pin": 0.0}):
+            self.assertIn("| Bisected rising trip, 0.92 to 1.06 V | 0 | 1 | 0 | 0 |",
+                          record.summary({u: values}))
+            self.assertIsNone(record.hysteresis(values))
+        # The low endpoint met its requirement. There is no evidence about
+        # the high endpoint if its transient did not reach the hold check.
+        self.assertIsNone(record.rising_score({"vrise_lo_pin": 0.0}))
+
+    def test_fast_start_needs_its_own_threshold_bracket(self):
+        resume = run.cold_wave(1.2, run.RATE_FAST).marks["resume"][0]
+        event = resume + (1.038 - run.VALID_V) / run.RATE_FAST + .75e-6
+        v = {"vrise_lo": .977, "vrise_hi": .980, "m_cold2_start": 0,
+             "m_cold2_t": event, "m_cold2_high": event + .03e-6, "m_cold2_end": .6}
+        self.assertIsNone(record.release_score(v, 1.2, "cold2"))
+        v.update(vrise_cold2_lo=1.037, vrise_cold2_hi=1.040)
+        self.assertIs(record.release_score(v, 1.2, "cold2"), False)
 
     def test_collect_requires_current_unique_pass_entry_and_matching_output(self):
         good = run.unit("full", "tt", 27, 1.2)
@@ -193,12 +221,52 @@ class BenchTests(unittest.TestCase):
             self.assertEqual(record.collect(out)[0][good], {})
             stdout.write_text(stream)
             results, streams, unfinished, backends = record.collect(out)
+            with mock.patch.object(record, "HERE", out / "archive"), mock.patch("builtins.print"):
+                for reason in (None, "", " \t"):
+                    with self.assertRaisesRegex(SystemExit, "--subset-reason"):
+                        record.write_record(out, "point", reason)
+                    self.assertFalse((record.HERE / "records").exists())
+                record.write_record(out, "point", "Single TT probe.")
+                bundle = record.HERE / "records"
+                self.assertIn("Single TT probe.", (bundle / "point.md").read_text())
+                self.assertTrue((bundle / "point" / "full-report.json.gz").is_file())
+                with self.assertRaisesRegex(SystemExit, "append-only"):
+                    record.write_record(out, "point", "Single TT probe.")
+                with mock.patch.object(run, "units", return_value=[good]):
+                    record.write_record(out, "complete")
+                self.assertNotIn("PARTIAL RECORD", (bundle / "complete.md").read_text())
         self.assertEqual(results[good], {"vrise": .99, "m_vfall": .9})
         self.assertEqual(results[bad], {})
         self.assertEqual(list(unfinished), [bad.uid])
         md = record.markdown(results, streams, unfinished, backends, "t")
         self.assertIn("PARTIAL RECORD: 1 of 165 units have results", md)
         self.assertIn(f"error (engine_error): 1 unit(s): `{bad.uid}`", md)
+
+    def test_record_refuses_missing_or_empty_input_and_archives_fleet_refusal(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "campaign"
+            with mock.patch.object(record, "HERE", Path(tmp) / "archive"), mock.patch("builtins.print"):
+                records = record.HERE / "records"
+                with self.assertRaisesRegex(SystemExit, "campaign directory"):
+                    record.write_record(out, "attempt", "Fleet probe.")
+                (out / "full").mkdir(parents=True)
+                report = out / "full" / "report.json"
+                report.write_text('{"units":[]}')
+                with self.assertRaisesRegex(SystemExit, "no reset-path results"):
+                    record.write_record(out, "attempt", "Fleet probe.")
+                report.unlink()
+                diagnostic = ("[batch_no_capacity] batch backend failed: shared vCPU budget "
+                              "exhausted after 6 launch attempts\n")
+                (out / "full" / "stderr.log").write_text(diagnostic)
+                with self.assertRaisesRegex(SystemExit, "--subset-reason"):
+                    record.write_record(out, "attempt")
+                self.assertFalse(records.exists())
+                record.write_record(out, "attempt", "Fleet capacity wait expired.")
+                md = (records / "attempt.md").read_text()
+                self.assertIn("PARTIAL RECORD: 0 of 165", md)
+                self.assertIn("batch_no_capacity (6 launch attempts)", md)
+                with gzip.open(records / "attempt" / "full-stderr.log.gz", "rt") as saved:
+                    self.assertEqual(saved.read(), diagnostic)
 
     def test_control_interpretation_follows_measurements(self):
         u = run.unit("nocap", "tt", 27, 1.2)
@@ -225,15 +293,18 @@ Sdecision vdd cmp vdd vss hys
 Rcmp cmp vss 1
 Rfilter cmp flt 2k
 Cfilter flt vss 1n
-Bpin rst_n vss V = time > 4.10m && time < 4.106m ? v(vdd) :
-+ (time > 8.12m && time < 8.14m ? 0.35 :
-+ (time > 2.105m && time < 2.108m ? 0.40 :
-+ (time > 40u && time < 42u && v(vdd) < 0.41 ? 0.30 :
-+ (v(flt) > v(vdd)/2 ? v(vdd) : 0))))
+Bpin rst_n vss V = v(flt) > v(vdd)/2 ? v(vdd) : 0
 Rtail tail vss 100k
 Rsense vsense vdd 100k
 .ends
 """
+        pin = "v(flt) > v(vdd)/2 ? v(vdd) : 0"
+        fault_slot = "time > 4.10m && time < 4.106m ? v(vdd) :"
+        injected = (fault_slot + "\n"
+                    "+ (time > 8.12m && time < 8.14m ? 0.35 :\n"
+                    "+ (time > 2.105m && time < 2.108m ? 0.40 :\n"
+                    "+ (time > 40u && time < 42u && v(vdd) < 0.41 ? 0.30 :\n"
+                    f"+ ({pin}))))")
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "bench.spice"
 
@@ -244,7 +315,7 @@ Rsense vsense vdd 100k
                 self.assertIn("reset_path_complete", result.stdout, result.stderr)
                 return record.parse(result.stdout)
 
-            v = simulate(core)
+            v = simulate(core.replace(pin, injected))
             self.assertLess(v["vrise_lo"], .990)
             self.assertGreaterEqual(v["vrise_hi"], .990)
             self.assertAlmostEqual(v["m_vfall"], .900, delta=.001)
@@ -266,16 +337,53 @@ Rsense vsense vdd 100k
             self.assertAlmostEqual(v["m_npu"], 1.2)
             self.assertLess(v["m_npu_low"], .2)
             self.assertAlmostEqual(v["m_npu_recovered"], 1.2)
+
+            entry = record.entry_time(v, u.vdd, "4b60")
+            deadline = entry + run.DEADLINE_S
+            recover = run.dips_wave(u.vdd).marks["rise2"][0]
+            # Assert on time, go high across the deadline, then reassert
+            # before recovery. The recovery-start sample alone is valid low.
+            chattering = injected.replace(
+                fault_slot,
+                f"time > {entry:.12g} && time < {recover + .2e-6:.12g} ? "
+                f"(time < {entry + .4e-6:.12g} || "
+                f"(time > {deadline - .4e-6:.12g} && time < {deadline + .02e-6:.12g}) "
+                "? v(vdd) : 0) :")
+            bounced = simulate(core.replace(pin, chattering))
+            self.assertLess(bounced["m_4b60_t"], deadline)
+            self.assertGreater(bounced["m_4b60_latched_max"], .59)
+            self.assertLess(bounced["m_rel2_start"], .20)
+            self.assertIs(record.fault_score(bounced, u.vdd, "4b60"), False)
+            self.assertIs(record.release_score(bounced, u.vdd, "rel2"), False)
+
+            # A slow-settling offset raises the effective threshold on the
+            # 10 µs startup. The 12 V/s bracket would accept this early release.
+            rate_sensitive = core.replace(
+                "Sdecision vdd cmp vdd vss hys\n.model hys sw(ron=0.001 roff=1e12 vt=0.945 vh=0.045)",
+                "Boffset offset vss V = v(vdd) - (time < 5m ? 1.038 : 0.978)\n"
+                "Sdecision vdd cmp offset vss hys\n.model hys sw(ron=0.001 roff=1e12 vt=-0.045 vh=0.045)")
+            rate_sensitive = rate_sensitive.replace("Rfilter cmp flt 2k", "Rfilter cmp flt 1k")
+            fast = simulate(rate_sensitive)
+            self.assertLessEqual(fast["vrise_lo"], .978)
+            self.assertGreaterEqual(fast["vrise_hi"], .978)
+            self.assertLessEqual(fast["vrise_cold2_lo"], 1.038)
+            self.assertGreaterEqual(fast["vrise_cold2_hi"], 1.038)
+            borrowed = dict(fast, vrise_cold2_lo=fast["vrise_lo"], vrise_cold2_hi=fast["vrise_hi"])
+            self.assertIs(record.release_score(borrowed, u.vdd, "cold2"), True)
+            self.assertIs(record.release_score(fast, u.vdd, "cold2"), False)
+
             for drive in ("v(vdd)", "0"):
                 stuck = simulate(core.replace("Sdecision vdd cmp vdd vss hys",
                                               "Bdecision cmp vss V = " + drive))
                 for key in ("vrise", "vrise_lo", "vrise_hi", "m_vfall", "m_4bod_vdd", "m_rel3_t"):
                     self.assertNotIn(key, stuck, (drive, key))
+                self.assertIs(record.rising_score(stuck), False)
+                if drive == "0":
+                    self.assertEqual(stuck["vrise_lo_pin"], 0)
+                    self.assertEqual(stuck["vrise_hi_pin"], 0)
 
 
     def test_submit_uses_the_batch_backend_with_a_capacity_wait(self):
-        import subprocess
-        from unittest import mock
         calls = []
         with tempfile.TemporaryDirectory() as tmp:
             fake = mock.Mock(returncode=0)

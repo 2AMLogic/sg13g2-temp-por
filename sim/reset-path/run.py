@@ -51,6 +51,7 @@ T_REF_RISE_S = 1e-6         # ... in 1 us, and then stays
 # Written-down criteria of the benches (spec rows 2 to 4, all proposed).
 BISECT_LO_V, BISECT_HI_V = 0.60, 1.30   # 8 halvings -> 2.7 mV, finer than the 5 mV resolution
 BISECT_ITERS = 8
+T_REL_MIN_S = 1e-6          # row 4d: earliest a latched pin may leave valid low
 T_REL_MAX_S = 1e-3          # row 4d: a hold level releases within this
 QS_RATE = 12.0              # V/s: quasi-static ramp and sweep (section 3)
 RATE_100US = 1.2 / 100e-6   # V/s: W-100us, brings a dip waveform to its released state
@@ -228,10 +229,13 @@ def dut_netlist(variant: str, text: str) -> list[str]:
 
 
 def sources(vc: float) -> list[str]:
-    """Select a supply waveform or clamp the 12 V/s search ramp at the hold level."""
+    """Select a supply waveform or clamp a search ramp at the hold level."""
     dips = dips_wave(vc)
     return ["* waveform gains (altered between transients)",
             "Vh h 0 0", "Vl l 0 1", "Vd d 0 0", "Vb b 0 0", "Vc1 c1 0 0", "Vc2 c2 0 0", "Vn n 0 0",
+            f"Vrate search_rate 0 {QS_RATE}", "Vpause search_pause 0 0",
+            f"Bsearch search 0 V = min(v(h), v(search_rate) * (time - "
+            f"min(max(time - {VALID_V}/v(search_rate), 0), v(search_pause))))",
             "Vrl rl 0 100k",
             pwl("ptri", trips_wave(vc).points),
             pwl("pdip", dips.points),
@@ -239,7 +243,7 @@ def sources(vc: float) -> list[str]:
             pwl("pcold1", cold_wave(vc, RATE_100US).points),
             pwl("pcold2", cold_wave(vc, RATE_FAST).points),
             pwl("pnpu", npu_wave(vc).points),
-            f"Bv vddx 0 V = min(v(h), time*{QS_RATE}) + v(l)*v(ptri) + v(d)*v(pdip) + v(b)*v(pgate) "
+            "Bv vddx 0 V = v(search) + v(l)*v(ptri) + v(d)*v(pdip) + v(b)*v(pgate) "
             "+ v(c1)*v(pcold1) + v(c2)*v(pcold2) + v(n)*v(pnpu)",
             "Vsense vdd vddx 0",
             pwl("vref", [(0.0, 0.0)] + ([(T_REF_S, 0.0)] if T_REF_S else [])
@@ -269,19 +273,19 @@ def transient(step: str, stop: float) -> list[str]:
             f"if time[length(time)-1] lt {_f(stop - 1e-12)}", "  quit 1", "end"]
 
 
-def trips_script(vc: float) -> list[str]:
-    """Bracket the lowest releasing hold at 12 V/s, then sweep the rail down."""
-    w = trips_wave(vc)
-    a, b = w.marks["sweep"]
-    sweep = f"FROM={_f(a)} TO={_f(b)}"
-    # const survives a new tran plot. Measure both endpoints before bisecting.
-    search = dedent(f"""
-        alter vl = 0
+def rising_search(key: str, rate: float, step: str, pause: float = 0.) -> list[str]:
+    """Bracket release using the applicable ramp and optional 0.4 V pause."""
+    # const survives new transient plots. Record each completed endpoint even
+    # when the other endpoint fails to bracket or its simulation stops early.
+    return dedent(f"""
+        setplot const
+        alter vrate = {rate:g}
+        alter vpause = {_f(pause)}
         let lo = {BISECT_LO_V}
         let hi = {BISECT_HI_V}
         let it = 0
         let bracket = 1
-        while it lt {2 + BISECT_ITERS} and bracket
+        while it lt 2 or (it lt {2 + BISECT_ITERS} and bracket)
           if it eq 0
             let level = lo
           else
@@ -291,17 +295,25 @@ def trips_script(vc: float) -> list[str]:
               let level = (hi + lo) / 2
             end
           end
-          let stop = level / {QS_RATE} + {T_REL_MAX_S}
+          let check = level / {rate:g} + {_f(pause + T_REL_MAX_S)}
+          let stop = check + {step}
           alter vh = level
-          tran 20u {_f(BISECT_HI_V / QS_RATE + 2 * T_REL_MAX_S)} 0 20u uic
-          let since_check = time - const.stop
+          tran {step} $&stop 0 {step} uic
+          let since_check = time - const.check
           if since_check[length(time)-1] lt 0
             let const.bracket = 0
           else
             meas tran held_pin FIND v(rst_n) WHEN since_check=0 RISE=1
             let released = (held_pin ge (0.5 * const.level))
             if const.it lt 2
-              let const.bracket = (released eq const.it)
+              let const.bracket = const.bracket and (released eq const.it)
+              if const.it eq 0
+                let {key}_lo_pin = held_pin
+                print {key}_lo_pin
+              else
+                let {key}_hi_pin = held_pin
+                print {key}_hi_pin
+              end
             else
               if released
                 let const.hi = const.level
@@ -314,15 +326,24 @@ def trips_script(vc: float) -> list[str]:
           setplot const
           let it = it + 1
         end
+        alter vh = 0
         if bracket
-          let vrise_lo = lo
-          let vrise_hi = hi
-          let vrise = (lo + hi) / 2
-          print vrise_lo vrise_hi vrise
+          let {key}_lo = lo
+          let {key}_hi = hi
+          let {key} = (lo + hi) / 2
+          print {key}_lo {key}_hi {key}
         end
     """).strip().splitlines()
-    return search + [
-        "alter vh = 0", "alter vl = 1", *transient("10u", w.t),
+
+
+def trips_script(vc: float) -> list[str]:
+    """Bracket the quasi-static rising trip and sweep down for its paired trip."""
+    w = trips_wave(vc)
+    a, b = w.marks["sweep"]
+    sweep = f"FROM={_f(a)} TO={_f(b)}"
+    return [
+        "alter vl = 0", *rising_search("vrise", QS_RATE, "20u"),
+        "alter vl = 1", *transient("10u", w.t),
         "let cmp_margin = v(xdut.cmp) - 0.5 * v(vdd)",
         "let pin_margin = v(rst_n) - 0.5 * v(vdd)",
         f"meas tran m_rst_hi FIND v(rst_n) AT={_f(a)}",
@@ -347,6 +368,7 @@ def release_measures(tag: str, start: float, stop: float) -> list[str]:
     return [
         f"meas tran m_{tag}_start FIND v(rst_n) AT={_f(start)}",
         f"meas tran m_{tag}_t WHEN v(rst_n)={VALID_LOW_V} RISE=1 {window}",
+        f"meas tran m_{tag}_low_again WHEN v(rst_n)={VALID_LOW_V} FALL=1 {window}",
         f"meas tran m_{tag}_high WHEN pin_margin=0 RISE=1 {window}",
         f"meas tran m_{tag}_again WHEN pin_margin=0 FALL=1 {window}",
         f"meas tran m_{tag}_end FIND pin_margin AT={_f(stop - 1e-12)}",
@@ -382,10 +404,19 @@ def dips_script(vc: float, with_trips: bool) -> list[str]:
         a, b = m[f"fall{i}"][0], m[f"rise{i}"][0]
         if i == 3:
             lines.append(f"if const.fault_bottom ge {VALID_V} and const.fault_bottom lt {vc}")
+        if i < 4:
+            lines.append(f"let m_{tag}_t = -1")
         lines += [f"meas tran m_{tag}_start FIND pin_margin AT={_f(a)}",
                   f"meas tran m_{tag}_t WHEN v(rst_n)={VALID_LOW_V} FALL=1 FROM={_f(a)} TO={_f(b)}",
                   f"meas tran m_{tag}_lo MIN v(rst_n) FROM={_f(a)} TO={_f(b)}",
                   f"meas tran m_{tag}_vdd MIN v(vdd) FROM={_f(a)} TO={_f(b)}"]
+        if i < 4:
+            # Mask the part before the first assertion. A later excursion
+            # above valid low is a latch failure even if the pin reasserts.
+            lines += [f"if m_{tag}_t ge 0",
+                      f"  let latched_pin = (time le m_{tag}_t)*{VALID_LOW_V} + (time gt m_{tag}_t)*v(rst_n)",
+                      f"  meas tran m_{tag}_latched_max MAX latched_pin FROM={_f(a)} TO={_f(b)}",
+                      "end"]
         if i == 4:
             lines += [f"if const.fault_bottom ge {VALID_V} and const.fault_bottom lt {vc}",
                       f"  let deadline = {_f(a)} + {_f(EDGE_S/0.8)} * ({vc} - const.fault_bottom) / ({vc} - {VALID_V}) + {_f(DEADLINE_S)}",
@@ -402,11 +433,12 @@ def dips_script(vc: float, with_trips: bool) -> list[str]:
 
 
 def cold_script(vc: float) -> list[str]:
-    lines = ["alter vd = 0"]
+    lines = ["alter vd = 0", "alter vb = 0"]
     for i, rate, step in ((1, RATE_100US, "0.5u"), (2, RATE_FAST, "50n")):
         w = cold_wave(vc, rate)
         a, b = w.marks["ramp"][1], w.marks["resume"][0]
-        lines += [f"alter vc{i} = 1", *transient(step, w.t),
+        lines += [*rising_search(f"vrise_cold{i}", rate, step, PAUSE_S),
+                  f"alter vc{i} = 1", *transient(step, w.t),
                   f"meas tran m_cold{i}_max MAX v(rst_n) FROM={_f(a)} TO={_f(b)}",
                   "let pin_margin = v(rst_n) - 0.5 * v(vdd)",
                   *release_measures(f"cold{i}", b, w.t),

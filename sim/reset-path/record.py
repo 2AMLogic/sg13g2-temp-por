@@ -25,6 +25,7 @@ MEAS_RE = re.compile(r"^(\w+)\s*=\s*([-+]?[0-9.]+(?:[eE][-+]?[0-9]+)?)(?:\s|$)")
 RISE_MIN, RISE_MAX = 0.92, 1.06
 HYS_MIN, HYS_MAX = 0.05, 0.15
 RESOLUTION_V = 0.005
+FAULT_RECOVERIES = {"4b60": "rel2", "4bod": "rel3"}
 
 
 def parse(text: str) -> dict:
@@ -44,26 +45,24 @@ def find_stdout(out_dir: Path, u: run.Unit) -> bytes:
 
 def fleet_refusals(out_dir: Path) -> dict:
     """Group -> the `klt sim` diagnostic that kept its job from running, when
-    the group has no report (the client's stdout holds the failure JSON)."""
+    the group has no report."""
     out = {}
-
-    def refusal(text: str) -> dict | None:
-        code = re.search(r'"code":\s*"([a-z_]+)"', text)
-        tries = re.search(r"after (\d+) launch attempt", text)
-        return {"code": code.group(1), "attempts": tries.group(1) if tries else "?"} if code else None
-
     for group in run.VARIANTS:
         if (out_dir / group / "report.json").is_file():
             continue
-        found = None
         for name in ("stdout.json", "stderr.log"):
             path = out_dir / group / name
-            if path.is_file():
-                found = refusal(path.read_text(errors="replace"))
-                if found:
-                    break
-        if found:
-            out[group] = found
+            if not path.is_file():
+                continue
+            data = path.read_text(errors="replace")
+            code = re.search(r'"code":\s*"(batch_[a-z_]+)"|^\[(batch_[a-z_]+)\] batch backend failed:',
+                             data, re.MULTILINE)
+            if code:
+                tries = re.search(r"after (\d+) launch attempt", data)
+                out[group] = {"code": code.group(1) or code.group(2),
+                              "attempts": tries.group(1) if tries else "?",
+                              "path": path}
+                break
     return out
 
 
@@ -130,6 +129,18 @@ def entry_time(v, vc, tag):
     return a + (vc - max(bottom, vod)) / (vc - bottom) * (b - a)
 
 
+def fault_latch_score(v, tag):
+    """Check valid low after the first assertion, through the start of recovery."""
+    hold_max = v.get(f"m_{tag}_latched_max")
+    hold_end = v.get(f"m_{FAULT_RECOVERIES[tag]}_start")
+    samples = (hold_max, hold_end)
+    if any(pin is not None and pin > run.VALID_LOW_V for pin in samples):
+        return False
+    if all(pin is not None for pin in samples):
+        return True
+    return None
+
+
 def fault_score(v, vc, tag):
     start = entry_time(v, vc, tag)
     low, prior = v.get(f"m_{tag}_lo"), v.get(f"m_{tag}_start")
@@ -140,11 +151,12 @@ def fault_score(v, vc, tag):
     event = v.get(f"m_{tag}_t")
     if event is None:
         return None
+    latched = fault_latch_score(v, tag)
     delay = event - start
-    if delay + run.FINE_S <= run.DEADLINE_S:
-        return True
-    if delay - run.FINE_S > run.DEADLINE_S:
+    if latched is False or delay - run.FINE_S > run.DEADLINE_S:
         return False
+    if delay + run.FINE_S <= run.DEADLINE_S:
+        return latched
     return None
 
 
@@ -167,9 +179,14 @@ def release_edge(v, vc, tag):
     return w.marks["resume"][0], run.VALID_V, rate, vc, w.t
 
 
+def rising_key(tag):
+    return "vrise" if tag == "ramp" else f"vrise_{tag}"
+
+
 def release_bounds(v, vc, tag):
     """Intervals for leaving low and reaching high, with bracket and step uncertainty."""
-    lo, hi = v.get("vrise_lo"), v.get("vrise_hi")
+    key = rising_key(tag)
+    lo, hi = v.get(f"{key}_lo"), v.get(f"{key}_hi")
     edge = release_edge(v, vc, tag)
     if edge is None or lo is None or hi is None:
         return None
@@ -193,24 +210,36 @@ def release_bounds(v, vc, tag):
 
 
 def release_score(v, vc, tag):
-    bounds = release_bounds(v, vc, tag)
     prior, final = v.get(f"m_{tag}_start"), v.get(f"m_{tag}_end")
-    if bounds is None or prior is None or final is None:
+    if prior is None or final is None:
         return None
+    fault = {"rel2": "4b60", "rel3": "4bod", "rel4": "4c"}.get(tag)
+    if fault in FAULT_RECOVERIES and f"m_{fault}_t" in v:
+        if fault_latch_score(v, fault) is False:
+            return False
     if prior > run.VALID_LOW_V:
         # A previously asserted pin has already left low before the recovery.
-        fault = {"rel2": "4b60", "rel3": "4bod", "rel4": "4c"}.get(tag)
         if fault is None or f"m_{fault}_t" in v:
             return False
         return None
-    leaving, high, observed = bounds
-    if v.get(f"m_{tag}_again") is not None:
+    if f"m_{tag}_again" in v or f"m_{tag}_low_again" in v:
         return False
-    if (leaving and leaving[1] < 1e-6) or (high and high[0] > run.T_REL_MAX_S):
+    # On a fast recovery, release within 1 µs of the edge's start is
+    # premature even if the exact supply crossing is still unknown.
+    event = v.get(f"m_{tag}_t")
+    if fault in FAULT_RECOVERIES and event is not None:
+        edge = release_edge(v, vc, tag)
+        if edge and event + run.FINE_S < edge[0] + run.T_REL_MIN_S:
+            return False
+    bounds = release_bounds(v, vc, tag)
+    if bounds is None:
+        return None
+    leaving, high, observed = bounds
+    if (leaving and leaving[1] < run.T_REL_MIN_S) or (high and high[0] > run.T_REL_MAX_S):
         return False
     if high is None and final < 0 and observed >= run.T_REL_MAX_S:
         return False
-    if leaving and leaving[0] >= 1e-6 and high and high[1] <= run.T_REL_MAX_S and final >= 0:
+    if leaving and leaving[0] >= run.T_REL_MIN_S and high and high[1] <= run.T_REL_MAX_S and final >= 0:
         return True
     return None
 
@@ -239,9 +268,20 @@ def hysteresis(v):
     return None
 
 
+def rising_score(v, key="vrise"):
+    """A completed, failed endpoint is evidence even without a numerical trip."""
+    low, high = v.get(f"{key}_lo_pin"), v.get(f"{key}_hi_pin")
+    if ((low is not None and low >= run.BISECT_LO_V / 2)
+            or (high is not None and high < run.BISECT_HI_V / 2)):
+        return False
+    return within(v.get(key), RISE_MIN, RISE_MAX)
+
+
 def summary(results):
     checks = [
-        ("Bisected rising trip, 0.92 to 1.06 V", lambda v, vc: within(v.get("vrise"), RISE_MIN, RISE_MAX)),
+        ("Bisected rising trip, 0.92 to 1.06 V", lambda v, vc: rising_score(v)),
+        ("Rising trip, 100 µs paused startup", lambda v, vc: rising_score(v, "vrise_cold1")),
+        ("Rising trip, 10 µs paused startup", lambda v, vc: rising_score(v, "vrise_cold2")),
         ("Paired hysteresis, 50 to 150 mV", lambda v, vc: within(hysteresis(v), HYS_MIN, HYS_MAX)),
         ("4a, high through the 1 µs dip and 10 µs recovery", lambda v, vc: immunity_score(v)),
         ("4b, 3 µs fault at 0.60 V", lambda v, vc: fault_score(v, vc, "4b60")),
@@ -268,19 +308,26 @@ RELEASES = (("ramp", "12 V/s startup"), ("rel2", "return from 0.60 V"),
             ("cold1", "100 µs paused startup"), ("cold2", "10 µs paused startup"))
 
 
+def trip_bracket(v, key):
+    lo, hi = v.get(f"{key}_lo"), v.get(f"{key}_hi")
+    return "n/a" if lo is None or hi is None else f"{fmt(lo, digits=5)} to {fmt(hi, digits=5)}"
+
+
 def measurement_tables(results):
     ran = [(u, v) for u, v in results.items() if v]
     out = ["## Paired trips", "",
            "| Unit | Rising bracket (V) | Rising midpoint (V) | Falling decision (V) | "
-           "Rising − falling (mV) | nohys within 5 mV | VDD at pin assertion (V) | Released current (µA) |",
-           "|---|---|---:|---:|---:|---|---:|---:|"]
+           "Rising − falling (mV) | nohys within 5 mV | VDD at pin assertion (V) | Released current (µA) | "
+           "Pin at low / high search hold (V) |",
+           "|---|---|---:|---:|---:|---|---:|---:|---|"]
     label = {True: "yes", False: "no", None: "n/a"}
     for u, v in ran:
         if "trips" in run.VARIANTS[u.variant]:
             resolution = within(hysteresis(v), -RESOLUTION_V, RESOLUTION_V) if u.variant == "nohys" else None
-            out += [f"| {u.uid} | {fmt(v.get('vrise_lo'), digits=5)} to {fmt(v.get('vrise_hi'), digits=5)} "
+            out += [f"| {u.uid} | {trip_bracket(v, 'vrise')} "
                     f"| {fmt(v.get('vrise'), digits=5)} | {fmt(v.get('m_vfall'), digits=5)} "
-                    f"| {fmt(hysteresis(v), 1e3, 2)} | {label[resolution]} | {fmt(v.get('m_vpin'))} | {fmt(v.get('m_idd'), 1e6)} |"]
+                    f"| {fmt(hysteresis(v), 1e3, 2)} | {label[resolution]} | {fmt(v.get('m_vpin'))} | {fmt(v.get('m_idd'), 1e6)} "
+                    f"| {fmt(v.get('vrise_lo_pin'))} / {fmt(v.get('vrise_hi_pin'))} |"]
     out += ["", "## 1 µs dip and recovery", "",
             "| Unit | Min pin (V) | Min comparator output during dip (V) | "
             "Min pin − VDD/2 through recovery (V) | Held high |",
@@ -292,8 +339,8 @@ def measurement_tables(results):
                    f"| {label[immunity_score(v)]} |")
     out += ["", "## 3 µs faults", "",
             "| Unit | Fault | Measured bottom (V) | Min pin (V) | Assertion from start "
-            "of fall (µs) | Assertion from overdrive entry (µs) | Within 4b |",
-            "|---|---|---:|---:|---:|---:|---|"]
+            "of fall (µs) | Assertion from overdrive entry (µs) | Max pin after assertion (V) | Within 4b |",
+            "|---|---|---:|---:|---:|---:|---:|---|"]
     for u, v in dipping:
         for tag, fall, name in (("4b60", "fall2", "0.60 V"), ("4bod", "fall3", "trip − 50 mV")):
             start, t = entry_time(v, u.vdd, tag), v.get(f"m_{tag}_t")
@@ -301,7 +348,8 @@ def measurement_tables(results):
             delay = None if start is None or t is None else t - start
             out.append(f"| {u.uid} | {name} | {fmt(v.get(f'm_{tag}_vdd'), digits=5)} "
                        f"| {fmt(v.get(f'm_{tag}_lo'), digits=5)} | {fmt(elapsed, 1e6)} "
-                       f"| {fmt(delay, 1e6)} | {label[fault_score(v, u.vdd, tag)]} |")
+                       f"| {fmt(delay, 1e6)} | {fmt(v.get(f'm_{tag}_latched_max'), digits=5)} "
+                       f"| {label[fault_score(v, u.vdd, tag)]} |")
     out += ["", "## Valid low and released high", "",
             "| Unit | Cold 100 µs ramp max pin (V) | Cold 10 µs ramp max pin (V) | "
             "Step max pin after deadline (V) | Step assertion from overdrive entry (µs) | "
@@ -315,8 +363,8 @@ def measurement_tables(results):
             pins.append(" / ".join(fmt(v.get(k), digits=5) for k in ("m_npu", "m_npu_low", "m_npu_recovered")))
             out.append(f"| {u.uid} | " + " | ".join(pins) + " |")
     out += ["", "## Release delay intervals", "",
-            "| Unit | Edge | Leaving 0.20 V (µs) | Reaching half-rail (µs) | Within 4d |",
-            "|---|---|---|---|---|"]
+            "| Unit | Edge | Rising bracket (V) | Leaving 0.20 V (µs) | Reaching half-rail (µs) | Within 4d |",
+            "|---|---|---|---|---|---|"]
     for u, v in ran:
         if u.variant != "full":
             continue
@@ -324,7 +372,8 @@ def measurement_tables(results):
             bounds = release_bounds(v, u.vdd, tag)
             intervals = (None, None) if bounds is None else bounds[:2]
             times = ["n/a" if i is None else f"{fmt(i[0], 1e6)} to {fmt(i[1], 1e6)}" for i in intervals]
-            out.append(f"| {u.uid} | {name} | {' | '.join(times)} | {label[release_score(v, u.vdd, tag)]} |")
+            out.append(f"| {u.uid} | {name} | {trip_bracket(v, rising_key(tag))} | "
+                       f"{' | '.join(times)} | {label[release_score(v, u.vdd, tag)]} |")
     return out
 
 
@@ -357,7 +406,9 @@ def markdown(results: dict, streams: dict, unfinished: dict, backends: dict, rec
         out += [subset_reason, ""]
     if refusals:
         for group, detail in sorted(refusals.items()):
-            out.append(f"- {group} submission: {detail['code']} ({detail['attempts']} launch attempts)")
+            diagnostic = f"{record_id}/{group}-{detail['path'].name}.gz"
+            out.append(f"- {group} submission: {detail['code']} ({detail['attempts']} launch attempts). "
+                       f"Diagnostic in `{diagnostic}`.")
         out.append("")
     out += [
         "Characterization against proposed spec rows 2–4. Schematic devices, ideal reference, "
@@ -375,18 +426,22 @@ def markdown(results: dict, streams: dict, unfinished: dict, backends: dict, rec
         "## Measurement criteria",
         "",
         "- Trips use a 12 V/s ramp. The low endpoint must stay below half-rail and the high endpoint "
-        "must reach half-rail by the 1 ms hold check before eight bisections. The falling decision "
-        "is the comparator crossing half its instantaneous rail on the downward sweep from release.",
+        "must reach half-rail by the 1 ms hold check before eight bisections. A completed hold "
+        "with the wrong pin state counts outside even when there is no numerical trip. The falling "
+        "decision is the comparator crossing half its instantaneous rail on the downward sweep from release.",
         "- 4a uses the minimum loaded pin margin above half-rail during the 1 µs dip to 0.60 V "
         "and the next 10 µs after recovery. Dip edges are 100 ns (10–90%).",
         "- 4b uses 3 µs holds at 0.60 V and the measured falling trip minus 50 mV. A missing "
         "or ineligible falling decision disables the latter fault. The delay starts on entry "
-        "to overdrive. A qualifying fault whose pin stays above 0.20 V misses the deadline.",
+        "to overdrive. The pin must reach 0.20 V by the deadline and remain at or below "
+        "0.20 V from the first assertion to the recovery edge.",
         "- 4c uses the maximum pin voltage throughout each 100 µs cold pause at 0.4 V, and "
         "from the 4b deadline to the end of the 100 µs step hold.",
         "- 4d requires leaving valid low at least 1 µs after the rising crossing and reaching "
-        "half-rail within 1 ms. Each interval uses the measured rising bracket and bounds the "
-        "pin crossing by the transient step. A boundary-straddling interval is inconclusive.",
+        "half-rail within 1 ms. The paused startups each have a separate bracket at their "
+        "own ramp rate and pause. Dip recoveries lack a matching bracket, so their timing "
+        "is inconclusive unless the waveform alone demonstrates a violation. A timing "
+        "interval that straddles a boundary is inconclusive.",
         "- The nocap control removes CF. A negative 4a margin from a released state shows a "
         "false assertion. The nohys control bypasses RB2 permanently; compare its paired "
         "difference with the 5 mV resolution.",
@@ -398,7 +453,8 @@ def markdown(results: dict, streams: dict, unfinished: dict, backends: dict, rec
     out += unfinished_lines(unfinished)
     out += ["", "No unit is graded against a ratified bound. Raw per-unit ngspice output is in "
             f"`{record_id}/stdout.json.gz` and the `klt sim` reports (deck hashes, job ids) "
-            f"in `{record_id}/*-report.json.gz`. Decks are regenerated from `run.py`.", ""]
+            f"in `{record_id}/*-report.json.gz`. Decks regenerate from `run.py` at the "
+            "revision that created this record.", ""]
     return "\n".join(out)
 
 
@@ -407,15 +463,25 @@ def write_record(out_dir: Path, record_id: str, subset_reason: str | None = None
     md, bundle = records / f"{record_id}.md", records / record_id
     if md.exists() or bundle.exists():
         raise SystemExit(f"record {record_id} already exists; records are append-only")
+    if not out_dir.is_dir():
+        raise SystemExit(f"campaign directory does not exist: {out_dir}")
     results, streams, unfinished, backends = collect(out_dir)
-    text = markdown(results, streams, unfinished, backends, record_id, fleet_refusals(out_dir), subset_reason)
+    refusals = fleet_refusals(out_dir)
+    ran = sum(bool(v) for v in results.values())
+    failed = any(entry.get("status") in ("error", "timeout") for entry in unfinished.values())
+    if not (ran or refusals or failed):
+        raise SystemExit(f"no reset-path results, failed runs or fleet refusal found in {out_dir}")
+    subset_reason = (subset_reason or "").strip()
+    if ran < len(results) and not subset_reason:
+        raise SystemExit(f"partial campaign ({ran} of {len(results)} units): provide --subset-reason")
+    text = markdown(results, streams, unfinished, backends, record_id, refusals, subset_reason)
+    paths = [out_dir / group / "report.json" for group in backends]
+    paths += [detail["path"] for detail in refusals.values()]
+    files = {f"{path.parent.name}-{path.name}.gz": gzip.compress(path.read_bytes(), mtime=0)
+             for path in paths}
+    files["stdout.json.gz"] = gzip.compress(json.dumps(streams, sort_keys=True).encode(), mtime=0)
     bundle.mkdir(parents=True)
-    for path in sorted(out_dir.glob("*/report.json")) + sorted(out_dir.glob("*/stdout.json")):
-        if path.name == "stdout.json" and (path.parent / "report.json").is_file():
-            continue
-        (bundle / f"{path.parent.name}-{path.name}.gz").write_bytes(
-            gzip.compress(path.read_bytes(), mtime=0))
-    (bundle / "stdout.json.gz").write_bytes(
-        gzip.compress(json.dumps(streams, sort_keys=True).encode(), mtime=0))
+    for name, data in files.items():
+        (bundle / name).write_bytes(data)
     md.write_text(text)
     print(md)

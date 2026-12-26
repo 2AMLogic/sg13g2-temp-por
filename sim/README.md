@@ -29,4 +29,9 @@ a design so far are `por-vref-startup/records/`, `temp-core/records/` and
 `reset-path/records/`. Scratch workspaces (`<slug>/_build/`,
 `<slug>/_selftest/`) are git-ignored and never evidence.
 
+When recording a partial reset-path campaign, pass a nonblank
+`--subset-reason` to `sim/reset-path/run.py record`. This includes a campaign
+with a fleet refusal and no completed units. Use the output directory of the
+local or batch run so the recorder can find its reports or refusal logs.
+
 tools/ carries repo-level checks that CI runs on every push and pull request — `python3 sim/tools/repo_hygiene.py` keeps tracked files free of unfilled scaffold FILL placeholders, the flow's JSON parseable, and the README status fence on the five-rung ladder — and tests/ carries their unit tests: `python3 -m unittest discover -s sim/tests -t sim/tests`. Both are standard library only.
