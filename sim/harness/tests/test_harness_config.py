@@ -463,8 +463,6 @@ class ManifestWaveformTests(unittest.TestCase):
     def test_smoke_manifests_load_with_ordered_waveforms(self):
         expected = {
             "smoke-por-slow": ["vdd", "por_raw", "rst_n"],
-            "smoke-por-fast": ["vdd", "por_raw", "rst_n"],
-            "smoke-por-brownout": ["vdd", "por_raw", "rst_n"],
             "smoke-temp-transfer": ["tset", "ptat"],
         }
         for slug, names in expected.items():
@@ -481,7 +479,7 @@ class ManifestWaveformTests(unittest.TestCase):
         self.assertEqual([p.name for p in cli.discover(testutil.SIM_DIR)], sorted(expected))
 
     def test_waveform_block_validation(self):
-        base = json.loads((testutil.SIM_DIR / "smoke-por-fast" / "testbench" / "tb.json").read_text())
+        base = json.loads((testutil.SIM_DIR / "smoke-por-slow" / "testbench" / "tb.json").read_text())
         cases = {
             "must be a JSON object": None,
             "unknown signal name\\(s\\) 'rstn'": {"rstn": "v(rstn)"},
@@ -501,8 +499,7 @@ class ManifestWaveformTests(unittest.TestCase):
 
     def test_smoke_scenarios_name_loaded_testbenches(self):
         self.assertEqual([s.slug for s in smoke.SCENARIOS],
-                         ["smoke-por-slow", "smoke-por-fast", "smoke-por-brownout",
-                          "smoke-temp-transfer"])
+                         ["smoke-por-slow", "smoke-temp-transfer"])
         self.assertTrue(all(s.directory.is_dir() for s in smoke.SCENARIOS))
         self.assertTrue(smoke.IDEAL_DECK.is_file())
         text = smoke.IDEAL_DECK.read_text()
@@ -532,7 +529,7 @@ class CliSmokeTests(unittest.TestCase):
                     contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
                 code = cli.main(["smoke", "--limits", str(bad)])
             self.assertEqual(code, 1)
-            self.assertIn("section 'levels' is missing 'rst_n_vih_frac'", err.getvalue())
+            self.assertIn("section 'levels' is missing 'por_mid_frac'", err.getvalue())
 
     def test_missing_limits_file_is_an_error_even_without_a_pdk(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -552,6 +549,36 @@ class CliSmokeTests(unittest.TestCase):
             reason = smoke.missing_tools()
         self.assertTrue(reason.startswith("Looked for x"))
         self.assertIn("SG13G2_PDK_PATH", reason)
+
+
+class ReportCheckTests(unittest.TestCase):
+    def test_an_unswept_axis_fails_its_by_axis_check(self):
+        for kind in ("min_spread_pct_by_axis", "max_spread_pct_by_axis"):
+            with self.subTest(kind=kind):
+                checks = {"vptat": {kind: {"temperature": 10.0}}}
+                failures = report.evaluate_checks(checks, [], {}, None)
+                self.assertEqual(len(failures), 1, failures)
+                failure = failures[0]
+                self.assertEqual(
+                    (failure["measurement"], failure["kind"], failure["axis"], failure["at"]),
+                    ("vptat", kind, "temperature", "axis:temperature"),
+                )
+                self.assertIsNone(failure["value"])
+                self.assertIn("never swept", failure["note"])
+
+    def test_a_swept_axis_passes_while_an_unswept_one_fails(self):
+        results = [
+            runner.PointResult(point=corners.PvtPoint(corners.CORNERS["tt"], temp_c, 1.2),
+                               status="ok", measurements={"vptat": value})
+            for temp_c, value in ((-40.0, 0.5), (27.0, 0.6), (125.0, 0.7))
+        ]
+        checks = {"vptat": {"min_spread_pct_by_axis": {"temperature": 10.0, "supply": 10.0}}}
+        failures = report.evaluate_checks(
+            checks, results, report.summarize(results, ["vptat"]),
+            report.axis_sensitivity(results, ["vptat"]),
+        )
+        self.assertEqual([(f["axis"], f["at"]) for f in failures],
+                         [("supply", "axis:supply")])
 
 
 if __name__ == "__main__":

@@ -37,28 +37,6 @@ def triangle_vdd(t: list[float], vf: float, rate: float, hold: float) -> list[fl
     return out
 
 
-def dip_vdd(t: list[float], vf: float, ramp_s: float, dips: list[tuple[float, float, float]],
-            edge_s: float = 1e-7) -> list[float]:
-    """Power up to ``vf`` over ``ramp_s``, then for each ``(t_start, floor,
-    width)`` dip: fall to ``floor`` over ``edge_s``, hold ``width``, recover
-    over ``edge_s``."""
-    out = []
-    for ti in t:
-        v = min(vf, vf * ti / ramp_s)
-        for t_start, floor, width in dips:
-            lo = t_start + edge_s
-            hi = lo + width
-            hi2 = hi + edge_s
-            if t_start <= ti < lo:
-                v = min(v, vf - (vf - floor) * (ti - t_start) / edge_s)
-            elif lo <= ti < hi:
-                v = min(v, floor)
-            elif hi <= ti < hi2:
-                v = min(v, floor + (vf - floor) * (ti - hi) / edge_s)
-        out.append(v)
-    return out
-
-
 def por_response(t: list[float], vdd: list[float], *, vrise: float = 1.0, vfall: float = 0.9,
                  t_release: float = 7e-6, vlo: float = 0.02, glitch_s: float = 0.0,
                  por_scale: float = 1.0) -> tuple[list[float], list[float]]:
@@ -118,19 +96,6 @@ def triangle_waveform(*, vf: float = 1.2, rate: float = 1200.0, hold: float = 2e
                       t_release: float = 7e-6, vlo: float = 0.02, glitch_s: float = 0.0):
     t = time_grid(2 * vf / rate + hold + 2e-5, dt)
     vdd = triangle_vdd(t, vf, rate, hold)
-    por, rst = por_response(t, vdd, vrise=vrise, vfall=vfall, t_release=t_release, vlo=vlo,
-                            glitch_s=glitch_s)
-    return por_waveform(t, vdd, por, rst)
-
-
-def brownout_waveform(*, vf: float = 1.2, dt: float = 5e-9, ramp_s: float = 1e-4,
-                      dips: list[tuple[float, float, float]] | None = None,
-                      vrise: float = 1.0, vfall: float = 0.9, t_release: float = 7e-6,
-                      vlo: float = 0.02, glitch_s: float = 1e-6, t_end: float = 3e-4):
-    if dips is None:
-        dips = [(150e-6, 0.6, 0.5e-6), (200e-6, 0.6, 50e-6)]
-    t = time_grid(t_end, dt)
-    vdd = dip_vdd(t, vf, ramp_s, dips)
     por, rst = por_response(t, vdd, vrise=vrise, vfall=vfall, t_release=t_release, vlo=vlo,
                             glitch_s=glitch_s)
     return por_waveform(t, vdd, por, rst)

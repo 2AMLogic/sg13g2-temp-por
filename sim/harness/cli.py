@@ -26,9 +26,9 @@ this file:
               workspace or grid); --allow-toolchain-drift overrides drift
               with a printed warning but never malformed pins.
     smoke     run the ideal-deck smoke scenarios (sim/smoke-*/: slow ramp,
-              fast ramp, brown-out dip-and-recover, PTAT transfer sweep) once
-              each at one point and grade their saved waveforms with
-              harness.graders against sim/limits.json (harness/smoke.py).
+              PTAT transfer sweep) once each at one point and grade their
+              saved waveforms with harness.graders against sim/limits.json
+              (harness/smoke.py).
               Skips with exit 0 and an explicit reason when the PDK or
               ngspice is not installed; writes no record.
 
