@@ -25,7 +25,9 @@ MEAS_RE = re.compile(r"^(\w+)\s*=\s*([-+]?[0-9.]+(?:[eE][-+]?[0-9]+)?)(?:\s|$)")
 RISE_MIN, RISE_MAX = 0.92, 1.06
 HYS_MIN, HYS_MAX = 0.05, 0.15
 RESOLUTION_V = 0.005
-FAULT_RECOVERIES = {"4b60": "rel2", "4bod": "rel3"}
+FAULT_RECOVERIES = {"4b60": "rel2", "4bod": "rel3", "4c": "rel4"}
+#: The falling decision is interpolated on the sweep's 10 µs time step.
+FALL_STEP_V = run.QS_RATE * 10e-6
 
 
 def parse(text: str) -> dict:
@@ -184,13 +186,18 @@ def rising_key(tag):
 
 
 def release_bounds(v, vc, tag):
-    """Intervals for leaving low and reaching high, with bracket and step uncertainty."""
+    """Intervals for leaving low and reaching high, with bracket and step uncertainty.
+
+    Without a bracket for this stimulus the crossing is only known to lie on
+    the recovery edge, so the whole edge stands in for it."""
     key = rising_key(tag)
-    lo, hi = v.get(f"{key}_lo"), v.get(f"{key}_hi")
     edge = release_edge(v, vc, tag)
-    if edge is None or lo is None or hi is None:
+    if edge is None:
         return None
     start, bottom, rate, top, end = edge
+    lo, hi = v.get(f"{key}_lo"), v.get(f"{key}_hi")
+    if lo is None or hi is None:
+        lo, hi = bottom, top
     if not bottom <= lo <= hi <= top:
         return None
     early, late = start + (lo - bottom) / rate, start + (hi - bottom) / rate
@@ -224,13 +231,6 @@ def release_score(v, vc, tag):
         return None
     if f"m_{tag}_again" in v or f"m_{tag}_low_again" in v:
         return False
-    # On a fast recovery, release within 1 µs of the edge's start is
-    # premature even if the exact supply crossing is still unknown.
-    event = v.get(f"m_{tag}_t")
-    if fault in FAULT_RECOVERIES and event is not None:
-        edge = release_edge(v, vc, tag)
-        if edge and event + run.FINE_S < edge[0] + run.T_REL_MIN_S:
-            return False
     bounds = release_bounds(v, vc, tag)
     if bounds is None:
         return None
@@ -257,9 +257,14 @@ def immunity_score(v):
 
 
 def step_score(v):
-    if v.get("m_4c_start", -1) >= 0:
-        return within(v.get("m_4c_max"), -float("inf"), run.VALID_LOW_V)
-    return None
+    """Valid low from the deadline on, and from the first assertion on."""
+    if v.get("m_4c_start", -1) < 0:
+        return None
+    latched = fault_latch_score(v, "4c")
+    held = within(v.get("m_4c_max"), -float("inf"), run.VALID_LOW_V)
+    if latched is False or held is False:
+        return False
+    return True if latched and held else None
 
 
 def hysteresis(v):
@@ -268,13 +273,33 @@ def hysteresis(v):
     return None
 
 
+def interval_within(interval, lower, upper):
+    """True or False only when the whole interval is on one side of the limits."""
+    if interval is None:
+        return None
+    low, high = interval
+    if lower <= low and high <= upper:
+        return True
+    if high < lower or low > upper:
+        return False
+    return None
+
+
+def hysteresis_interval(v):
+    lo, hi, fall = v.get("vrise_lo"), v.get("vrise_hi"), v.get("m_vfall")
+    if lo is None or hi is None or fall is None:
+        return None
+    return lo - fall - FALL_STEP_V, hi - fall + FALL_STEP_V
+
+
 def rising_score(v, key="vrise"):
     """A completed, failed endpoint is evidence even without a numerical trip."""
     low, high = v.get(f"{key}_lo_pin"), v.get(f"{key}_hi_pin")
     if ((low is not None and low >= run.BISECT_LO_V / 2)
             or (high is not None and high < run.BISECT_HI_V / 2)):
         return False
-    return within(v.get(key), RISE_MIN, RISE_MAX)
+    bracket = v.get(f"{key}_lo"), v.get(f"{key}_hi")
+    return interval_within(None if None in bracket else bracket, RISE_MIN, RISE_MAX)
 
 
 def summary(results):
@@ -282,7 +307,7 @@ def summary(results):
         ("Bisected rising trip, 0.92 to 1.06 V", lambda v, vc: rising_score(v)),
         ("Rising trip, 100 µs paused startup", lambda v, vc: rising_score(v, "vrise_cold1")),
         ("Rising trip, 10 µs paused startup", lambda v, vc: rising_score(v, "vrise_cold2")),
-        ("Paired hysteresis, 50 to 150 mV", lambda v, vc: within(hysteresis(v), HYS_MIN, HYS_MAX)),
+        ("Paired hysteresis, 50 to 150 mV", lambda v, vc: interval_within(hysteresis_interval(v), HYS_MIN, HYS_MAX)),
         ("4a, high through the 1 µs dip and 10 µs recovery", lambda v, vc: immunity_score(v)),
         ("4b, 3 µs fault at 0.60 V", lambda v, vc: fault_score(v, vc, "4b60")),
         ("4b, 3 µs fault at falling trip − 50 mV", lambda v, vc: fault_score(v, vc, "4bod")),
@@ -323,7 +348,8 @@ def measurement_tables(results):
     label = {True: "yes", False: "no", None: "n/a"}
     for u, v in ran:
         if "trips" in run.VARIANTS[u.variant]:
-            resolution = within(hysteresis(v), -RESOLUTION_V, RESOLUTION_V) if u.variant == "nohys" else None
+            resolution = (interval_within(hysteresis_interval(v), -RESOLUTION_V, RESOLUTION_V)
+                          if u.variant == "nohys" else None)
             out += [f"| {u.uid} | {trip_bracket(v, 'vrise')} "
                     f"| {fmt(v.get('vrise'), digits=5)} | {fmt(v.get('m_vfall'), digits=5)} "
                     f"| {fmt(hysteresis(v), 1e3, 2)} | {label[resolution]} | {fmt(v.get('m_vpin'))} | {fmt(v.get('m_idd'), 1e6)} "
@@ -429,6 +455,9 @@ def markdown(results: dict, streams: dict, unfinished: dict, backends: dict, rec
         "must reach half-rail by the 1 ms hold check before eight bisections. A completed hold "
         "with the wrong pin state counts outside even when there is no numerical trip. The falling "
         "decision is the comparator crossing half its instantaneous rail on the downward sweep from release.",
+        "- The rising trip, the paired difference and the 5 mV control are scored on the whole "
+        f"bisection bracket (the difference also carries ±{FALL_STEP_V*1e3:.2f} mV for the sweep's "
+        "time step). An interval that straddles a limit is inconclusive.",
         "- 4a uses the minimum loaded pin margin above half-rail during the 1 µs dip to 0.60 V "
         "and the next 10 µs after recovery. Dip edges are 100 ns (10–90%).",
         "- 4b uses 3 µs holds at 0.60 V and the measured falling trip minus 50 mV. A missing "
@@ -436,12 +465,13 @@ def markdown(results: dict, streams: dict, unfinished: dict, backends: dict, rec
         "to overdrive. The pin must reach 0.20 V by the deadline and remain at or below "
         "0.20 V from the first assertion to the recovery edge.",
         "- 4c uses the maximum pin voltage throughout each 100 µs cold pause at 0.4 V, and "
-        "from the 4b deadline to the end of the 100 µs step hold.",
+        "from the 4b deadline to the end of the 100 µs step hold. The step must also stay at "
+        "or below 0.20 V from its first assertion to the recovery.",
         "- 4d requires leaving valid low at least 1 µs after the rising crossing and reaching "
         "half-rail within 1 ms. The paused startups each have a separate bracket at their "
-        "own ramp rate and pause. Dip recoveries lack a matching bracket, so their timing "
-        "is inconclusive unless the waveform alone demonstrates a violation. A timing "
-        "interval that straddles a boundary is inconclusive.",
+        "own ramp rate and pause. Dip recoveries lack a matching bracket, so the start and "
+        "end of the recovery edge bound their crossing. A timing interval that straddles a "
+        "boundary is inconclusive.",
         "- The nocap control removes CF. A negative 4a margin from a released state shows a "
         "false assertion. The nohys control bypasses RB2 permanently; compare its paired "
         "difference with the 5 mV resolution.",

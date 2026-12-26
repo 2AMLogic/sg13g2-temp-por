@@ -269,8 +269,13 @@ def _f(x: float) -> str:
 
 def transient(step: str, stop: float) -> list[str]:
     """Reject an aborted analysis before measuring a partial window."""
-    return [f"tran {step} {_f(stop)} 0 {step} uic",
-            f"if time[length(time)-1] lt {_f(stop - 1e-12)}", "  quit 1", "end"]
+    # An analysis that dies at its first point leaves no `time` vector, and a
+    # failed expression does not stop the script. Drop earlier plots and
+    # require positive evidence that this transient reached its stop time.
+    return ["destroy all", "let const.reached = 0",
+            f"tran {step} {_f(stop)} 0 {step} uic",
+            f"let const.reached = time[length(time)-1] ge {_f(stop - 1e-12)}",
+            "if const.reached eq 0", "  quit 1", "end"]
 
 
 def rising_search(key: str, rate: float, step: str, pause: float = 0.) -> list[str]:
@@ -298,20 +303,28 @@ def rising_search(key: str, rate: float, step: str, pause: float = 0.) -> list[s
           let check = level / {rate:g} + {_f(pause + T_REL_MAX_S)}
           let stop = check + {step}
           alter vh = level
+          let reached = 0
+          let pin = -1e9
           tran {step} $&stop 0 {step} uic
-          let since_check = time - const.check
-          if since_check[length(time)-1] lt 0
-            let const.bracket = 0
-          else
+          let const.reached = time[length(time)-1] ge const.check
+          if const.reached
+            let since_check = time - const.check
             meas tran held_pin FIND v(rst_n) WHEN since_check=0 RISE=1
-            let released = (held_pin ge (0.5 * const.level))
+            let const.pin = held_pin
+          end
+          if const.pin lt -1e8
+            * No completed hold, or no pin value: this trial moves no bound.
+            setplot const
+            let bracket = 0
+          else
+            let released = (const.pin ge (0.5 * const.level))
             if const.it lt 2
               let const.bracket = const.bracket and (released eq const.it)
               if const.it eq 0
-                let {key}_lo_pin = held_pin
+                let {key}_lo_pin = const.pin
                 print {key}_lo_pin
               else
-                let {key}_hi_pin = held_pin
+                let {key}_hi_pin = const.pin
                 print {key}_hi_pin
               end
             else
@@ -404,19 +417,17 @@ def dips_script(vc: float, with_trips: bool) -> list[str]:
         a, b = m[f"fall{i}"][0], m[f"rise{i}"][0]
         if i == 3:
             lines.append(f"if const.fault_bottom ge {VALID_V} and const.fault_bottom lt {vc}")
-        if i < 4:
-            lines.append(f"let m_{tag}_t = -1")
+        lines.append(f"let m_{tag}_t = -1")
         lines += [f"meas tran m_{tag}_start FIND pin_margin AT={_f(a)}",
                   f"meas tran m_{tag}_t WHEN v(rst_n)={VALID_LOW_V} FALL=1 FROM={_f(a)} TO={_f(b)}",
                   f"meas tran m_{tag}_lo MIN v(rst_n) FROM={_f(a)} TO={_f(b)}",
                   f"meas tran m_{tag}_vdd MIN v(vdd) FROM={_f(a)} TO={_f(b)}"]
-        if i < 4:
-            # Mask the part before the first assertion. A later excursion
-            # above valid low is a latch failure even if the pin reasserts.
-            lines += [f"if m_{tag}_t ge 0",
-                      f"  let latched_pin = (time le m_{tag}_t)*{VALID_LOW_V} + (time gt m_{tag}_t)*v(rst_n)",
-                      f"  meas tran m_{tag}_latched_max MAX latched_pin FROM={_f(a)} TO={_f(b)}",
-                      "end"]
+        # Mask the part before the first assertion. A later excursion above
+        # valid low is a latch failure even if the pin reasserts.
+        lines += [f"if m_{tag}_t ge 0",
+                  f"  let latched_pin = (time le m_{tag}_t)*{VALID_LOW_V} + (time gt m_{tag}_t)*v(rst_n)",
+                  f"  meas tran m_{tag}_latched_max MAX latched_pin FROM={_f(a)} TO={_f(b)}",
+                  "end"]
         if i == 4:
             lines += [f"if const.fault_bottom ge {VALID_V} and const.fault_bottom lt {vc}",
                       f"  let deadline = {_f(a)} + {_f(EDGE_S/0.8)} * ({vc} - const.fault_bottom) / ({vc} - {VALID_V}) + {_f(DEADLINE_S)}",

@@ -157,8 +157,11 @@ class BenchTests(unittest.TestCase):
         v = {"vrise_lo": .999, "vrise_hi": 1.001, "m_4bod_vdd": .85,
              "m_rel3_start": .01, "m_rel3_end": .6, "m_rel3_t": cross+2e-6,
              "m_rel3_high": cross+2.1e-6}
-        self.assertIsNone(record.release_bounds(v, u.vdd, "rel3"))
-        self.assertIsNone(record.release_score(v, u.vdd, "rel3"))
+        # With no bracket for this edge, the whole edge bounds the crossing.
+        self.assertIs(record.release_score(v, u.vdd, "rel3"), True)
+        self.assertIsNone(record.release_score(dict(v, m_rel3_t=a+1.05e-6), u.vdd, "rel3"))
+        late = dict(v, m_rel3_t=b+1.5e-3, m_rel3_high=b+1.5e-3)
+        self.assertIs(record.release_score(late, u.vdd, "rel3"), False)
         self.assertIs(record.release_score(dict(v, m_rel3_t=a+.5e-6), u.vdd, "rel3"), False)
         self.assertIs(record.release_score(dict(v, m_rel3_low_again=cross+2.2e-6), u.vdd, "rel3"), False)
         v.update(vrise_rel3_lo=.999, vrise_rel3_hi=1.001)
@@ -184,6 +187,24 @@ class BenchTests(unittest.TestCase):
         # The low endpoint met its requirement. There is no evidence about
         # the high endpoint if its transient did not reach the hold check.
         self.assertIsNone(record.rising_score({"vrise_lo_pin": 0.0}))
+
+    def test_trip_limits_are_compared_with_the_whole_bracket(self):
+        v = {"vrise": .97871, "vrise_lo": .97734, "vrise_hi": .98008, "m_vfall": .92796}
+        band = record.hysteresis_interval(v)  # midpoint 50.75 mV
+        self.assertIsNone(record.interval_within(band, record.HYS_MIN, record.HYS_MAX))
+        self.assertIs(record.interval_within(
+            record.hysteresis_interval(dict(v, m_vfall=.92)), .05, .15), True)
+        self.assertIs(record.interval_within(
+            record.hysteresis_interval(dict(v, m_vfall=.94)), .05, .15), False)
+        edge = {"vrise": 1.06086, "vrise_lo": 1.05950, "vrise_hi": 1.06223}
+        self.assertIsNone(record.rising_score(edge))
+
+    def test_step_latch_is_checked_from_the_first_assertion(self):
+        v = {"m_4c_start": .6, "m_4c_max": 0.0, "m_4c_latched_max": .2, "m_rel4_start": 0.0}
+        self.assertIs(record.step_score(v), True)
+        self.assertIs(record.step_score(dict(v, m_4c_latched_max=.4)), False)
+        del v["m_4c_latched_max"]
+        self.assertIsNone(record.step_score(v))
 
     def test_fast_start_needs_its_own_threshold_bracket(self):
         resume = run.cold_wave(1.2, run.RATE_FAST).marks["resume"][0]
@@ -337,6 +358,27 @@ Rsense vsense vdd 100k
             self.assertAlmostEqual(v["m_npu"], 1.2)
             self.assertLess(v["m_npu_low"], .2)
             self.assertAlmostEqual(v["m_npu_recovered"], 1.2)
+
+            # On the 0.4 V step: assert, return high, reassert before the deadline.
+            fall4 = run.dips_wave(u.vdd).marks["fall4"][1]
+            relapsed = simulate(core.replace(pin, injected.replace(
+                fault_slot,
+                f"time > {fall4 + 5e-6:.12g} && time < {fall4 + 6e-6:.12g} ? v(vdd) :\n"
+                f"+ {fault_slot}")))
+            self.assertLessEqual(relapsed["m_4c_latched_max"], 1.0)
+            self.assertGreater(relapsed["m_4c_latched_max"], .39)
+            self.assertIs(record.step_score(relapsed), False)
+
+            # The first midpoint hold (0.95 V) has a singular matrix, between
+            # successful endpoints: a trial with no data must neither move a
+            # bound nor publish a bracket.
+            aborted = simulate(core + "Babort singular 0 V = "
+                               "abs(v(h) - 0.95) < 1e-6 ? v(singular) : 0\n")
+            self.assertIn("vrise_lo_pin", aborted)
+            self.assertIn("vrise_hi_pin", aborted)
+            for key in ("vrise", "vrise_lo", "vrise_hi"):
+                self.assertNotIn(key, aborted)
+            self.assertIsNone(record.rising_score(aborted))
 
             entry = record.entry_time(v, u.vdd, "4b60")
             deadline = entry + run.DEADLINE_S
