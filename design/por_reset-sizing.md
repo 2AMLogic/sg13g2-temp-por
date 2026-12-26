@@ -17,28 +17,34 @@ quoted below is a hand estimate at `tt`, 27 °C, 1.2 V unless a record is cited.
 ## Topology
 
 - **Divider.** `RTP` (192 kΩ) from `vdd` to `vsense`; `RB` (600 kΩ) from
-  `vsense` to `rb2`; `RB2` (360 kΩ) from `rb2` to the switch `NSW` to `vss`.
-  Asserted (switch open) the ratio is `RB / (RTP + RB)` = 0.758; released
-  (switch closed) `(RB + RB2) / (RTP + RB + RB2)` = 0.833. `NSW`'s gate is the
-  comparator output, so the divider changes the moment the comparator decides.
-- **Comparator.** NMOS pair `NL`/`NR` (10 µm / 2 µm) with `vsense` on the
+  `vsense` to `rb2`; `RB2` (360 kΩ) from `rb2` to ground. `NSW` shunts `RB2`
+  when the first buffer output `cmp_b` is high (asserted). With the switch
+  closed, the ratio is approximately `RB / (RTP + RB)` = 0.758. On release
+  the switch opens and the ratio rises to `(RB + RB2) / (RTP + RB + RB2)`
+  = 0.833, reinforcing the decision. Both states have a DC return to ground.
+  On a TT/27 °C DC sweep, the asserted node measured 0.45461 V at a 0.60 V
+  rail (ratio 0.75769, switch gate 0.59967 V). Released, it measured 0.99994 V
+  at 1.20 V (ratio 0.83328, switch gate below 1 µV).
+- **Comparator.** NMOS pair `NL`/`NR` (2 µm / 2 µm) with `vsense` on the
   diode side and `vref` on the output side `oa`, PMOS mirror load `P1`/`P2`
   (10 µm / 1 µm), NMOS tail `NT` (4 µm / 2 µm) mirrored from the diode `NB`
   (2 µm / 2 µm) with `RBIAS` (670 kΩ) to `vdd`. `oa` high means `vsense > vref`
-  (released). Two CMOS inverters (`IANA`/`IAPA`, `IANB`/`IAPB`, 1 µm / 3 µm on
-  0.5 µm) buffer `oa` to `cmp` (high = released) so the filter does not load
-  the gain node.
+  (released). Two CMOS inverters buffer `oa` to `cmp` (high = released). The first
+  inverter uses 1 µm NMOS and 9 µm PMOS widths, the second 1 µm and 3 µm.
+  Both have 0.5 µm gates. The narrower differential pair lowers its common
+  source voltage for a given tail current. The stronger first-stage PMOS
+  raises the input voltage needed to switch the buffer. With the earlier
+  10 µm pair and 3 µm first-stage PMOS, the buffer released while `vsense`
+  was still below `vref` (0.708 V rising rail in the TT probe).
 - **Deglitch.** `RF` (330 kΩ) from `cmp` to `flt`, `CF` (MIM 58 µm square,
   5.06 pF) to `vss`, `RPD` (3.3 MΩ) to `vss`. `flt` above the inverter
   `IBN`/`IBP` threshold is released; `rst_i` (high = asserted) drives the
   output inverter `ON`/`OP` (100 µm / 0.15 µm NMOS, 20 µm / 0.5 µm PMOS).
-- **Low-voltage assertion path.** Two properties, not a third comparator:
-  (1) an undriven `oa` sits low, which is the asserted state, so a comparator
-  that has lost its bias cannot read as released; (2) `RPD` pulls `flt` to
-  the asserted state whenever `cmp` is not driven. The input pair's common
-  mode is set by `vref` (0.75 V), not by `VDD`, so the pair keeps deciding
-  down to about 0.45 V: at a 0.60 V bottom the normal path, not the backstop,
-  meets the 3 µs deadline.
+- **Low-voltage assertion path.** A low comparator output discharges `flt`
+  through `RF`. If the comparator stops driving, `RPD` discharges `flt`
+  with a longer time constant. Reaching valid low during a step depends
+  on the comparator, filter and loaded driver together. The 4c bench checks
+  the pin from the 4b deadline through the end of the hold.
 
 **Why NMOS inputs and a 0.75 V reference.** An NMOS pair needs its inputs at
 `Vgs + Vdsat` above ground, 0.6 to 0.75 V at the cold slow corner, so the
@@ -46,7 +52,7 @@ reference sits at 0.75 V and the divider ratio near 0.76. A PMOS pair would
 take a lower reference but its sources must sit `|Vgs|` below `VDD`, which a
 0.6 V dip removes, and by analysis its undriven output reads as released
 at power-up (the "zero-current degenerate operating point" that
-`CLAUDE.md` names); neither was simulated. The consequence is for the reference: the #24 first cut
+`CLAUDE.md` names); the PMOS-input alternative was not simulated. The consequence is for the reference: the #24 first cut
 delivers 0.50 V, and a later cut of either block has to move that to 0.75 V
 (`R3` in `por_vref`), with less headroom for its own amplifier at 0.92 V.
 
@@ -58,9 +64,10 @@ delivers 0.50 V, and a later cut of either block has to move that to 0.75 V
 | Falling trip (released ratio) | `vref / 0.833` | 0.900 V |
 | Hysteresis | `vref · (1/0.758 − 1/0.833)` | 90 mV |
 
-Hysteresis is a resistor ratio times the reference: no transistor parameter
-enters except `NSW`'s on-resistance (about 0.5 kΩ against 360 kΩ). The
-switch is sized 20 µm / 0.15 µm for that, not for current.
+The ratio calculation assumes an ideal comparator. The input pair's common
+mode and the first inverter's switching threshold also affect the measured
+trips. The switch is sized 20 µm / 0.15 µm to keep its estimated on-resistance
+(about 0.5 kΩ) small compared with RB2 (360 kΩ).
 
 ## Filter timing
 
@@ -107,7 +114,7 @@ With LV-only devices the valid-low bound at 0.4 V is reached where the NMOS
 threshold allows it and not elsewhere; widening `ON` cannot buy seven decades
 of sub-threshold current. If 4c is to hold at the cold slow corner it needs a
 low-threshold device or a change to the row through a decision record. The
-benches report `RST_N` at 0.4 V per corner (`m_cold1_lo`, `m_4c_lo`), both at
+benches report `RST_N` at 0.4 V per corner (`m_cold1_max`, `m_cold2_max`, `m_4c_max`), both at
 cold start and after the step from released.
 
 Released, `OP` charges 10 pF in well under a microsecond and `RST_N` sits at
@@ -144,6 +151,34 @@ spacing, about 38 % of the proposed 0.04 mm² for the whole macro.
   specification recommends for precision resistors (DR-0001 §5b), to keep
   this cut's area down.
 
+## Corrected typical-point characterization
+
+With the ideal 0.75 V reference at TT, 27 °C and 1.20 V, the rising
+bracket was 0.97734–0.98008 V. Its midpoint and the 0.88010 V falling
+decision give 98.61 mV hysteresis. Disabling the switched leg reduced
+the paired difference to −0.28 mV, within the 5 mV measurement resolution.
+The released circuit drew 6.35 µA.
+
+The full circuit held high through the 1 µs dip and its recovery with a
+minimum half-rail margin of +0.272 V. Removing CF produced a false assertion.
+The 3 µs faults reached valid low 2.643 µs after entering overdrive for the
+0.60 V bottom and 1.905 µs for the measured 0.83010 V bottom. Without the
+pull-up, the 10 pF pin released to 1.19999 V, asserted below 1 µV on a
+sustained dip to 0.60 V and recovered to 1.19999 V.
+
+Two proposed timing conditions were missed at this point. Cold-start pins
+stayed below 0.48 mV during both 0.4 V holds, but the step from release to
+0.4 V took 4.329 µs from overdrive entry to valid low (3 µs allowed). On
+both 100 ns returns the pin left valid low before 1 µs. The slow-ramp
+release intervals straddle that limit. The other PVT points remain open.
+[Typical-point record and raw results](../sim/reset-path/records/2026-12-26-corrected-tt.md).
+
+Replay all three variants at this point with a fresh output directory:
+
+```sh
+python3 sim/reset-path/run.py local OUT '^(full|nocap|nohys)_tt_27_120$'
+```
+
 ## What the first record shows (2026-12-26)
 
 `sim/reset-path/records/2026-12-26-partial-nocap-on-fleet.md`: the batch fleet
@@ -155,10 +190,6 @@ each) and were not run locally.
 of `VDD` through the 1 µs dip to 0.60 V, the 3 µs faults and the 0.4 V step,
 so `RST_N` followed `VDD` up and down. The deglitch capacitor's absence
 changed nothing because nothing asked for an assertion. The trips were not
-measured (the bisection sits in the refused `full` group). The cause was not
-resolved in this step: a diagnostic deck (node voltages at 1.2, 0.85, 0.60 and
-0.40 V) was submitted and waited for a fleet slot. Until it is found, every
-estimate above that assumes the comparator flips — the trips, the filter
-timing, the output at 0.4 V — is unconfirmed, and the bench itself is the
-only part shown to work (it ran, measured, and reported the non-assertion
-at every point).
+measured (the bisection sits in the refused `full` group). That run predates the
+inverter pin and switched-divider corrections. Its measurements apply only to
+the netlist hash in the dated record.

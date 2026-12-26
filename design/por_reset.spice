@@ -7,24 +7,24 @@
 *.opin rst_n
 XRTP vdd vsense vss rppd w=1u l=742.4u m=1 b=0
 XRB vsense rb2 vss rppd w=1u l=2321.5u m=1 b=0
-XRB2 rb2 swd vss rppd w=1u l=1391.7u m=1 b=0
-XNSW swd cmp vss vss sg13_lv_nmos w=20u l=0.15u ng=1 m=1
-XNL na vsense tail vss sg13_lv_nmos w=10u l=2u ng=1 m=1
-XNR oa vref tail vss sg13_lv_nmos w=10u l=2u ng=1 m=1
+XRB2 rb2 vss vss rppd w=1u l=1391.7u m=1 b=0
+XNSW rb2 cmp_b vss vss sg13_lv_nmos w=20u l=0.15u ng=1 m=1
+XNL na vsense tail vss sg13_lv_nmos w=2u l=2u ng=1 m=1
+XNR oa vref tail vss sg13_lv_nmos w=2u l=2u ng=1 m=1
 XP1 na na vdd vdd sg13_lv_pmos w=10u l=1u ng=1 m=1
 XP2 oa na vdd vdd sg13_lv_pmos w=10u l=1u ng=1 m=1
 XNT tail nb vss vss sg13_lv_nmos w=4u l=2u ng=1 m=1
 XNB nb nb vss vss sg13_lv_nmos w=2u l=2u ng=1 m=1
 XRBIAS vdd nb vss rppd w=0.5u l=1303.2u m=1 b=0
-XIANA oa cmp_b vss vss sg13_lv_nmos w=1u l=0.5u ng=1 m=1
-XIAPA oa cmp_b vdd vdd sg13_lv_pmos w=3u l=0.5u ng=1 m=1
-XIANB cmp_b cmp vss vss sg13_lv_nmos w=1u l=0.5u ng=1 m=1
-XIAPB cmp_b cmp vdd vdd sg13_lv_pmos w=3u l=0.5u ng=1 m=1
+XIANA cmp_b oa vss vss sg13_lv_nmos w=1u l=0.5u ng=1 m=1
+XIAPA cmp_b oa vdd vdd sg13_lv_pmos w=9u l=0.5u ng=1 m=1
+XIANB cmp cmp_b vss vss sg13_lv_nmos w=1u l=0.5u ng=1 m=1
+XIAPB cmp cmp_b vdd vdd sg13_lv_pmos w=3u l=0.5u ng=1 m=1
 XRF cmp flt vss rppd w=1u l=1276.6u m=1 b=0
 XRPD flt vss vss rppd w=0.5u l=6422.1u m=1 b=0
 XCF flt vss cap_cmim w=58u l=58u m=1
-XIBN flt rst_i vss vss sg13_lv_nmos w=1u l=0.5u ng=1 m=1
-XIBP flt rst_i vdd vdd sg13_lv_pmos w=3u l=0.5u ng=1 m=1
-XON rst_i rst_n vss vss sg13_lv_nmos w=100u l=0.15u ng=1 m=1
-XOP rst_i rst_n vdd vdd sg13_lv_pmos w=20u l=0.5u ng=1 m=1
+XIBN rst_i flt vss vss sg13_lv_nmos w=1u l=0.5u ng=1 m=1
+XIBP rst_i flt vdd vdd sg13_lv_pmos w=3u l=0.5u ng=1 m=1
+XON rst_n rst_i vss vss sg13_lv_nmos w=100u l=0.15u ng=1 m=1
+XOP rst_n rst_i vdd vdd sg13_lv_pmos w=20u l=0.5u ng=1 m=1
 .ends
