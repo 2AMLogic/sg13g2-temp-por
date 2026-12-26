@@ -115,19 +115,6 @@ class Waveform:
                 f"waveform lacks the {name!r} signal (saved: {', '.join(sorted(self.signals)) or 'none'})"
             ) from None
 
-    def max_sample_gap(self, t_from: float | None = None, t_to: float | None = None) -> float:
-        """Largest gap between adjacent samples overlapping ``[t_from, t_to]``
-        (open ends when ``None``) -- a gap straddling a window edge counts,
-        since the edge is resolved no better than that gap allows;
-        ``0.0`` when no gap overlaps."""
-        t = self.time
-        gaps = [
-            t[i + 1] - t[i]
-            for i in range(len(t) - 1)
-            if (t_from is None or t[i + 1] >= t_from) and (t_to is None or t[i] <= t_to)
-        ]
-        return max(gaps) if gaps else 0.0
-
     def sample_gap_at(self, when: float) -> float:
         """Gap of the sample interval ``(t[k-1], t[k]]`` containing ``when``
         (clamped to the first/last interval) -- the interval a crossing at
