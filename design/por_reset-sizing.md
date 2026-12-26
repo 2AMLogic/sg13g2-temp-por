@@ -115,9 +115,8 @@ not the whole of row 4c. With the DUT and specified load in isolated
 cold-pause transients at `mos_ss` with `res_typ`/`cap_typ`, as in the `ss`
 corner, −40 °C, both ramps were at about 3.3 mV by the end of the 0.4 V pause.
 The 10 µs ramp was at 0.278 V on entering the pause, above the 0.20 V limit:
-a transient miss. The full `full_ss_m40_120` unit has not completed (ngspice
-"Timestep too small" at `xdut.vsense`), so there is no record for this point;
-these figures are probes, not campaign results.
+a transient miss. The fleet record agrees: `full_ss_m40_120` holds 3.3 mV on
+the 100 µs ramp and 0.278 V on the 10 µs ramp (first fleet record, below).
 
 Released, `OP` charges 10 pF in well under a microsecond and `RST_N` sits at
 `VDD` with no pull-up; the benches report that level (`m_npu`) beside the
@@ -197,6 +196,77 @@ Replay all three variants at this point with a fresh output directory:
 ```sh
 python3 sim/reset-path/run.py local OUT '^(full|nocap|nohys)_tt_27_120$'
 ```
+
+## What the fleet records show (2026-12-26)
+
+`sim/reset-path/records/2026-12-26-first-fleet-slices.md`: the `ss`, `sf`
+and `res_bcs` corners (25 completed units) and the `nocap` control at every
+corner, with the decks before the retry ladder.
+
+- **Trips follow temperature more than corner.** Rising midpoints 0.950 to
+  0.987 V and falling decisions 0.881 to 0.899 V, all inside rows 2 and 3.
+  At 125 °C the rising trip falls to 0.9705 V (`ss`, `sf`) and 0.9514 V
+  (`res_bcs`), and the paired hysteresis narrows to 74 mV (`sf`) and 60 mV
+  (`res_bcs`) against 87 to 97 mV at −40 °C and 27 °C. The supply, 1.08 to
+  1.32 V, moves neither trip by more than 0.1 mV.
+- **The 1 µs dip is not rejected in the slow corners**: 21 of 25 units are
+  outside 4a. The comparator output falls to a few millivolts in every unit
+  during the dip (0.60 V × 0.833 = 0.50 V is below the 0.75 V reference), so
+  the rejection rests on the deglitch filter alone, and the pin asserted in
+  `sf` at every temperature and supply, in `ss` at 1.08 V and in `res_bcs`.
+  Only `ss` at 1.32 V and at 125 °C held, with +0.07 to +0.29 V of margin.
+  This is the narrow window the hand estimate predicted, now measured: the
+  raw pulse plus the slow comparator at a 0.60 V rail outruns the filter.
+- **3 µs faults**: at trip − 50 mV, 24 of 25 units are within 4b (1.37 to
+  2.27 µs after overdrive entry); at 0.60 V, 21 are within (2.01 to
+  3.01 µs), three are late and one never asserted inside the window.
+- **The step from released to 0.4 V is late everywhere**: 2.87 to 9.94 µs
+  from overdrive entry to valid low against the proposed 3 µs, 24 of 25
+  outside; at the deadline the pin still sits at the 0.4 V rail.
+- **Cold start**: the 100 µs ramp holds in all 25 (at most 3.3 mV); the
+  10 µs ramp reaches 0.278 V at −40 °C in `ss` (three outside) and under
+  2 mV everywhere else.
+- **Without the pull-up** the pin released to `VDD` and asserted below 1 µV
+  in all 25 units (within).
+- **Release timing**: the 10 µs paused startup is within 4d in all 25
+  (1.10 to 1.67 µs). The 12 V/s startup and recovery and the 100 µs paused
+  startup stay inconclusive: the trip bracket is worth ±225 µs at 12 V/s
+  and the recoveries have no bracket of their own (#53).
+- **`nocap`** gives a false assertion in 33 of 33 corners (margin −0.60 V),
+  so the control discriminates at every corner.
+- **Solver.** At −40 °C ngspice now and then stops with "Timestep too
+  small" at `xdut.vsense` on a crossing of the comparator; it cost two units
+  their deck and three their bisected rising trip. The decks now retry an
+  aborted analysis on a tolerance ladder (`run.RECOVERY`).
+
+The [retry-ladder record](../sim/reset-path/records/2026-12-26-retry-ladder-rerun-and-res-wcs.md)
+covers the five re-runs and nine units at the `res_wcs` corner (14 units
+in total).
+
+- **The ladder recovers the crossings.** `full_ss_m40_108` aborted five
+  analyses and recovered all five at `reltol=1.2e-3`; both `sf` units
+  aborted one and recovered it; `full_res_bcs_m40_120` aborted six that
+  only `method=gear` completed. All four now carry a bisected rising trip,
+  0.98281 to 0.98828 V, and their other measurements match the first fleet
+  record where it had them. In `full_ss_m40_132` no rung completed the
+  1.30 V endpoint: its rising trip stays unmeasured.
+- **Resistor and capacitor skew swings the filter the other way.** In
+  `res_wcs` (τ +21 %) the 1 µs dip is held in all nine units (margin
+  +0.29 V) where `res_bcs` (τ −17 %) asserted in all nine. On the step to
+  0.4 V, all nine `res_wcs` units assert late, in 4.1 to 6.7 µs. The
+  paired hysteresis narrows to 54 mV at 125 °C, still inside 50 to
+  150 mV, with the rising trip at 0.9459 V.
+
+| 3 µs fault at `res_wcs` | Within proposed 4b | Outside | Unscored | Assertion delay from overdrive entry (µs) |
+|---|---:|---:|---:|---:|
+| 0.60 V | 2 | 7 | 0 | 2.900 to 2.947 |
+| trip − 50 mV | 6 | 0 | 3 | 1.980 to 2.539 |
+
+At 0.60 V the pin stayed above 0.20 V throughout the fault in every unit
+outside 4b. For the trip-relative fault, the unscored units reached valid
+low, but their measured supply minima were just above the overdrive
+threshold. Only the six units with a verified entry contribute to that
+delay range.
 
 ## What the first record shows (2026-12-26)
 

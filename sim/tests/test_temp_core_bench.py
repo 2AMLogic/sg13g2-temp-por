@@ -66,8 +66,13 @@ class BenchTests(unittest.TestCase):
     def test_measurement_names_do_not_shadow_signals(self):
         for u in run.units():
             for cmd in run.measurements(u):
-                if cmd.startswith("meas tran ") and " WHEN " not in cmd:
+                if cmd.startswith("meas tran "):
                     self.assertTrue(cmd.split()[2].startswith("m_"), cmd)
+
+    def test_no_deck_measures_a_crossing_time(self):
+        for u in run.units():
+            for cmd in run.measurements(u):
+                self.assertNotIn(" WHEN ", cmd, u.uid)
 
     def test_insertions_edit_exactly_one_device(self):
         text = run.NETLIST.read_text()
@@ -91,6 +96,11 @@ class BenchTests(unittest.TestCase):
     def test_parse_strips_the_result_prefix(self):
         text = "m_ptat              =  6.0e-01 from= 1e-4 to= 2e-4\nt_active = 1.0e-5\n"
         self.assertEqual(record.parse(text), {"ptat": 0.6, "t_active": 1e-5})
+
+    def test_parse_last_line_wins_for_a_plain_and_a_prefixed_name(self):
+        text = "m_ptat = 6.0e-01 from= 1e-4 to= 2e-4\nptat = 5.0e-01 at= 1e-6\nm_ptat = 4.0e-01\n"
+        self.assertEqual(record.parse(text), {"ptat": 0.4})
+        self.assertEqual(record.parse("ptat = 5.0e-01\nm_ptat = 4.0e-01\n"), {"ptat": 0.4})
 
     def test_aborted_run_is_not_a_result(self):
         u = next(u for u in run.units() if u.wave == "fast10us")

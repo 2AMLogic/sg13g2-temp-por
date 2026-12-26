@@ -2,7 +2,8 @@
 """Characterization of design/por_reset (issue #25), via `klt sim`.
 
     python3 sim/reset-path/run.py generate            # testbench/ circuit bodies
-    python3 sim/reset-path/run.py submit OUT [REGEX]  # batch job(s), one per group
+    python3 sim/reset-path/run.py submit OUT [REGEX] [--units-per-job N] [--in-flight K]
+                                                      # batch job(s), one per group or slice
     python3 sim/reset-path/run.py local OUT REGEX     # one-point probes, here
     python3 sim/reset-path/run.py record OUT ID [--subset-reason TEXT]
 
@@ -18,12 +19,16 @@ sim/harness/corners.py.
 
 from __future__ import annotations
 
+import argparse
+import errno
 import hashlib
 import json
+import math
 import os
 import re
 import subprocess
 import sys
+import time
 from pathlib import Path
 from textwrap import dedent
 from typing import NamedTuple
@@ -62,6 +67,24 @@ RATE_FAST = 0.12e6          # V/s: W-fast
 HOLD_S = 2e-3               # hold after a ramp or a recovery (section 3)
 PAUSE_S = 100e-6            # 4c pause / hold at 0.4 V
 EDGE_S = 100e-9             # dip edges, 10-90 %
+WORKERS = 8                 # ngspice processes per fleet instance (one per physical core)
+UNIT_TIMEOUT_S = 1500       # per deck; a typical unit takes about four minutes
+FLEET_JOB_CEILING_S = 3600  # max_job_seconds in the archived sim fleet reports
+JOB_OVERHEAD_S = 120        # klt's per-job startup allowance
+POLL_S = 5                  # how often a capped submit checks its batch jobs
+#: An analysis ngspice aborts is retried on these settings, in order, until one
+#: reaches its stop time; the rung that completed is printed as `recoveries_N`.
+#: At -40 C in the slow MOS corners trapezoidal steps at the default tolerance
+#: now and then stop with "Timestep too small" at `xdut.vsense` on a crossing of
+#: the comparator, and no single setting removes it: `method=gear` passed three
+#: such decks and failed in two others, as did `cshunt`, and `itl4` or `trtol`
+#: changed nothing. The default tolerance is restored after each analysis.
+RECOVERY = ("reltol=1.2e-3", "reltol=1.5e-3", "reltol=2e-3", "method=gear")
+#: Before a single transient: drop every earlier plot.
+FRESH = ["destroy all", "let const.reached = 0"]
+#: Before a bisection trial, whose stop time is a vector of the constant plot.
+SEARCH = ["destroy all", "setplot const", "let const.reached = 0"]
+JOB_FILES = ("request.json", "report.json", "stdout.json", "stderr.log")
 IMMUNITY_V = 0.60           # 4a bottom
 REJECT_S = 1e-6             # 4a bottom hold
 FAULT_S = 3e-6              # 4b bottom holds run here
@@ -293,15 +316,26 @@ def _f(x: float) -> str:
     return f"{x:.12g}"
 
 
+def attempt(tran: str, check: str, prepare: list[str]) -> list[str]:
+    """One transient analysis, then a retry per rung of RECOVERY while the
+    check says it did not reach its stop time. `prepare` drops earlier plots
+    and selects the plot the tran line reads its variables from."""
+    lines = [tran, check]
+    for i, option in enumerate(RECOVERY):
+        lines += ["if const.reached eq 0", f"  option {option}", *[f"  {ln}" for ln in prepare],
+                  f"  {tran}", f"  {check}", "  if const.reached",
+                  f"    let const.rec{i} = const.rec{i} + 1", "  end", "end"]
+    return [*prepare, *lines, "option reltol=1e-3 method=trap"]
+
+
 def transient(step: str, stop: float) -> list[str]:
     """Reject an aborted analysis before measuring a partial window."""
     # An analysis that dies at its first point leaves no `time` vector, and a
     # failed expression does not stop the script. Drop earlier plots and
     # require positive evidence that this transient reached its stop time.
-    return ["destroy all", "let const.reached = 0",
-            f"tran {step} {_f(stop)} 0 {step} uic",
-            f"let const.reached = time[length(time)-1] ge {_f(stop - 1e-12)}",
-            "if const.reached eq 0", "  quit 1", "end"]
+    tran = f"tran {step} {_f(stop)} 0 {step} uic"
+    return [*attempt(tran, f"let const.reached = time[length(time)-1] ge {_f(stop - 1e-12)}",
+                     FRESH), "if const.reached eq 0", "  quit 1", "end"]
 
 
 def rising_search(key: str, rate: float, step: str, pause: float = 0., start: float = 0.,
@@ -336,8 +370,7 @@ def rising_search(key: str, rate: float, step: str, pause: float = 0., start: fl
           alter vh = level
           let reached = 0
           let pin = -1e9
-          tran {step} $&stop 0 {step} uic
-          let const.reached = time[length(time)-1] ge const.check
+{chr(10).join("          " + ln for ln in attempt(f"tran {step} $&stop 0 {step} uic", "let const.reached = time[length(time)-1] ge const.check", SEARCH))}
           if const.reached
             let since_check = time - const.check
             meas tran held_pin FIND v(rst_n) WHEN since_check=0 RISE=1
@@ -562,6 +595,7 @@ def control(variant: str, vc: float) -> list[str]:
     # the first analysis (sim/harness/README.md, SG13G2 layer).
     pdk = "$PDK_ROOT/ihp-sg13g2/libs.tech/ngspice"
     lines = ["set num_threads=1", "set numdgt=12", "set measureprec=12", "let fault_bottom = -1"]
+    lines += [f"let const.rec{i} = 0" for i in range(len(RECOVERY))]
     lines += [f"pre_osdi {pdk}/osdi/{n}.osdi" for n in OSDI]
     benches = VARIANTS[variant]
     if "trips" in benches:
@@ -592,6 +626,8 @@ def deck(u: Unit) -> str:
         lines += [f"Vhold hold 0 PULSE(0 1 1000 {_f(FINE_S)} {_f(FINE_S)} {_f(FINE_S)} "
                   f"{_f(4 * FINE_S)} 1)", "Rhold hold 0 1k"]
     lines += [".control", *control(u.variant, u.vdd)]
+    lines += [f"let recoveries_{i} = const.rec{i}" for i in range(len(RECOVERY))]
+    lines += [f"print {' '.join(f'recoveries_{i}' for i in range(len(RECOVERY)))}"]
     # klt reports can omit the stdout digest. Bind the final output marker to
     # all simulation inputs, including the exported DUT and the control script.
     fingerprint = hashlib.sha256("\n".join(lines).encode()).hexdigest()
@@ -604,59 +640,162 @@ def generated() -> dict[str, str]:
     return {f"{v}.spice": body(v, 1.2) for v in VARIANTS}
 
 
-def write_campaign(out: Path, group: str, members: list[Unit]) -> Path:
+def slice_dirs(directory: Path) -> list[Path]:
+    """Numbered slices in submission order, including reserved directories."""
+    parts = (p for p in directory.glob("[0-9]*") if re.fullmatch(r"[0-9]{2,}", p.name) and p.is_dir())
+    return sorted(parts, key=lambda p: int(p.name))
+
+
+def job_dirs(out: Path, group: str) -> list[Path]:
+    """A group's job directories, in submission order: the group directory
+    itself when a job ran there, then each numbered slice below it."""
     directory = out / group
+    whole = [directory] if any((directory / n).is_file() for n in JOB_FILES) else []
+    parts = [p for p in slice_dirs(directory) if (p / "request.json").is_file()]
+    return whole + parts
+
+
+def write_campaign(directory: Path, members: list[Unit]) -> Path:
     (directory / "decks").mkdir(parents=True, exist_ok=True)
     entries = []
     for u in members:
         (directory / "decks" / f"{u.uid}.spice").write_text(deck(u))
         entries.append({"id": u.uid, "deck": f"decks/{u.uid}.spice", "timeout_s": UNIT_TIMEOUT_S})
     request = directory / "request.json"
-    payload = {"models": {"pdk": "ihp-sg13g2"}, "decks": entries}
+    payload = {"models": {"pdk": "ihp-sg13g2"}, "decks": entries, "options": {"max_workers": WORKERS}}
     request.write_text(json.dumps(payload, indent=1) + "\n")
     return request
 
 
-def submit(out: Path, pattern: str, backend: str = "batch") -> int:
-    """One `klt sim` deck-list request per group. Batch groups are submitted
-    concurrently; local ones run one after another, two units at a time."""
+def batch_unit_limit() -> int:
+    """How many decks can use their full timeout on the requested worker pool."""
+    raw = os.environ.get("KLT_BATCH_MAX_JOB_SECONDS", "").strip() or FLEET_JOB_CEILING_S
+    try:
+        ceiling = float(raw)
+        if not math.isfinite(ceiling) or ceiling <= 0:
+            raise ValueError
+    except ValueError:
+        raise SystemExit("KLT_BATCH_MAX_JOB_SECONDS must be a positive, finite number of seconds") from None
+    ceiling = min(ceiling, FLEET_JOB_CEILING_S)
+    waves = math.floor((ceiling - JOB_OVERHEAD_S) / UNIT_TIMEOUT_S)
+    if waves < 1:
+        raise SystemExit(f"A {UNIT_TIMEOUT_S} s deck plus {JOB_OVERHEAD_S} s startup "
+                         f"exceeds the {ceiling:g} s batch job ceiling")
+    return waves * WORKERS
+
+
+def slices(members: list[Unit], size: int) -> list[list[Unit]]:
+    """Balanced contiguous parts of at most `size` units."""
+    count = (len(members) + size - 1) // size
+    return [members[i * len(members) // count:(i + 1) * len(members) // count] for i in range(count)]
+
+
+def submit(out: Path, pattern: str, backend: str = "batch", units_per_job: int | None = None,
+           in_flight: int | None = None) -> int:
+    """Split batch groups to fit the fleet ceiling on the requested worker pool.
+
+    `units_per_job` can further limit slice size. Small groups keep their
+    whole-group directory unless slicing is explicitly requested. Batch jobs
+    run concurrently, up to `in_flight` at a time when set.
+    """
+    if any(n is not None and n < 1 for n in (units_per_job, in_flight)):
+        print("--units-per-job and --in-flight must be positive integers", file=sys.stderr)
+        return 2
+    size = units_per_job
+    if backend == "batch":
+        limit = batch_unit_limit()
+        size = limit if size is None else min(size, limit)
     wait = os.environ.get("KLT_BATCH_CAPACITY_WAIT_S", "600")
     groups: dict[str, list[Unit]] = {}
     for u in units():
         if re.search(pattern, u.uid):
             groups.setdefault(u.group, []).append(u)
+    if not groups:
+        print(f"No reset-path units match {pattern!r}", file=sys.stderr)
+        return 2
+    jobs = []
+    fresh_groups = []
+    for group, members in groups.items():
+        directory = out / group
+        if size is None or (units_per_job is None and len(members) <= size):
+            jobs.append((directory, group, members))
+            continue
+        if units_per_job is None:
+            # Automatic slicing retains the default submit's fresh-group guarantee.
+            fresh_groups.append(directory)
+            start = 0
+        else:
+            # Explicit slices append beside prior attempts and their diagnostics.
+            existing = slice_dirs(directory)
+            start = int(existing[-1].name) + 1 if existing else 0
+        for i, part in enumerate(slices(members, size), start):
+            jobs.append((directory / f"{i:02d}", f"{group}/{i:02d}", part))
     # Reports and unit directories belong to one invocation. Refuse reuse even
     # when an earlier attempt crashed before writing a report.
     reserved = []
     try:
-        for group in groups:
-            directory = out / group
+        for directory in fresh_groups + [directory for directory, _, _ in jobs]:
             directory.mkdir(parents=True, exist_ok=False)
             reserved.append(directory)
-    except FileExistsError as exc:
-        for directory in reserved:
-            directory.rmdir()
-        raise SystemExit(f"{exc.filename} already exists: use a fresh output directory") from exc
-    jobs = []
-    for group, members in groups.items():
-        request = write_campaign(out, group, members)
+    except OSError as exc:
+        for directory in reversed(reserved):
+            try:
+                directory.rmdir()
+            except OSError as cleanup:
+                if cleanup.errno != errno.ENOTEMPTY:  # a concurrent submit added a slice
+                    raise
+        if isinstance(exc, FileExistsError):
+            raise SystemExit(f"{exc.filename} already exists: use a fresh output directory") from exc
+        raise
+
+    def launch(directory: Path, label: str, members: list[Unit]):
+        request = write_campaign(directory, members)
         extra = (["--wait-for-capacity", wait] if backend == "batch"
                  else ["--max-workers", "2"])
         cmd = ["klt", "sim", str(request), "--backend",
                "batch" if backend == "batch" else "local-parallel", *extra,
-               "-o", str(out / group / "artifacts"),
-               "--report-out", str(out / group / "report.json"), "--format", "json"]
+               "-o", str(directory / "artifacts"),
+               "--report-out", str(directory / "report.json"), "--format", "json"]
         # klt prints its progress and a refused launch to stderr: keep both.
-        with open(out / group / "stdout.json", "w") as out_fh, \
-                open(out / group / "stderr.log", "w") as err_fh:
-            jobs.append((group, subprocess.Popen(cmd, stdout=out_fh, stderr=err_fh)))
-        if backend != "batch":
-            jobs[-1][1].wait()
+        with open(directory / "stdout.json", "w") as out_fh, \
+                open(directory / "stderr.log", "w") as err_fh:
+            job = subprocess.Popen(cmd, stdout=out_fh, stderr=err_fh)
+        print(f"{label}: klt sim started ({len(members)} units)", flush=True)
+        return job
+
     status = 0
-    for group, job in jobs:
-        code = job.wait()
-        print(f"{group}: klt exit {code}")
-        status = status or code
+    if backend != "batch" or in_flight is None:
+        # Every batch job in flight at once; local ones one at a time.
+        running = []
+        for directory, label, members in jobs:
+            job = launch(directory, label, members)
+            if backend == "batch":
+                running.append((label, job))
+            else:
+                code = job.wait()
+                print(f"{label}: klt exit {code}", flush=True)
+                status = status or code
+        for label, job in running:
+            code = job.wait()
+            print(f"{label}: klt exit {code}", flush=True)
+            status = status or code
+        return status
+    pending = list(jobs)
+    running = []
+    while pending or running:
+        while pending and len(running) < in_flight:
+            directory, label, members = pending.pop(0)
+            running.append((label, launch(directory, label, members)))
+        while running:
+            time.sleep(POLL_S)
+            for item in running[:]:
+                code = item[1].poll()
+                if code is not None:
+                    running.remove(item)
+                    print(f"{item[0]}: klt exit {code}", flush=True)
+                    status = status or code
+            if running and pending and len(running) < in_flight:
+                break
     return status
 
 
@@ -666,8 +805,17 @@ def main(argv: list[str]) -> int:
         for name, text in generated().items():
             (BENCH / name).write_text(text)
         return 0
-    if argv[:1] == ["submit"] and len(argv) in (2, 3):
-        return submit(Path(argv[1]).resolve(), argv[2] if len(argv) == 3 else "")
+    if argv[:1] == ["submit"]:
+        parser = argparse.ArgumentParser(prog="run.py submit", allow_abbrev=False)
+        parser.add_argument("out", type=Path, metavar="OUT")
+        parser.add_argument("pattern", nargs="?", default="", metavar="REGEX")
+        parser.add_argument("--units-per-job", type=int, metavar="N",
+                            help="maximum units per slice, subject to the fleet job ceiling")
+        parser.add_argument("--in-flight", type=int, metavar="K",
+                            help="maximum simultaneous batch jobs")
+        args = parser.parse_args(argv[1:])
+        return submit(args.out.resolve(), args.pattern, units_per_job=args.units_per_job,
+                      in_flight=args.in_flight)
     if argv[:1] == ["local"] and len(argv) == 3:
         return submit(Path(argv[1]).resolve(), argv[2], "local")
     if argv[:1] == ["record"] and (len(argv) == 3 or

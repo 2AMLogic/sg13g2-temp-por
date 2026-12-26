@@ -35,7 +35,9 @@ in [`spec/`](spec/README.md) once ratified, and the living T1 index is #4.
     ([`sim/tools/repo_hygiene.py`](sim/tools/repo_hygiene.py)) (#2, PR #5, #6).
   - SG13G2 PDK wiring, waveform graders and four smoke testbenches (slow ramp,
     fast ramp, brown-out dip-and-recover, temperature transfer) (#3, PR #8;
-    [`sim/README.md`](sim/README.md)). The smoke run exercises an **ideal
+    [`sim/README.md`](sim/README.md)). The fast-ramp and brown-out benches
+    and the first-generation POR graders they fed were retired in #34; the
+    smoke run keeps the slow ramp and the temperature transfer. The smoke run exercises an **ideal
     behavioural stand-in** ([`sim/decks/ideal_por_ptat.spice`](sim/decks/ideal_por_ptat.spice)),
     not a design, and nothing under `sim/` has been recorded against the design.
   - The grader limits in [`sim/limits.json`](sim/limits.json) are

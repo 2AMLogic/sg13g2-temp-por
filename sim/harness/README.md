@@ -23,7 +23,8 @@ re-derive it.
 | `toolchain.py` | Toolchain pin/drift checking against `sim/toolchain.json` (PDK version, ngspice floor, Python floor). Fully generic already — no block-specific content. |
 | `testbench.py` | The `tb.json` manifest schema: netlist-fragment discipline (forbidden directives and reserved PVT parameter names the harness owns), `checks` validation, `netlist_provenance` semantics. Fully generic already. |
 | `runner.py` | `compose_deck()` — assembles one complete ngspice deck from a testbench fragment, the resolved PDK's models (each family from its own corner library, OSDI modules loaded with `pre_osdi` ahead of the first analysis), and one PVT point's corner sections; a `waveform` testbench also gets a `wrdata` of its vectors. `run_point()` / `run_grid()` execute it, parse measurements and keep the waveform file. |
-| `graders.py` | **Block-specific.** The waveform graders (`grade_thresholds`, `grade_chatter`, `grade_reset_floor`, `grade_brownout`, `grade_temperature`), the `Waveform` container and its `wrdata` loader, and the `Limits` loader — every bound comes from `sim/limits.json`, none is hardcoded. |
+| `measurements.py` | `read_measurements()` — one deck's stdout as a `{name: value}` dictionary: every `<name> = <number>` line, with or without the `at=` / `from= ... to=` fields `meas` prints after the number. A `names` set keeps only the listed results; a `prefix` is removed from the printed name to form the key (so `m_x` and `x` share a key and the later line wins). The campaign recorders bind it with `functools.partial`: `sim/temp-core/record.py` strips `m_`, `sim/por-vref-startup/record.py` strips nothing. Looser on purpose than `runner.parse_measurements()`, which wants a whole `m_<name> = <number>` line. |
+| `graders.py` | **Block-specific.** The waveform graders (`grade_thresholds`, `grade_temperature`), the `Waveform` container and its `wrdata` loader, and the `Limits` loader — every bound comes from `sim/limits.json`, none is hardcoded. The `RST_N` checks of spec §3 (P1–P4) live in `por_checks.py`, not here. |
 | `supply.py` | **Block-specific.** The spec §3 supply ramps and dips: generator, deck renderer (fine step inside the dip window only) and measurement of the simulated supply. See `sim/por-supply/`. |
 | `por_checks.py` | **Block-specific.** Checks P1–P4 of spec §3 against each sample's own trips; bounds come from `sim/por-supply/limits.json` (proposed targets). |
 | `smoke.py` | **Block-specific.** The ideal-deck smoke run: the `sim/smoke-*/` testbenches through `run_point` once each, graded by `graders.py`. |
@@ -98,6 +99,8 @@ stderr and exits 1. A recorded run still writes its error record first.
 - `sim/limits.json` — the graders' limits (`harness/graders.py`). Its values are
   **placeholders**, labelled so in the file: issue #1 owns the ratified
   bounds and replaces them. Every grader reads its thresholds from here.
+  They grade the ideal smoke deck only; the spec §3 `RST_N` checks read
+  `sim/por-supply/limits.json` (`harness/por_checks.py`).
 - `sim/pdk.json` — required. `{"name": ..., "default_variant": ...,
   "model_lib": "path/relative/to/variant/dir", "design_include": "...",
   "search_roots": [...]}`. See `pdk.py`'s module docstring for the full
@@ -378,29 +381,23 @@ the sibling canaries' bench definitions retargeted to 1.2 V:
 | Grader | Reads | Codes (failure) |
 |---|---|---|
 | `grade_thresholds` | `vdd`, `por_raw` | `no_release`, `no_assert`, `vpor_rise_below_min`/`_above_max`, `vpor_fall_*`, `hysteresis_below_min`, `comparator_chatter` |
-| `grade_chatter` | `vdd`, `rst_n` | `no_release`, `false_assertion` (assert while `VDD >= vpor_fall_max_v`), `early_release`, `runt_release`, `false_chatter_exceeds_limit` |
-| `grade_reset_floor` | `vdd`, `rst_n` | `invalid_low_above_floor` (a settled asserted sample exceeds the valid-low ceiling), `invalid_low_at_floor` (the interpolated level at the floor exceeds that ceiling) |
-| `grade_brownout` | `vdd`, `rst_n` | per dip: `missed_assertion`, `late_assertion`, `spurious_assertion`, `reassert_chatter`, `invalid_low_in_dip`, `no_recovery`, `pulse_too_short`; `not_released_at_end` |
 | `grade_temperature` | `(T_C, V)` points | `nonpositive_gain`, `error_exceeds_limit` |
 
-The reset-floor grade reports the lowest settled sample checked at or above
-the configured floor. A settled asserted sample must reach the floor, or two
-adjacent settled samples in the same asserted span must bracket it. A brown-out
-grade needs to observe supply recovery and verify a settled valid low for each
-counted reset assertion. Dip rows preserve the raw reset threshold crossings
-for diagnosis and leave the dip end and width unset when recovery is unobserved.
+The `RST_N` pin is not graded here. Its behaviour on the spec §3 ramps and
+dips (valid low, release timing, dip response; checks P1–P4) is
+`por_checks.py`, with bounds from `sim/por-supply/limits.json` — a design
+bench takes its POR verdict from those checks, never from
+`sim/limits.json`.
 
 Verdicts, highest first: `ERROR` (unreadable waveform) > `FAIL` (a detected
 failure) > `UNRESOLVED` (no failure detected, but the evidence cannot support
-a pass: a sample gap over the grader's `max_sample_gap_s`, no dip, no
-released baseline, a transfer curve that does not span `-40..125 C`) >
+a pass: a sample gap over the grader's `max_sample_gap_s`, or a transfer
+curve that does not span `-40..125 C`) >
 `PASS`. This is also the order `worst()` uses to aggregate grades. A detected failure
 stays `FAIL` even when the resolution check also trips.
 
 **Smoke run.** `python3 -m harness.cli smoke` runs `sim/smoke-por-slow`
-(a `100 ms` `0 -> 1.2 V -> 0` triangle), `sim/smoke-por-fast` (`10 us`
-ramps), `sim/smoke-por-brownout` (a `0.5 us` dip to `0.6 V` that must be
-rejected and a `50 us` one that must assert) and `sim/smoke-temp-transfer`
+(a `100 ms` `0 -> 1.2 V -> 0` triangle) and `sim/smoke-temp-transfer`
 (a `-40..125 C` PTAT sweep) once each at `tt`/`27 C`/`1.2 V` through the same
 deck composition and ngspice invocation the grid uses, and grades them. The
 DUT is `sim/decks/ideal_por_ptat.spice`, an ideal behavioral stand-in
@@ -408,7 +405,9 @@ DUT is `sim/decks/ideal_por_ptat.spice`, an ideal behavioral stand-in
 `10 us` release time constant, `4.3 mV/K` PTAT with `1 uV/C^2` curvature)
 injected through `compose_deck`'s `extra_subckts`; its answers are known by
 construction, so the run proves the harness and says nothing about the
-design. Without a PDK or ngspice it prints `SKIP: <reason>` and exits 0;
+design. It puts no fast ramp and no brown-out dip through ngspice; those
+waveforms are exercised by `sim/por-supply/` through `klt sim`. Without a
+PDK or ngspice it prints `SKIP: <reason>` and exits 0;
 a broken `sim/limits.json`, a malformed `sim/pdk.json` or toolchain drift
 exit nonzero. It writes no record (scratch under `sim/<slug>/_build/`).
 

@@ -210,15 +210,13 @@ def measurements(u: Unit) -> list[str]:
     if u.wave != "ctrl":
         for k in range(SETTLE_CYCLES):
             avg(f"cyc{k}", "v(ptat)", settled + k * SEQ_S, settled + (k + 1) * SEQ_S)
-        cmds.append(f"meas tran t_active WHEN iq1={ACTIVE_A:g} RISE=1")
     if u.wave == "brownout":
         points = timing(u.wave, u.vdd)[2]
         fall, rise = points[2][0], points[4][0]
         avg("iq1_before", "iq1", fall - AVG_SEQS * SEQ_S, fall)
         avg("iq1_dip", "iq1", rise - AVG_SEQS * SEQ_S, rise)
-        # t_recover is not reported: clock-edge current spikes cross the
-        # threshold, so the last crossing is not the recovery time.
-        cmds.append(f"meas tran t_recover WHEN iq1={ACTIVE_A:g} RISE=LAST")
+        # No crossing time of the ACTIVE_A threshold is measured: clock-edge
+        # current spikes cross it, so a crossing is not the recovery time.
     return cmds
 
 
