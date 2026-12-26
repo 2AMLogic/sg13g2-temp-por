@@ -43,6 +43,32 @@ def find_stdout(out_dir: Path, u: run.Unit) -> bytes:
     return path.read_bytes() if path.is_file() else b""
 
 
+def fleet_refusals(out_dir: Path) -> dict:
+    """Group -> the `klt sim` diagnostic that kept its job from running, when
+    the group has no report (the client's stdout holds the failure JSON)."""
+    out = {}
+    log = out_dir / "submit.log"
+    shared = log.read_text(errors="replace") if log.is_file() else ""
+
+    def refusal(text: str) -> dict | None:
+        code = re.search(r'"code":\s*"([a-z_]+)"', text)
+        tries = re.search(r"after (\d+) launch attempt", text)
+        return {"code": code.group(1), "attempts": tries.group(1) if tries else "?"} if code else None
+
+    for group in sorted({u.group for u in run.units()}):
+        if (out_dir / group / "report.json").is_file():
+            continue
+        found = None
+        for name in ("stdout.json", "stderr.log"):
+            path = out_dir / group / name
+            if path.is_file():
+                found = refusal(path.read_text(errors="replace"))
+                if found:
+                    break
+        out[group] = found or refusal(shared)
+    return {g: d for g, d in out.items() if d}
+
+
 def collect(out_dir: Path) -> tuple[dict, dict, dict, dict]:
     """(results by unit, stdout by unit id, report entries whose status is not
     ``pass``, backends by group). Only a unit the report marks ``pass`` is read
@@ -72,9 +98,26 @@ def dips_marks(vc: float) -> dict:
     return run.dips_wave(vc).marks
 
 
+def crossing(kind: str, vc: float, vrise: float) -> float:
+    """When VDD next crosses the rising trip: on the 100 ns return from 0.60 V
+    ("edge"), on the 12 V/s recovery from 0.4 V ("recover"), on a cold-start
+    resume ("slow", "fast") or on the 10 us ramp ("npu")."""
+    edge = run.EDGE_S / 0.8
+    if kind == "edge":
+        return dips_marks(vc)["rise2"][0] + (vrise - run.IMMUNITY_V) / (vc - run.IMMUNITY_V) * edge
+    if kind == "recover":
+        return dips_marks(vc)["rise4"][0] + (vrise - run.VALID_V) / run.QS_RATE
+    rate = {"slow": run.RATE_100US, "fast": run.RATE_FAST, "npu": run.RATE_FAST}[kind]
+    wave = run.npu_wave(vc) if kind == "npu" else run.cold_wave(vc, rate, 200e-6)
+    start = wave.marks["ramp" if kind == "npu" else "resume"][1]
+    return start - (vc - vrise) / rate
+
+
 def delays(v: dict, vc: float) -> dict:
-    """Assertion delays against the 4b overdrive entry, in seconds."""
-    out = {"d4b60": None, "d4bod": None, "d4c": None, "drel": None}
+    """Assertion delays against the 4b overdrive entry, and release delays
+    against the upward crossing of the sample's rising trip, in seconds."""
+    out = {"d4b60": None, "d4bod": None, "d4c": None, "drel": None, "rel2": None, "rel3": None,
+           "rel4": None, "cold1": None, "cold2": None, "npu": None}
     marks = dips_marks(vc)
     vod = None if v.get("m_vfall") is None else v["m_vfall"] - run.OVERDRIVE_V
     edge = run.EDGE_S / 0.8
@@ -87,6 +130,12 @@ def delays(v: dict, vc: float) -> dict:
         out["d4c"] = v["m_4c_t"] - marks["fall4"][1]
     if v.get("m_trel") is not None and v.get("m_vrise_sweep") is not None:
         out["drel"] = v["m_trel"] - v["m_vrise_sweep"] / run.QS_RATE
+    if v.get("vrise") is not None:
+        for key, name, kind in (("rel2", "m_rel2_t", "edge"), ("rel3", "m_rel3_t", "edge"),
+                                ("rel4", "m_rel4_t", "recover"), ("cold1", "m_cold1_t", "slow"),
+                                ("cold2", "m_cold2_t", "fast"), ("npu", "m_npu_t", "npu")):
+            if v.get(name) is not None:
+                out[key] = v[name] - crossing(kind, vc, v["vrise"])
     return out
 
 
@@ -118,17 +167,13 @@ def dips_rows(results: dict) -> list[str]:
            "| 4a: min flt (V) | 4a: min RST_N after (V) | 4b 0.60 V bottom: assertion after overdrive (us) "
            "| 4b 0.60 V: min RST_N (V) | 4b trip - 50 mV: bottom (V) | 4b: assertion after overdrive (us) "
            "| 4b: min RST_N (V) | 4c step: RST_N at 0.4 V (V) | 4c: valid low after the edge (us) "
-           "| re-release after dip 2 / 3 / 4 (us) |",
+           "| release after the rising crossing, return 2 / 3 / 4 (us) |",
            "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
     for u, v in results.items():
         if u.variant != "full" or not v:
             continue
         d = delays(v, u.vdd)
-        marks = dips_marks(u.vdd)
-        rere = []
-        for tag, rise in (("m_rel2_t", "rise2"), ("m_rel3_t", "rise3"), ("m_rel4_t", "rise4")):
-            t = v.get(tag)
-            rere.append("no" if t is None else f"{(t - marks[rise][1]) * 1e6:.0f}")
+        rere = ["no release" if d[k] is None else f"{d[k] * 1e6:.2f}" for k in ("rel2", "rel3", "rel4")]
         out.append(f"| {u.corner} | {u.temp} | {u.vdd:g} | {fmt(v.get('m_4a_min'), 1, 3)} "
                    f"| {fmt(v.get('m_4a_cmp'), 1, 3)} | {fmt(v.get('m_4a_flt'), 1, 3)} "
                    f"| {fmt(v.get('m_4a_after'), 1, 3)} | {us(d['d4b60'])} | {fmt(v.get('m_4b60_lo'), 1, 3)} "
@@ -139,25 +184,23 @@ def dips_rows(results: dict) -> list[str]:
 
 def cold_rows(results: dict) -> list[str]:
     out = ["| corner | T (C) | VDD (V) | cold start, 100 us ramp: RST_N at 0.4 V (V) "
-           "| release after resume (us) | RST_N at end (V) | cold start, 10 us ramp: RST_N at 0.4 V (V) "
-           "| release after resume (us) | RST_N at end (V) | 10 pF, no pull-up: RST_N high (V) "
-           "| release after 0.12 V/us ramp (us) |",
+           "| release after crossing (us) | RST_N at end (V) | cold start, 10 us ramp: RST_N at 0.4 V (V) "
+           "| release after crossing (us) | RST_N at end (V) | 10 pF, no pull-up: RST_N high (V) "
+           "| release after crossing (us) |",
            "|---|---|---|---|---|---|---|---|---|---|---|"]
     for u, v in results.items():
         if u.variant != "full" or not v:
             continue
-        slow = run.cold_wave(u.vdd, run.RATE_100US).marks["resume"][0]
-        fast = run.cold_wave(u.vdd, run.RATE_FAST, 200e-6).marks["resume"][0]
-        ramp = run.npu_wave(u.vdd).marks["ramp"][1]
+        d = delays(v, u.vdd)
 
-        def rel(t, start):
-            return "no release" if t is None else f"{(t - start) * 1e6:.1f}"
+        def rel(key):
+            return "n/a" if d[key] is None else f"{d[key] * 1e6:.2f}"
 
         out.append(f"| {u.corner} | {u.temp} | {u.vdd:g} | {fmt(v.get('m_cold1_lo'), 1, 3)} "
-                   f"| {rel(v.get('m_cold1_t'), slow)} | {fmt(v.get('m_cold1_end'), 1, 3)} "
-                   f"| {fmt(v.get('m_cold2_lo'), 1, 3)} | {rel(v.get('m_cold2_t'), fast)} "
+                   f"| {rel('cold1')} | {fmt(v.get('m_cold1_end'), 1, 3)} "
+                   f"| {fmt(v.get('m_cold2_lo'), 1, 3)} | {rel('cold2')} "
                    f"| {fmt(v.get('m_cold2_end'), 1, 3)} | {fmt(v.get('m_npu'), 1, 3)} "
-                   f"| {rel(v.get('m_npu_t'), ramp)} |")
+                   f"| {rel('npu')} |")
     return out
 
 
@@ -233,8 +276,10 @@ def summary(results: dict) -> list[str]:
         ("Step from released to 0.4 V: RST_N <= 0.20 V (4c)", count(results, four_c, lambda x: x <= run.VALID_LOW_V)),
         ("Cold start paused at 0.4 V: RST_N <= 0.20 V (4c)", count(results, four_c_cold, lambda x: x <= run.VALID_LOW_V)),
         ("Released high with 10 pF and no pull-up: RST_N >= 0.5 x VDD", count(results, npu, lambda x: x >= 0)),
-        ("Release 1 us to 1 ms after the rising crossing (4d)",
+        ("Release 1 us to 1 ms after the rising crossing (4d), 12 V/s ramp",
          count(results, d("drel"), lambda x: 1e-6 <= x <= 1e-3)),
+        ("Release 1 us to 1 ms after the rising crossing (4d), 100 ns return",
+         count(results, d("rel2"), lambda x: 1e-6 <= x <= 1e-3)),
         ("RST_N below 0.5 x 0.96 V on the ramp up to 0.96 V", count(results, lambda v, u: v.get("m_rst_start"), lambda x: x < 0.48)),
     ]
     return ["| proposed target | units with a result |", "|---|---|"] + [f"| {a} | {b} |" for a, b in rows]
@@ -257,7 +302,8 @@ def unfinished_lines(unfinished: dict) -> list[str]:
     return out
 
 
-def markdown(results: dict, streams: dict, unfinished: dict, backends: dict, record_id: str) -> str:
+def markdown(results: dict, streams: dict, unfinished: dict, backends: dict, record_id: str,
+             REFUSALS: dict | None = None) -> str:
     netlist_sha = hashlib.sha256(run.NETLIST.read_bytes()).hexdigest()
     ran = sum(bool(v) for v in results.values())
     total = len(results)
@@ -267,6 +313,17 @@ def markdown(results: dict, streams: dict, unfinished: dict, backends: dict, rec
                 "row absent from a table was **not run**" + (" or ran without finishing"
                 " (see \"Ran without finishing\")" if unfinished else "")
                 + ", not failed.", ""]
+    refusals = REFUSALS or {}
+    if refusals:
+        out += ["> **NOT RUN ON THE FLEET.** `klt sim --backend batch --wait-for-capacity` "
+                "was refused for every group: "
+                + "; ".join(f"`{g}`: `{d['code']}` after {d['attempts']} launch attempt(s)"
+                            for g, d in refusals.items())
+                + ". Under the dispatch-host rules the grid was not run locally (the host is "
+                "shared; it simulated this circuit at seconds per time point during the "
+                "attempt). The decks, the control scripts and the negative controls are in "
+                "`run.py`; the campaign is replayed with `python3 sim/reset-path/run.py "
+                "submit OUT`.", ""]
     out += [
         "Characterization against **proposed** spec rows 2 to 4; no ratified pass or fail.",
         "Schematic level, no device mismatch sampled, no layout parasitics.",
@@ -339,10 +396,12 @@ def write_record(out_dir: Path, record_id: str) -> None:
     if md.exists() or bundle.exists():
         raise SystemExit(f"record {record_id} already exists; records are append-only")
     results, streams, unfinished, backends = collect(out_dir)
-    text = markdown(results, streams, unfinished, backends, record_id)
+    text = markdown(results, streams, unfinished, backends, record_id, fleet_refusals(out_dir))
     bundle.mkdir(parents=True)
-    for path in sorted(out_dir.glob("*/report.json")):
-        (bundle / f"{path.parent.name}-report.json.gz").write_bytes(
+    for path in sorted(out_dir.glob("*/report.json")) + sorted(out_dir.glob("*/stdout.json")):
+        if path.name == "stdout.json" and (path.parent / "report.json").is_file():
+            continue
+        (bundle / f"{path.parent.name}-{path.name}.gz").write_bytes(
             gzip.compress(path.read_bytes(), mtime=0))
     (bundle / "stdout.json.gz").write_bytes(
         gzip.compress(json.dumps(streams, sort_keys=True).encode(), mtime=0))

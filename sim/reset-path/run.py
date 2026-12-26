@@ -454,8 +454,10 @@ def submit(out: Path, pattern: str, backend: str = "batch") -> int:
                "-o", str(out / group / "artifacts"),
                "--report-out", str(out / group / "report.json"), "--format", "json"]
         (out / group).mkdir(parents=True, exist_ok=True)
-        with open(out / group / "stdout.json", "w") as fh:
-            jobs.append((group, subprocess.Popen(cmd, stdout=fh)))
+        # klt prints its progress and a refused launch to stderr: keep both.
+        with open(out / group / "stdout.json", "w") as out_fh, \
+                open(out / group / "stderr.log", "w") as err_fh:
+            jobs.append((group, subprocess.Popen(cmd, stdout=out_fh, stderr=err_fh)))
         if backend != "batch":
             jobs[-1][1].wait()
     status = 0
