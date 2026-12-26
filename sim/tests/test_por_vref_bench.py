@@ -139,6 +139,15 @@ class BenchTests(unittest.TestCase):
         self.assertEqual(record.parse(text),
                          {"vref_end": 0.49, "vref_peak": 0.8, "vdd_out_max": 0.92})
 
+    def test_parse_keeps_the_printed_name_and_selects_on_it(self):
+        text = "vref_end = 4.9e-01\nm_vref_end = 5.0e-01\nvref_peak = 8.0e-01 at= 1.0e-06\n"
+        self.assertEqual(record.parse(text),
+                         {"vref_end": 0.49, "m_vref_end": 0.5, "vref_peak": 0.8})
+        self.assertEqual(record.parse(text, {"vref_end", "vref_peak"}),
+                         {"vref_end": 0.49, "vref_peak": 0.8})
+        self.assertEqual(record.parse(text, {"m_vref_end"}), {"m_vref_end": 0.5})
+        self.assertEqual(record.parse(text, set()), {})
+
     def test_no_deck_forces_the_bias(self):
         decks = {uid: run.deck(v, k, c, t, s) for uid, v, k, c, t, s in run.units()}
         self.assertEqual(len(decks), 513)
