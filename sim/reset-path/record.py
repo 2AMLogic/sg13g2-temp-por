@@ -134,12 +134,10 @@ def entry_time(v, vc, tag):
 
 def fault_latch_score(v, tag):
     """Check valid low after the first assertion, through the start of recovery."""
-    hold_max = v.get(f"m_{tag}_latched_max")
     hold_end = v.get(f"m_{FAULT_RECOVERIES[tag]}_start")
-    samples = (hold_max, hold_end)
-    if any(pin is not None and pin > run.VALID_LOW_V for pin in samples):
+    if f"m_{tag}_relapse" in v or (hold_end is not None and hold_end > run.VALID_LOW_V):
         return False
-    if all(pin is not None for pin in samples):
+    if f"m_{tag}_t" in v and hold_end is not None:
         return True
     return None
 
@@ -268,16 +266,34 @@ def release_score(v, vc, tag):
         return False
     if high is None and final < 0 and observed >= run.T_REL_MAX_S:
         return False
+    if both_events_miss(v, vc, tag):
+        return False
     if leaving and leaving[0] >= run.T_REL_MIN_S and high and high[1] <= run.T_REL_MAX_S and final >= 0 \
             and rail and rail[0] >= RISE_MIN:
-        if tag in RELEASE_WINDOWS:
-            limit = run.SLOW_RETURN_S if tag == "rel4" else run.FINE_S
-            if not resolved(v, f"m_{RELEASE_WINDOWS[tag]}_step", limit):
-                return None
+        # Section 3's step bound. The slow return is traced more coarsely,
+        # so it can show a miss above but cannot qualify a pass.
+        if tag in RELEASE_WINDOWS and not resolved(v, f"m_{RELEASE_WINDOWS[tag]}_step"):
+            return None
         if vc >= RISE_MAX and by_deadline is None:
             return None
         return True
     return None
+
+
+def both_events_miss(v, vc, tag):
+    """True when no single rising crossing can satisfy both 4d limits: leaving
+    low at least T_REL_MIN after it and half-rail within T_REL_MAX of it."""
+    left, high = v.get(f"m_{tag}_t"), v.get(f"m_{tag}_high")
+    if left is None:
+        return False
+    if high is not None:
+        high_earliest = high - event_step(v, vc, tag, high)
+    elif v.get(f"m_{tag}_end", 0.) < 0:
+        high_earliest = release_edge(v, vc, tag)[4]     # not before observation ended
+    else:
+        return False
+    left_latest = left + event_step(v, vc, tag, left)
+    return high_earliest - left_latest > run.T_REL_MAX_S - run.T_REL_MIN_S
 
 
 def high_by_ceiling_deadline(v, vc, tag):
@@ -314,11 +330,11 @@ def immunity_score(v):
     return None
 
 
-def resolved(v, key, limit=run.FINE_S):
+def resolved(v, key):
     """The largest observed interval met the bound for its window."""
     step = v.get(key)
     # Adjacent timestamps near 0.1 s lose a few bits on subtraction.
-    return step is not None and 0 < step <= limit + 1e-16
+    return step is not None and 0 < step <= run.FINE_S + 1e-16
 
 
 def cold_score(v, i):
@@ -466,16 +482,19 @@ def measurement_tables(results):
         out.append(f"| {u.uid} | " + " | ".join(steps) + " |")
     out += ["", "## 3 µs faults", "",
             "| Unit | Fault | Measured bottom (V) | Min pin (V) | Assertion from start "
-            "of fall (µs) | Assertion from overdrive entry (µs) | Max pin after assertion (V) | Within 4b |",
+            "of fall (µs) | Assertion from overdrive entry (µs) | Rose above 0.20 V again, from start of fall (µs) | Within 4b |",
             "|---|---|---:|---:|---:|---:|---:|---|"]
     for u, v in dipping:
         for tag, fall, name in (("4b60", "fall2", "0.60 V"), ("4bod", "fall3", "trip − 50 mV")):
             start, t = entry_time(v, u.vdd, tag), v.get(f"m_{tag}_t")
             elapsed = None if t is None else t - run.dips_wave(u.vdd).marks[fall][0]
             delay = None if start is None or t is None else t - start
+            again = v.get(f"m_{tag}_relapse")
+            again = ("no" if t is not None else "n/a") if again is None else \
+                fmt(again - run.dips_wave(u.vdd).marks[fall][0], 1e6)
             out.append(f"| {u.uid} | {name} | {fmt(v.get(f'm_{tag}_vdd'), digits=5)} "
                        f"| {fmt(v.get(f'm_{tag}_lo'), digits=5)} | {fmt(elapsed, 1e6)} "
-                       f"| {fmt(delay, 1e6)} | {fmt(v.get(f'm_{tag}_latched_max'), digits=5)} "
+                       f"| {fmt(delay, 1e6)} | {again} "
                        f"| {label[fault_score(v, u.vdd, tag)]} |")
     out += ["", "## Valid low and released high", "",
             "| Unit | Cold 100 µs ramp max pin (V) | Cold 10 µs ramp max pin (V) | "
@@ -579,9 +598,10 @@ def markdown(results: dict, streams: dict, unfinished: dict, backends: dict, rec
         "or below 0.20 V from its first assertion to the recovery. Each 0.4 V hold counts "
         f"within only with a largest time step of at most {run.FINE_S*1e9:g} ns. The fourth dip uses "
         "that limit from 100 ns before the fall to the end of the hold. Its smooth 12 V/s return "
-        f"uses a {run.SLOW_RETURN_S*1e9:g} ns characterization limit through 100 ns after the return ends, "
-        "about one eighth of the nominal 1.52 µs deglitch discharge time constant. The measured "
-        "step bounds timing uncertainty. Excursions shorter than that step can go undetected.",
+        f"is traced at {run.SLOW_RETURN_S*1e9:g} ns, coarser than the section 3 limit of {run.FINE_S*1e9:g} ns. "
+        "Section 3 coverage of the slow return is outstanding under issue #25: its 4d result is "
+        "never counted within. Observed misses count, and excursions shorter than the step can "
+        "go undetected.",
         "- The no-pull-up bench counts both the startup and the recovery: within if the pin "
         "is half-rail or more 1 ms after the supply edge starts, outside if it is below "
         "half-rail 1 ms after the edge ends.",
@@ -589,7 +609,8 @@ def markdown(results: dict, streams: dict, unfinished: dict, backends: dict, rec
         "half-rail within 1 ms. The paused startups each have a separate bracket at their "
         "own ramp rate and pause. Dip recoveries lack a matching bracket, so the start and "
         "end of the recovery edge bound their crossing. A timing interval that straddles a "
-        "boundary is inconclusive. A pin that reaches half-rail with VDD below "
+        "boundary is inconclusive. Both events share one crossing, so a pin that takes more than "
+        "1 ms less 1 µs from leaving 0.20 V to half-rail is outside. A pin that reaches half-rail with VDD below "
         f"{RISE_MIN:g} V is outside whatever the trip uncertainty. Reaching half-rail more than "
         f"1 ms after VDD reaches {RISE_MAX:g} V also misses the independent row 2 deadline.",
         "- The nocap control removes CF. A negative 4a margin from a released state shows a "

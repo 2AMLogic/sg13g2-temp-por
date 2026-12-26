@@ -483,12 +483,11 @@ def dips_script(vc: float, with_trips: bool) -> list[str]:
                   f"meas tran m_{tag}_t WHEN v(rst_n)={VALID_LOW_V} FALL=1 FROM={_f(a)} TO={_f(b)}",
                   f"meas tran m_{tag}_lo MIN v(rst_n) FROM={_f(a)} TO={_f(b)}",
                   f"meas tran m_{tag}_vdd MIN v(vdd) FROM={_f(a)} TO={_f(b)}"]
-        # Mask the part before the first assertion. A later excursion above
-        # valid low is a latch failure even if the pin reasserts.
-        lines += [f"if m_{tag}_t ge 0",
-                  f"  let latched_pin = (time le m_{tag}_t)*{VALID_LOW_V} + (time gt m_{tag}_t)*v(rst_n)",
-                  f"  meas tran m_{tag}_latched_max MAX latched_pin FROM={_f(a)} TO={_f(b)}",
-                  "end"]
+        # The pin starts released, so any rise through valid low in this
+        # window follows an assertion. ngspice finds the crossing on the
+        # samples; a printed assertion time is too coarse to mask them with.
+        lines.append(f"meas tran m_{tag}_relapse WHEN v(rst_n)={VALID_LOW_V} RISE=1 "
+                     f"FROM={_f(a)} TO={_f(b)}")
         if i == 4:
             lines += [f"if const.fault_bottom ge {VALID_V} and const.fault_bottom lt {vc}",
                       f"  let deadline = {_f(a)} + {_f(EDGE_S/0.8)} * ({vc} - const.fault_bottom) / ({vc} - {VALID_V}) + {_f(DEADLINE_S)}",

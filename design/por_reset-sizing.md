@@ -156,15 +156,15 @@ spacing, about 38 % of the proposed 0.04 mm² for the whole macro.
 ## Corrected typical-point characterization
 
 With the ideal 0.75 V reference at TT, 27 °C and 1.20 V, the rising
-bracket was 0.97734–0.98008 V. Its midpoint and the 0.88013 V falling
-decision give 98.58 mV hysteresis. Disabling the switched leg reduced
+bracket was 0.97734–0.98008 V. Its midpoint and the 0.88012 V falling
+decision give 98.59 mV hysteresis. Disabling the switched leg reduced
 the paired difference to −0.28 mV, within the 5 mV measurement resolution.
 The released circuit drew 6.35 µA.
 
 The full circuit held high through the 1 µs dip and its recovery with a
 minimum half-rail margin of +0.290 V. Removing CF produced a false assertion.
 The 3 µs faults reached valid low 2.648 µs after entering overdrive for the
-0.60 V bottom and 1.909 µs for the measured 0.83013 V bottom. Without the
+0.60 V bottom and 1.909 µs for the measured 0.83012 V bottom. Without the
 pull-up, the 10 pF pin released to 1.19999 V, asserted below 1 µV on a
 sustained dip to 0.60 V and recovered to 1.19999 V.
 
@@ -174,12 +174,12 @@ stayed below 0.48 mV during both 0.4 V holds, but the step from release to
 Release timing after the two 100 ns returns is unresolved: neither has a
 rising-trip bracket at its own rate, and bounded by the recovery edge the
 pin left valid low 0.931–1.076 µs and 0.889–1.034 µs after the crossing,
-both straddling the 1 µs minimum. On the 12 V/s return the largest step was
-198.020 ns, and the pin was high by 1 ms at or above 1.06 V. The delay
-relative to that return's rising trip remains inconclusive because the
-trip lacks a bracket. All three units completed within the 2,400 s deck
-timeout. The other PVT points remain open.
-[Typical-point record and raw results](../sim/reset-path/records/2026-12-26-bounded-return-tt.md).
+both straddling the 1 µs minimum. The 12 V/s return from 0.4 V is traced with a largest
+step of 198.020 ns, coarser than the 10 ns that section 3 requires, so its
+coverage is outstanding under issue #25 and it counts no pass. The sampled
+trace showed the pin high by 1 ms at or above 1.06 V. All three units
+completed within the 2,400 s deck timeout. The other PVT points remain open.
+[Typical-point record and raw results](../sim/reset-path/records/2026-12-26-shared-crossing-tt.md).
 
 Replay all three variants at this point with a fresh output directory:
 

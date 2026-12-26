@@ -149,9 +149,10 @@ class BenchTests(unittest.TestCase):
         self.assertIsNone(record.fault_score(dict(v, m_vfall=.62), 1.2, "4b60"))
         self.assertIsNone(record.fault_score(dict(v, m_4b60_start=-.2), 1.2, "4b60"))
         v.update(m_4b60_lo=.01, m_4b60_t=start+2e-6, m_rel2_start=.01)
-        self.assertIsNone(record.fault_score(v, 1.2, "4b60"))
-        v["m_4b60_latched_max"] = .20
+        # An assertion without the recovery-start sample is not yet a latch.
+        self.assertIsNone(record.fault_score({k: x for k, x in v.items() if k != "m_rel2_start"}, 1.2, "4b60"))
         self.assertIs(record.fault_score(v, 1.2, "4b60"), True)
+        self.assertIs(record.fault_score(dict(v, m_4b60_relapse=start+2.5e-6), 1.2, "4b60"), False)
         self.assertIs(record.fault_score(dict(v, m_rel2_start=.21), 1.2, "4b60"), False)
         self.assertIsNone(record.fault_score(dict(v, m_4b60_t=start+3e-6), 1.2, "4b60"))
 
@@ -207,8 +208,8 @@ class BenchTests(unittest.TestCase):
         self.assertIsNone(record.rising_score(edge))
 
     def test_step_latch_is_checked_from_the_first_assertion(self):
-        v = {"m_4c_start": .6, "m_4c_max": 0.0, "m_4c_latched_max": .2, "m_rel4_start": 0.0,
-             "m_4c_hold_step": run.FINE_S, "m_rel4_step": run.SLOW_RETURN_S}
+        v = {"m_4c_start": .6, "m_4c_max": 0.0, "m_4c_t": .1, "m_rel4_start": 0.0,
+             "m_4c_hold_step": run.FINE_S}
         self.assertIs(record.step_score(v), True)
         # A coarse trace cannot claim a hold, but a sampled excursion still counts.
         self.assertIsNone(record.step_score(dict(v, m_4c_hold_step=2e-6)))
@@ -217,9 +218,28 @@ class BenchTests(unittest.TestCase):
         self.assertIs(record.cold_score(cold, 1), True)
         self.assertIsNone(record.cold_score(dict(cold, m_cold1_hold_step=.5e-6), 1))
         self.assertIs(record.cold_score({"m_cold1_max": .3}, 1), False)
-        self.assertIs(record.step_score(dict(v, m_4c_latched_max=.4)), False)
-        del v["m_4c_latched_max"]
+        self.assertIs(record.step_score(dict(v, m_4c_relapse=.1)), False)
+        del v["m_4c_t"]
         self.assertIsNone(record.step_score(v))
+
+    def test_release_events_must_share_one_rising_crossing(self):
+        # No bracket for this edge: each event alone fits some crossing on the
+        # 66.7 ms return, but the 4.167 ms between them fits none.
+        v = {"m_4c_vdd": .4, "m_rel4_start": 0., "m_rel4_end": .6,
+             "m_rel4_t": 53.207875e-3, "m_rel4_high": 57.374542e-3, "m_rel4_step": run.SLOW_RETURN_S}
+        leaving, high, _ = record.release_bounds(v, 1.2, "rel4")
+        self.assertGreater(leaving[1], run.T_REL_MIN_S)
+        self.assertLess(high[0], run.T_REL_MAX_S)
+        self.assertIs(record.release_score(v, 1.2, "rel4"), False)
+        # At the limit the measured step decides: straddling stays open.
+        limit = v["m_rel4_t"] + run.T_REL_MAX_S - run.T_REL_MIN_S
+        for delta, expected in ((0., None), (2 * run.SLOW_RETURN_S + 1e-9, False)):
+            self.assertIs(record.release_score(dict(v, m_rel4_high=limit + delta), 1.2, "rel4"), expected)
+        # Never reaching half-rail is bounded by the end of observation.
+        stuck = {k: x for k, x in v.items() if k != "m_rel4_high"}
+        end = run.dips_wave(1.2).t
+        self.assertIs(record.release_score(dict(stuck, m_rel4_end=-.6, m_rel4_t=end - 1.5e-3),
+                                           1.2, "rel4"), False)
 
     def test_release_below_the_floor_needs_no_trip_bracket(self):
         rise = run.dips_wave(1.2).marks["rise4"][0]
@@ -249,7 +269,8 @@ class BenchTests(unittest.TestCase):
              "m_rel4_t": crossing + 2e-6, "m_rel4_high": crossing + 3e-6}
         self.assertIsNone(record.release_score(v, 1.2, "rel4"))
         self.assertIsNone(record.release_score(dict(v, m_rel4_step=250e-9), 1.2, "rel4"))
-        self.assertIs(record.release_score(dict(v, m_rel4_step=150e-9), 1.2, "rel4"), True)
+        self.assertIsNone(record.release_score(dict(v, m_rel4_step=198e-9), 1.2, "rel4"))
+        self.assertIs(record.release_score(dict(v, m_rel4_step=run.FINE_S), 1.2, "rel4"), True)
 
     def test_no_pull_up_counts_both_states_at_the_deadline(self):
         v = {key: 1.2 for key in ("m_npu", "m_npu_late", "m_npu_recovered", "m_npu_recovered_late")}
@@ -469,7 +490,7 @@ Rsense vsense vdd 100k
                 pin, f"time > {hold + 60.3e-6:.12g} && time < {hold + 60.8e-6:.12g} "
                      f"? v(vdd) : ({pin})"))
             self.assertGreater(late["m_4c_max"], .39)
-            self.assertGreater(late["m_4c_latched_max"], .39)
+            self.assertGreater(late["m_4c_relapse"], hold + 60e-6)
             self.assertIs(record.step_score(late), False)
 
             # On the 0.4 V step: assert, return high, reassert before the deadline.
@@ -478,8 +499,7 @@ Rsense vsense vdd 100k
                 fault_slot,
                 f"time > {fall4 + 5e-6:.12g} && time < {fall4 + 6e-6:.12g} ? v(vdd) :\n"
                 f"+ {fault_slot}")))
-            self.assertLessEqual(relapsed["m_4c_latched_max"], 1.0)
-            self.assertGreater(relapsed["m_4c_latched_max"], .39)
+            self.assertAlmostEqual(relapsed["m_4c_relapse"], fall4 + 5e-6, delta=2 * run.FINE_S)
             self.assertIs(record.step_score(relapsed), False)
 
             # The first midpoint hold (0.95 V) has a singular matrix, between
@@ -506,10 +526,19 @@ Rsense vsense vdd 100k
                 "? v(vdd) : 0) :")
             bounced = simulate(core.replace(pin, chattering))
             self.assertLess(bounced["m_4b60_t"], deadline)
-            self.assertGreater(bounced["m_4b60_latched_max"], .59)
+            self.assertGreater(bounced["m_4b60_relapse"], bounced["m_4b60_t"])
             self.assertLess(bounced["m_rel2_start"], .20)
             self.assertIs(record.fault_score(bounced, u.vdd, "4b60"), False)
             self.assertIs(record.release_score(bounced, u.vdd, "rel2"), False)
+
+            # A fall through valid low that is still above it at the last sample
+            # before the crossing is one assertion, not a relapse.
+            falling = simulate(core.replace(pin, injected.replace(
+                fault_slot, f"time > {entry:.12g} && time < {recover + .2e-6:.12g} ? "
+                            f"v(vdd) * exp(-(time - {entry:.12g}) / 1.3e-6) :\n+ {fault_slot}")))
+            self.assertIn("m_4b60_t", falling)
+            self.assertNotIn("m_4b60_relapse", falling)
+            self.assertIs(record.fault_latch_score(falling, "4b60"), True)
 
             # A slow-settling offset raises the effective threshold on the
             # 10 µs startup. The 12 V/s bracket would accept this early release.
@@ -565,7 +594,8 @@ Rsense vsense vdd 100k
                                     text=True, timeout=180, check=True)
         v = dict(record.parse(result.stdout), m_4c_vdd=.4)
         self.assertTrue(record.resolved(v, "m_4c_hold_step"), v.get("m_4c_hold_step"))
-        self.assertTrue(record.resolved(v, "m_rel4_step", run.SLOW_RETURN_S), v.get("m_rel4_step"))
+        self.assertLessEqual(v["m_rel4_step"], run.SLOW_RETURN_S + 1e-16)
+        self.assertFalse(record.resolved(v, "m_rel4_step"))
         # One million samples leaves room for adaptive steps and catches
         # accidental activation of the 10 ns grid along the whole return.
         self.assertLess(v["points"], 1_000_000)
