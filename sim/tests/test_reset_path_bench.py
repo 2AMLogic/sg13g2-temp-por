@@ -88,6 +88,51 @@ class BenchTests(unittest.TestCase):
                 delay_range = f"{min(delays):.3f} to {max(delays):.3f}"
                 self.assertIn([fault, *counts, delay_range], summary_rows)
 
+    def test_every_unit_has_a_passing_report_entry(self):
+        records = SIM / "reset-path" / "records"
+        passed = set()
+        for report in records.glob("*/*-report.json.gz"):
+            for unit in json.loads(gzip.decompress(report.read_bytes()))["units"]:
+                if unit["status"] == "pass":
+                    passed.add(unit["id"])
+        self.assertEqual(passed, {u.uid for u in run.units()})
+
+        record_id = "2026-12-26-remaining-corners-and-nohys"
+        source = (records / f"{record_id}.md").read_text()
+        coverage = source.partition("## Campaign coverage\n")[2].split("\n## ", 1)[0]
+        rows = coverage.splitlines()
+        for variant in (*run.VARIANTS, "Total"):
+            with self.subTest(variant=variant):
+                grid = {u.uid for u in run.units() if variant == "Total" or u.variant == variant}
+                label = variant if variant == "Total" else f"`{variant}`"
+                row = " | ".join([label, str(len(grid)), "0", str(len(grid)), "0"])
+                self.assertIn(f"| {row} |", rows)
+
+    def test_hot_fast_corner_sizing_table_matches_recorded_trips(self):
+        record_id = "2026-12-26-remaining-corners-and-nohys"
+        source = (SIM / "reset-path" / "records" / f"{record_id}.md").read_text()
+        trips = source.split("## Paired trips\n", 1)[1].split("\n## ", 1)[0]
+        sizing = (SIM.parent / "design" / "por_reset-sizing.md").read_text()
+        section = sizing.split("## What the remaining corners show", 1)[1].split("\n## ", 1)[0]
+        table = [line.strip("| ").split(" | ") for line in section.splitlines()
+                 if line.startswith("| `")]
+        self.assertEqual([row[0] for row in table], ["`tt`", "`ff`", "`fs`", "`bcs`", "`wcs`"])
+
+        for row in table:
+            with self.subTest(corner=row[0]):
+                line = next(line for line in trips.splitlines()
+                            if line.startswith(f"| full_{row[0].strip('`')}_125_120 "))
+                cells = line.strip("| ").split(" | ")
+                self.assertEqual(row[1:4], cells[2:5])
+                rising = float(cells[2])
+                self.assertEqual(row[4], "yes" if record.RISE_MIN <= rising <= record.RISE_MAX else "no")
+                if cells[3] == "n/a":
+                    self.assertEqual(row[5], "n/a")
+                else:
+                    difference = float(cells[4]) * 1e-3
+                    self.assertEqual(row[5], "yes" if record.HYS_MIN <= difference <= record.HYS_MAX
+                                     else "no")
+
     def test_committed_testbenches_match_generator(self):
         for name, text in run.generated().items():
             self.assertEqual((run.BENCH / name).read_text(), text,
