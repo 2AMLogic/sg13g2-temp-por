@@ -97,6 +97,11 @@ class BenchTests(unittest.TestCase):
         text = "m_ptat              =  6.0e-01 from= 1e-4 to= 2e-4\nt_active = 1.0e-5\n"
         self.assertEqual(record.parse(text), {"ptat": 0.6, "t_active": 1e-5})
 
+    def test_parse_last_line_wins_for_a_plain_and_a_prefixed_name(self):
+        text = "m_ptat = 6.0e-01 from= 1e-4 to= 2e-4\nptat = 5.0e-01 at= 1e-6\nm_ptat = 4.0e-01\n"
+        self.assertEqual(record.parse(text), {"ptat": 0.4})
+        self.assertEqual(record.parse("ptat = 5.0e-01\nm_ptat = 4.0e-01\n"), {"ptat": 0.4})
+
     def test_aborted_run_is_not_a_result(self):
         u = next(u for u in run.units() if u.wave == "fast10us")
         end = run.stop_time(u.wave, u.vdd)
