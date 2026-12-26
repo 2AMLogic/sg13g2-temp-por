@@ -296,8 +296,11 @@ def retry(out: Path) -> int:
     def text(directory: Path, u: Unit) -> str:
         return find_stdout(directory, u).decode("utf-8", errors="replace")
 
-    pending = {u.uid: u for u in units()
-               if find_stdout(out, u) and not completed(text(out, u), u)}
+    pending = {}
+    for u in units():
+        stdout = text(out, u)
+        if stdout and not completed(stdout, u):
+            pending[u.uid] = u
     for attempt in range(1, len(SOLVERS)):
         if not pending:
             break
