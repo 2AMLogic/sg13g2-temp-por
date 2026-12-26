@@ -20,6 +20,7 @@ sim/harness/corners.py.
 from __future__ import annotations
 
 import argparse
+import errno
 import hashlib
 import json
 import math
@@ -664,30 +665,39 @@ def submit(out: Path, pattern: str, backend: str = "batch", units_per_job: int |
         print(f"No reset-path units match {pattern!r}", file=sys.stderr)
         return 2
     jobs = []
+    fresh_groups = []
     for group, members in groups.items():
         directory = out / group
-        if units_per_job is None and directory.exists():
-            raise SystemExit(f"{directory} already exists: use a fresh output directory")
         if size is None or (units_per_job is None and len(members) <= size):
             jobs.append((directory, group, members))
             continue
-        # Slices are numbered past those of an earlier invocation, so a refused
-        # slice is retried beside its own diagnostic and nothing is overwritten.
-        existing = slice_dirs(directory) if units_per_job is not None else []
-        start = int(existing[-1].name) + 1 if existing else 0
+        if units_per_job is None:
+            # Automatic slicing retains the default submit's fresh-group guarantee.
+            fresh_groups.append(directory)
+            start = 0
+        else:
+            # Explicit slices append beside prior attempts and their diagnostics.
+            existing = slice_dirs(directory)
+            start = int(existing[-1].name) + 1 if existing else 0
         for i, part in enumerate(slices(members, size), start):
             jobs.append((directory / f"{i:02d}", f"{group}/{i:02d}", part))
     # Reports and unit directories belong to one invocation. Refuse reuse even
     # when an earlier attempt crashed before writing a report.
     reserved = []
     try:
-        for directory, _, _ in jobs:
+        for directory in fresh_groups + [directory for directory, _, _ in jobs]:
             directory.mkdir(parents=True, exist_ok=False)
             reserved.append(directory)
-    except FileExistsError as exc:
-        for directory in reserved:
-            directory.rmdir()
-        raise SystemExit(f"{exc.filename} already exists: use a fresh output directory") from exc
+    except OSError as exc:
+        for directory in reversed(reserved):
+            try:
+                directory.rmdir()
+            except OSError as cleanup:
+                if cleanup.errno != errno.ENOTEMPTY:  # a concurrent submit added a slice
+                    raise
+        if isinstance(exc, FileExistsError):
+            raise SystemExit(f"{exc.filename} already exists: use a fresh output directory") from exc
+        raise
 
     def launch(directory: Path, label: str, members: list[Unit]):
         request = write_campaign(directory, members)

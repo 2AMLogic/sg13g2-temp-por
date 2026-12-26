@@ -750,6 +750,19 @@ Rsense vsense vdd 100k
                 self.assertIn("local-parallel", launch.call_args.args[0])
                 self.assertTrue((out / "full" / "request.json").is_file())
 
+    def test_default_submit_releases_fresh_groups_when_a_later_group_exists(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(subprocess, "Popen") as launch:
+            out = Path(tmp)
+            existing = out / "nohys"
+            existing.mkdir()
+            report = existing / "report.json"
+            report.write_text("{}")
+            with self.assertRaisesRegex(SystemExit, "already exists"):
+                run.main(["submit", tmp])
+            self.assertEqual(list(out.iterdir()), [existing])
+            self.assertEqual(report.read_text(), "{}")
+            launch.assert_not_called()
+
     def test_submit_rejects_missing_option_values_and_empty_selection(self):
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp) / "campaign"
@@ -761,7 +774,7 @@ Rsense vsense vdd 100k
             ):
                 with self.subTest(args=args):
                     result = subprocess.run([sys.executable, run.__file__, "submit", str(out), *args],
-                                            text=True, capture_output=True, timeout=10)
+                                            text=True, capture_output=True, timeout=10, env={**os.environ, "PATH": ""})
                     self.assertEqual(result.returncode, 2)
                     self.assertIn(diagnostic, result.stderr)
                     self.assertFalse(out.exists())
