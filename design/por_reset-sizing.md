@@ -226,8 +226,27 @@ corner, with the decks before the retry ladder.
 - **Solver.** At −40 °C ngspice now and then stops with "Timestep too
   small" at `xdut.vsense` on a crossing of the comparator; it cost two units
   their deck and three their bisected rising trip. The decks now retry an
-  aborted analysis on a tolerance ladder (`run.RECOVERY`). Verification of
-  those retries across the grid is tracked in #25.
+  aborted analysis on a tolerance ladder (`run.RECOVERY`).
+
+`sim/reset-path/records/2026-12-26-retry-ladder-rerun-and-res-wcs.md`: those
+five units re-run with the ladder, and the `res_wcs` corner (14 units).
+
+- **The ladder recovers the crossings.** `full_ss_m40_108` aborted five
+  analyses and recovered all five at `reltol=1.2e-3`; both `sf` units
+  aborted one and recovered it; `full_res_bcs_m40_120` aborted six that
+  only `method=gear` completed. All four now carry a bisected rising trip,
+  0.98281 to 0.98828 V, and their other measurements match the first fleet
+  record where it had them. In `full_ss_m40_132` no rung completed the
+  1.30 V endpoint: its rising trip stays unmeasured.
+- **Resistor and capacitor skew swings the filter the other way.** In
+  `res_wcs` (τ +21 %) the 1 µs dip is held in all nine units (margin
+  +0.29 V) where `res_bcs` (τ −17 %) asserted in all nine. The same slower
+  filter misses the assertion side: at 0.60 V six of nine units never
+  assert inside the 3 µs fault and three assert at 2.90 to 2.95 µs; at
+  trip − 50 mV they assert in 2.0 to 2.5 µs (within), and the step to
+  0.4 V takes 4.1 to 6.7 µs (all outside). The paired hysteresis narrows
+  to 54 mV at 125 °C, still inside 50 to 150 mV, with the rising trip at
+  0.9459 V.
 
 ## What the first record shows (2026-12-26)
 
