@@ -373,12 +373,28 @@ at −40 °C, 2.29 to 3.20 µs at 27 °C, 2.94 to 3.85 µs in `tt` at −40 °C 
 2.14 to 3.05 µs at 125 °C: within both 4d limits. In `ff` and `fs` at 125 °C
 it leaves on time and stays released, but reaches half-rail with VDD at
 0.910 V and 0.874 V, below the 0.92 V floor: outside, as in `bcs`, the same
-low trip that puts these units outside row 2. The 10 ns return is now
-measured at 15 of the 99 `full` units. Measurements before the return again
-differ slightly: `full_tt_125_120` loses its verdict on the 3 µs fault at
-trip − 50 mV (the falling decision moved 52 µV and the fault bottom now sits
-22 nV above the recomputed overdrive threshold), and the other seven keep
-every verdict.
+low trip that puts these units outside row 2. With that record the
+10 ns return is measured at 15 of the 99 `full` units. Measurements before
+the return again differ slightly: `full_tt_125_120` loses its verdict on the
+3 µs fault at trip − 50 mV (the falling decision moved 52 µV and the fault
+bottom now sits 22 nV above the recomputed overdrive threshold), and the
+other seven keep every verdict.
+
+**The same return in the HBT corners**
+([record](../sim/reset-path/records/2026-12-26-return-hbt-bcs-wcs.md)). Eight
+of the 18 HBT units, `hbt_bcs` at 27 and 125 °C at every supply and at −40 °C
+and 1.32 V and `hbt_wcs` at −40 °C and 1.08 V, in a 1644 s job on a
+`c7i.4xlarge`: largest step 9.901 ns, brackets of about 10.7 µV, and the
+return within both 4d limits in all eight (the pin leaves valid low 1.85 to
+2.94 µs after the crossing). As a netlist without a bipolar device predicts,
+each return at 1.20 V equals the TT return at the same temperature, and
+`full_hbt_bcs_125_120` loses the same 4b verdict as `full_tt_125_120`; the
+other seven keep every verdict. That job is the only one of eleven slices the
+fleet admitted; the other 76 `full` units were refused `batch_no_capacity`,
+stay unmeasured on these decks and are listed in the record with their
+diagnostics. The 10 ns return is measured at 23 of the 99 `full` units; the
+controls apart from `nocap` at TT, 27 °C and 1.20 V have not been run on
+these decks (`nohys` has no dip bench and measures no return).
 
 ## What the first record shows (2026-12-26)
 
