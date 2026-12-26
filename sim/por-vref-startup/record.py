@@ -149,15 +149,16 @@ class Campaign:
                     values = {}  # Only schematic-model results enter the grid tables.
             self.results.setdefault((variant, kind), {})[(corner.name, temp, vdd)] = values
 
-    def verify_decks(self) -> None:
-        """Bind solver, model and sample-time descriptions to the reported deck hashes."""
+    def verify_decks(self, netlist: str) -> None:
+        """Bind solver, model and sample-time descriptions to the reported deck hashes,
+        regenerating every deck from ``netlist``, the export as this record read it."""
         grid = {uid: params for uid, *params in run.units()}
         for attempt, report in self.runs:
             for entry in report["units"]:
                 uid = entry["id"]
                 if uid not in grid:
                     raise SystemExit(f"incompatible campaign: unknown unit {uid}")
-                expected = run.deck(*grid[uid], attempt)
+                expected = run.deck(*grid[uid], attempt, netlist)
                 if entry.get("deck_sha256") != hashlib.sha256(expected.encode()).hexdigest():
                     raise SystemExit(f"incompatible campaign: deck hash for {uid} at attempt "
                                      f"{attempt} does not match this generator")
@@ -594,11 +595,12 @@ def model_variant_lines(campaign: Campaign) -> list[str]:
 
 def markdown(campaign: Campaign, record_id: str,
              previous: tuple[str, Campaign] | None = None) -> str:
-    campaign.verify_decks()
+    raw = run.NETLIST.read_bytes()
+    campaign.verify_decks(run.netlist_text(raw))
     report, results, unfinished = campaign.report, campaign.results, campaign.unfinished
     dc = results[("full", "dc")]
     out = [f"# Record {record_id}: por_vref startup and DC characterization", ""]
-    netlist_sha = hashlib.sha256(run.NETLIST.read_bytes()).hexdigest()
+    netlist_sha = hashlib.sha256(raw).hexdigest()
     total = sum(len(units) for units in results.values())
     ran = len(campaign.measured)
     if ran < total:

@@ -44,6 +44,95 @@ class BenchTests(unittest.TestCase):
             self.assertEqual((run.BENCH / name).read_text(), text,
                              f"{name} is stale: run.py generate")
 
+    def test_generate_reads_the_export_once(self):
+        expected = run.generated()
+        with tempfile.TemporaryDirectory() as tmp:
+            export = Path(tmp) / "por_vref.spice"
+            export.write_bytes(run.NETLIST.read_bytes())
+            counted = mock.Mock(wraps=export)
+            with mock.patch.object(run, "NETLIST", counted), \
+                    mock.patch.object(run, "BENCH", Path(tmp) / "testbench"):
+                self.assertEqual(run.main(["generate"]), 0)
+                counted.read_text.assert_called_once()
+            for name, text in expected.items():
+                self.assertEqual((Path(tmp) / "testbench" / name).read_text(), text)
+
+    def test_request_renders_every_deck_from_one_read_of_the_export(self):
+        device = b"RLATER na vref 1e9\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            export = Path(tmp) / "por_vref.spice"
+            export.write_bytes(run.NETLIST.read_bytes())
+            counted = mock.Mock(wraps=export)
+            with mock.patch.object(run, "NETLIST", counted):
+                request = run.write_campaign(Path(tmp) / "first")
+                counted.read_text.assert_called_once()
+                counted.read_bytes.assert_not_called()
+                later_raw = export.read_bytes().replace(b".ends", device + b".ends")
+                export.write_bytes(later_raw)
+                later = run.write_campaign(Path(tmp) / "second")
+                self.assertEqual(counted.read_text.call_count, 2)
+            decks = []
+            for path in (request, later):
+                spec = json.loads(path.read_text())
+                decks.append([(path.parent / d["deck"]).read_text() for d in spec["decks"]])
+        self.assertEqual(len(decks[0]), 513)
+        self.assertEqual(decks[0], [deck.replace(device.decode(), "") for deck in decks[1]])
+        self.assertTrue(all(device.decode() in deck for deck in decks[1]))
+
+    def test_record_prints_the_hash_of_the_export_it_verified_the_decks_against(self):
+        uid = "full_slow100ms_tt_m40_108"
+        with tempfile.TemporaryDirectory() as tmp:
+            export = Path(tmp) / "por_vref.spice"
+            export.write_bytes(run.NETLIST.read_bytes().replace(
+                b".ends", b"RLATER na vref 1e9\n.ends"))
+            counted = mock.Mock(wraps=export)
+
+            def saved_campaign():
+                report = json.dumps({"units": [unit_entry(uid, "pass")]}).encode()
+                return record.Campaign([(0, report, lambda _: "vref_end = 0.49", lambda _: "")])
+
+            def rendered(campaign):
+                counted.reset_mock()
+                try:
+                    md, error = record.markdown(campaign, "t"), None
+                except SystemExit as failure:
+                    md, error = None, str(failure)
+                counted.read_bytes.assert_called_once()
+                counted.read_text.assert_not_called()
+                return md, error
+
+            sha = f"sha256 `{hashlib.sha256(export.read_bytes()).hexdigest()}`"
+            with mock.patch.object(run, "NETLIST", counted):
+                saved = saved_campaign()
+                md, error = rendered(saved)
+                self.assertIsNone(error)
+                self.assertIn(sha, md)
+                export.write_bytes(export.read_bytes().replace(b"1e9", b"2e9"))
+                md, error = rendered(saved)
+                self.assertIn(f"incompatible campaign: deck hash for {uid} at attempt 0 "
+                              "does not match this generator", error)
+                self.assertIsNone(md)
+                md, error = rendered(saved_campaign())
+                self.assertIsNone(error)
+                self.assertIn(f"sha256 `{hashlib.sha256(export.read_bytes()).hexdigest()}`", md)
+                self.assertNotIn(sha, md)
+
+    def test_captured_decks_keep_the_decoding_and_line_ends_of_read_text(self):
+        raw = run.NETLIST.read_text().replace("\n", "\r\n").replace(
+            ".ends", "RLATER vdd vref 1e9 $ café\r\n.ends").encode()
+        corner = next(iter(run.resolve_corners([run.CORNER_SET])))
+        with tempfile.TemporaryDirectory() as tmp:
+            export = Path(tmp) / "por_vref.spice"
+            export.write_bytes(raw)
+            self.assertEqual(run.netlist_text(raw), export.read_text())
+            with mock.patch.object(run, "NETLIST", export):
+                read_per_deck = run.deck("full", "slow100ms", corner, 27, 1.2)
+            captured = run.deck("full", "slow100ms", corner, 27, 1.2,
+                                netlist=run.netlist_text(export.read_bytes()))
+        self.assertEqual(captured, read_per_deck)
+        self.assertIn("RLATER vdd vref 1e9 $ café\n", captured)
+        self.assertNotIn("\r", captured)
+
     def test_parse_reads_meas_and_print_lines(self):
         text = ("vref_end            =  4.9e-01\nvref_peak           =  8.0e-01 at=  1.0e-06\n"
                 "vdd_out_max = 9.2e-01\nError: measure t_active when(WHEN) : out of interval\n")
