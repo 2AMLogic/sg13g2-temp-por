@@ -276,7 +276,7 @@ and `wcs` and all 33 `nohys` controls, which completes the 165-unit grid:
 every unit now has a verified result in a committed record. Every number
 below is from that record. Its decks predate issue #53's change: the 12 V/s
 return from 0.4 V is traced at 198 ns and counts no 4d pass, so that
-coverage stays open at every point but TT, 27 °C and 1.20 V and the six
+coverage stays open at every point but TT, 27 °C and 1.20 V and the 14
 units at the end of this section.
 
 - **The HBT corners are the TT corner.** `hbt_bcs` and `hbt_wcs` reproduce
@@ -363,6 +363,22 @@ Measurements before the return differ from the earlier record. In `bcs` at
 (within 4c, 2.859 µs) and that fault's return (leaves at 0.820 to 0.965 µs,
 outside 4d). The other five units move slightly and keep every verdict; the
 record lists the differences.
+
+**The same return in `ff`, `fs` and `tt` at 1.20 V**
+([record](../sim/reset-path/records/2026-12-26-fine-return-ff-fs-tt.md)).
+Eight more units on the same decks, 1876 s for the job: largest step 9.901 ns,
+brackets of about 10.7 µV. The pin leaves valid low 1.37 to 2.28 µs after the
+crossing in `ff` at −40 °C, 2.00 to 2.91 µs at 27 °C, 1.66 to 2.57 µs in `fs`
+at −40 °C, 2.29 to 3.20 µs at 27 °C, 2.94 to 3.85 µs in `tt` at −40 °C and
+2.14 to 3.05 µs at 125 °C: within both 4d limits. In `ff` and `fs` at 125 °C
+it leaves on time and stays released, but reaches half-rail with VDD at
+0.910 V and 0.874 V, below the 0.92 V floor: outside, as in `bcs`, the same
+low trip that puts these units outside row 2. The 10 ns return is now
+measured at 15 of the 99 `full` units. Measurements before the return again
+differ slightly: `full_tt_125_120` loses its verdict on the 3 µs fault at
+trip − 50 mV (the falling decision moved 52 µV and the fault bottom now sits
+22 nV above the recomputed overdrive threshold), and the other seven keep
+every verdict.
 
 ## What the first record shows (2026-12-26)
 
