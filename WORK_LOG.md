@@ -10,7 +10,27 @@ _None yet._
 
 ## Entries
 
+### 2026-12-26
+
+- **PR #39**: design: characterize the first-cut POR reset path with an ideal reference (#25)
+- **PR #49**: sim(por-vref): read a failed attempt's stderr once for its diagnostic and the selected result (#46)
+- **Issue #46** (closed): Reuse the captured stderr for selected POR reference failures
+- **PR #48**: refactor(sim): build the POR supply catalogue once per command (#44)
+- **Issue #44** (closed): Build the POR supply waveform catalogue once per command
+- **PR #47**: sim(por-vref): resolve the ten open discharged-start points with backward Euler, continue an archived campaign (#24)
+- **Issue #24** (closed): Design a first-cut sub-1 V npn13G2 reference and test its startup from a discharged supply
+- **PR #43**: fix(sim): read each temp-core stdout once when selecting retries (#42)
+- **Issue #42** (closed): Read each temp-core stdout once when selecting retries
+- **PR #41**: sim(por-vref): retry aborted units at the next solver setting, sample the junctions at ramp end (#24)
+- **PR #37**: sim(por-vref): record the PVT campaign from the batch fleet, add --capacity (#24)
+
 ### 2026-12-25
+
+- **PR #35**: sim(por-vref): read only units that passed, add attach and the -40 C table (#24)
+- **Issue #23** (closed): Generate the spec section 3 supply ramps and dips and grade them with checks P1 to P4
+- **PR #33**: feat(sim): generate the spec section 3 ramps and dips and grade them with P1-P4
+- **Issue #26** (closed): Design a first-cut offset-cancelled PTAT/CTAT core on the pnpMPA junction pair
+- **PR #32**: design: first-cut offset-cancelled PTAT/CTAT core with partial tt record (#26)
 
 - **PR #30**: Add first-cut npn13G2 sub-1 V reference and startup benches (PVT grid still pending)
 - **PR #19**: feat(sim): register the spec §4 nine-corner set; add DR-0002
