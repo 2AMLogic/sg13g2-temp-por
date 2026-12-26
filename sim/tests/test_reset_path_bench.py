@@ -38,6 +38,35 @@ else:
 
 
 class BenchTests(unittest.TestCase):
+    def test_campaign_coverage_matches_archived_reports(self):
+        records = SIM / "reset-path" / "records"
+        retry = "2026-12-26-retry-ladder-rerun-and-res-wcs"
+
+        def passed_units(record_id):
+            return {
+                unit["id"]
+                for report in (records / record_id).glob("*-report.json.gz")
+                for unit in json.loads(gzip.decompress(report.read_bytes()))["units"]
+                if unit["status"] == "pass"
+            }
+
+        fleet = passed_units("2026-12-26-first-fleet-slices") | passed_units(retry)
+        all_results = fleet | passed_units("2026-12-26-shared-crossing-tt")
+        self.assertEqual(all_results - fleet, {"full_tt_27_120", "nohys_tt_27_120"})
+
+        units = run.units()
+        source = (records / f"{retry}.md").read_text()
+        coverage = source.partition("## Campaign coverage\n")[2].split("\n## ", 1)[0]
+        rows = coverage.splitlines()
+        for variant in (*run.VARIANTS, "Total"):
+            with self.subTest(variant=variant):
+                grid = {u.uid for u in units if variant == "Total" or u.variant == variant}
+                label = variant if variant == "Total" else f"`{variant}`"
+                counts = (len(grid & fleet), len(grid - fleet),
+                          len(grid & all_results), len(grid - all_results))
+                row = " | ".join([label, *(str(count) for count in counts)])
+                self.assertIn(f"| {row} |", rows)
+
     def test_res_wcs_sizing_summary_matches_recorded_faults(self):
         record_id = "2026-12-26-retry-ladder-rerun-and-res-wcs"
         source = (SIM / "reset-path" / "records" / f"{record_id}.md").read_text()

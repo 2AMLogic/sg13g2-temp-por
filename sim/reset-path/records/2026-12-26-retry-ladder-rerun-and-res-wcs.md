@@ -2,7 +2,14 @@
 
 > **PARTIAL RECORD: 14 of 165 units have results.**
 
-Decks with the retry ladder (`run.RECOVERY`). Two fleet jobs, collected again by job id after the worktree that first collected them was removed with the merge of PR #54: `full/00` re-runs the five units that stopped with "Timestep too small" in `2026-12-26-first-fleet-slices` (`ss`, `sf` and `res_bcs` at −40 °C), and `full/04` is the `res_wcs` corner. Four of the five re-runs recovered every aborted analysis and now carry a bisected rising trip; in `full_ss_m40_132` no rung completed the 1.30 V search endpoint. The other 151 units of the 165 are not in this record: 96 have no verified result anywhere (the 63 `full` units at the `tt`, `ff`, `fs`, `hbt_bcs`, `hbt_wcs`, `bcs` and `wcs` corners, and the 33 `nohys` controls), because the fleet refused every other launch of the campaign (`batch_no_capacity`: the shared vCPU budget was held by launch reservations up to 40 h old), and the other 55 are in `2026-12-26-first-fleet-slices` with the decks before the ladder. Supersedes the five re-run units' rows there; its other units are unchanged.
+Two fleet jobs used decks with the retry ladder (`run.RECOVERY`). Both were
+collected again by job ID after the original worktree was removed with the
+merge of PR #54. Job `full/00` supersedes five units from the
+[first fleet record](2026-12-26-first-fleet-slices.md) that stopped with
+"Timestep too small" (`ss`, `sf` and `res_bcs` at −40 °C). Four recovered
+every aborted analysis and now have a bisected rising trip. In
+`full_ss_m40_132` no rung completed the 1.30 V search endpoint. Job
+`full/04` records the nine units at the `res_wcs` corner.
 
 Characterization against proposed spec rows 2–4. Schematic devices, ideal reference, no mismatch or layout parasitics.
 
@@ -13,6 +20,25 @@ Characterization against proposed spec rows 2–4. Schematic devices, ideal refe
 - ngspice via `klt sim`: full (batch)
 - Job `full/00`: klt-sim-a97380fb791d, m6i.4xlarge, pool of 8, 203 s.
 - Job `full/04`: klt-sim-f5eafa65cb2f, m6i.4xlarge, pool of 8, 365 s.
+
+## Campaign coverage
+
+The fleet columns count distinct units across the first fleet record and this
+record. The [local TT record](2026-12-26-shared-crossing-tt.md) adds verified
+results for `full_tt_27_120` and `nohys_tt_27_120`. Its `nocap_tt_27_120`
+also has a fleet result.
+
+| Variant | Verified fleet results | Without a fleet result | Verified results across all three records | Without a verified result |
+|---|---:|---:|---:|---:|
+| `full` | 36 | 63 | 37 | 62 |
+| `nocap` | 33 | 0 | 33 | 0 |
+| `nohys` | 0 | 33 | 1 | 32 |
+| Total | 69 | 96 | 71 | 94 |
+
+The 62 outstanding `full` units are the other eight `tt` points and all nine
+points at each of the `ff`, `fs`, `hbt_bcs`, `hbt_wcs`, `bcs` and `wcs`
+corners. The fleet refused the remaining launches with `batch_no_capacity`
+while launch reservations up to 40 h old held the shared vCPU budget.
 
 ## Measurement criteria
 
