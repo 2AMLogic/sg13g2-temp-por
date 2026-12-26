@@ -29,12 +29,13 @@ a design so far are `por-vref-startup/records/`, `temp-core/records/` and
 `reset-path/records/`. Scratch workspaces (`<slug>/_build/`,
 `<slug>/_selftest/`) are git-ignored and never evidence.
 
-For reset-path batch submissions, each job reserves 120 s for startup and
-allows 1500 s per wave of up to eight decks. The sim fleet's 3600 s ceiling
-fits two waves, or 16 decks. `submit` splits larger groups automatically.
+Each reset-path batch job reserves 120 s for startup and allows 3300 s per
+deck. The 3600 s fleet ceiling fits one wave of up to eight decks in parallel
+(3420 s including startup). `submit` splits larger groups automatically.
 `--units-per-job N` can request smaller slices, and `KLT_BATCH_MAX_JOB_SECONDS`
-can lower the time budget. The archived `klt` reports also give a conservative
-serial bound that adds all deck timeouts together.
+can lower the time budget. Below 3420 s, batch submission refuses the job.
+The archived `klt` reports also give a conservative serial bound that adds
+all deck timeouts together.
 
 When recording a partial reset-path campaign, pass a nonblank
 `--subset-reason` to `sim/reset-path/run.py record`. This includes a campaign
@@ -42,11 +43,14 @@ with a fleet refusal and no completed units. Use the output directory of the
 local or batch run so the recorder can find its reports or refusal logs.
 
 The reset-path dip decks use ngspice's XSPICE `triangle` model to schedule
-10 ns steps or finer across 100 ns edges and their holds. On the 12 V/s
-return from 0.4 V, the limit is 200 ns through 100 ns after the return ends.
-That is about one eighth of the nominal 1.52 µs deglitch discharge time
-constant. The record gives the largest measured step for the falling edge
-and hold and for the return separately. The return step bounds the timing
+10 ns steps or finer across 100 ns edges and their holds, and across the
+whole 12 V/s return from 0.4 V to 100 ns after it ends, the section 3 dip
+window. That return is about 6.7 million points per unit and runs for about
+40 minutes on a dispatch worker, so the deck timeout is 3300 s. The return's
+crossing has its own trip bracket: the deck replays the dips through the
+0.4 V hold and then rises at 12 V/s to a search level, through sixteen
+halvings (10.7 µV, 0.9 µs at 12 V/s); the other searches keep eight. The
+record gives the largest measured step for each window. It bounds the timing
 uncertainty of observed crossings and can miss excursions shorter than a
 sample interval.
 

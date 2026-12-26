@@ -56,6 +56,9 @@ T_REF_RISE_S = 1e-6         # ... in 1 us, and then stays
 # Written-down criteria of the benches (spec rows 2 to 4, all proposed).
 BISECT_LO_V, BISECT_HI_V = 0.60, 1.30   # 8 halvings -> 2.7 mV, finer than the 5 mV resolution
 BISECT_ITERS = 8
+#: The 12 V/s return needs a bracket narrow enough to resolve the 1 µs release
+#: floor: 16 halvings -> 10.7 µV, 0.9 µs at that rate.
+REL4_BISECT_ITERS = 16
 T_REL_MIN_S = 1e-6          # row 4d: earliest a latched pin may leave valid low
 T_REL_MAX_S = 1e-3          # row 4d: a hold level releases within this
 QS_RATE = 12.0              # V/s: quasi-static ramp and sweep (section 3)
@@ -65,7 +68,7 @@ HOLD_S = 2e-3               # hold after a ramp or a recovery (section 3)
 PAUSE_S = 100e-6            # 4c pause / hold at 0.4 V
 EDGE_S = 100e-9             # dip edges, 10-90 %
 WORKERS = 8                 # ngspice processes per fleet instance (one per physical core)
-UNIT_TIMEOUT_S = 1500       # per deck; a typical unit takes about four minutes
+UNIT_TIMEOUT_S = 3300       # the full TT deck with the 10 ns return took 2570 s
 FLEET_JOB_CEILING_S = 3600  # max_job_seconds in the archived sim fleet reports
 JOB_OVERHEAD_S = 120        # klt's per-job startup allowance
 POLL_S = 5                  # how often a capped submit checks its batch jobs
@@ -90,9 +93,9 @@ VALID_LOW_V = 0.20          # 4c: RST_N <= 0.20 V
 OVERDRIVE_V = 0.05          # 4b: bottom at the falling trip - 50 mV
 DEADLINE_S = 3e-6           # 4b
 AFTER_REJECT_S = 10e-6      # 4a: stay high for 10 us after recovery
-FINE_S = 10e-9              # time step for 100 ns edges and adjacent holds
-SLOW_RETURN_S = 200e-9      # about 1/8 of the nominal 1.52 us RF || RPD, CF time constant
+FINE_S = 10e-9              # time step for 100 ns edges, adjacent holds and the 12 V/s return
 DIP_MAX_STEP_S = 2e-6       # ordinary ngspice tmax on the dip transient
+REL4_SEARCH_STEP_S = 20e-6  # the 12 V/s bracket search replays the dips without the fine clock
 PAD_S = 100e-9              # dip window: 100 ns before the fall, 100 ns after the return
 NPU_HOLD_S = T_REL_MAX_S + 20e-6    # no-pull-up bench: past the release deadline
 
@@ -230,6 +233,8 @@ def dip_clock(vc: float) -> list[str]:
 
     A compact gate waveform selects the clock only on the dip transient.
     Driving an isolated resistor leaves the DUT and its supply untouched.
+    The fourth window runs through 100 ns after the 12 V/s return ends: the
+    fine step is not relaxed on that return.
     """
     points = [(0., 0.)]
     windows = dip_windows(vc)
@@ -237,17 +242,13 @@ def dip_clock(vc: float) -> list[str]:
         start, stop = windows[f"dip{i}"]
         points += [(start - 2 * FINE_S, 0.), (start - FINE_S, 1.),
                    (stop + FINE_S, 1.), (stop + 2 * FINE_S, 0.)]
-    start, resume = windows["4c_hold"]
-    _, stop = windows["rel4"]
-    # Keep the clock fine across the falling edge and hold, then switch
-    # directly to the slower clock across the smooth return.
+    start, stop = windows["4c_hold"][0], windows["rel4"][1]
     points += [(start - 2 * FINE_S, 0.), (start - FINE_S, 1.),
-               (resume + FINE_S, 1.), (resume + 2 * FINE_S, 2.),
-               (stop + SLOW_RETURN_S, 2.), (stop + 2 * SLOW_RETURN_S, 0.)]
+               (stop + FINE_S, 1.), (stop + 2 * FINE_S, 0.)]
     return [pwl("windows", points), "Bclock_en clock_en 0 V = v(d)*v(windows)",
             "Aclock clock_en tick dip_clock", "Rtick tick 0 1k",
-            f".model dip_clock triangle(cntl_array=[0 1 2] "
-            f"freq_array=[1 {_f(1.01 / FINE_S)} {_f(1.01 / SLOW_RETURN_S)}])"]
+            f".model dip_clock triangle(cntl_array=[0 1] "
+            f"freq_array=[1 {_f(1.01 / FINE_S)}])"]
 
 
 def dut_netlist(variant: str, text: str) -> list[str]:
@@ -270,19 +271,27 @@ def dut_netlist(variant: str, text: str) -> list[str]:
 def sources(vc: float) -> list[str]:
     """Select a supply waveform or clamp a search ramp at the hold level."""
     dips = dips_wave(vc)
+    resume = dips.marks["rise4"][0]
     return ["* waveform gains (altered between transients)",
             "Vh h 0 0", "Vl l 0 1", "Vd d 0 0", "Vb b 0 0", "Vc1 c1 0 0", "Vc2 c2 0 0", "Vn n 0 0",
+            "Vl4 l4 0 0", "Vs s 0 1",
             f"Vrate search_rate 0 {QS_RATE}", "Vpause search_pause 0 0",
-            f"Bsearch search 0 V = min(v(h), v(search_rate) * (time - "
+            f"Bsearch search 0 V = v(s) * min(v(h), v(search_rate) * (time - "
             f"min(max(time - {VALID_V}/v(search_rate), 0), v(search_pause))))",
+            "* the 12 V/s return's own bracket search, which replaces the plain ramp "
+            "search (vs = 0): the dips through the 0.4 V hold (the fault bottom still "
+            "arrives through v(b)*v(pgate)), then a 12 V/s rise from 0.4 V to the level",
+            "Bsearch4 search4 0 V = v(l4) * (v(pdip4) + min(max(v(h) - "
+            f"{VALID_V}, 0), v(search_rate) * max(time - {_f(resume)}, 0)))",
             "Vrl rl 0 100k",
             pwl("ptri", trips_wave(vc).points),
             pwl("pdip", dips.points),
+            pwl("pdip4", [p for p in dips.points if p[0] <= resume]),
             pwl("pgate", gate_wave(dips.marks).points),
             pwl("pcold1", cold_wave(vc, RATE_100US).points),
             pwl("pcold2", cold_wave(vc, RATE_FAST).points),
             pwl("pnpu", npu_wave(vc).points),
-            "Bv vddx 0 V = v(search) + v(l)*v(ptri) + v(d)*v(pdip) + v(b)*v(pgate) "
+            "Bv vddx 0 V = v(search) + v(search4) + v(l)*v(ptri) + v(d)*v(pdip) + v(b)*v(pgate) "
             "+ v(c1)*v(pcold1) + v(c2)*v(pcold2) + v(n)*v(pnpu)",
             "Vsense vdd vddx 0",
             pwl("vref", [(0.0, 0.0)] + ([(T_REF_S, 0.0)] if T_REF_S else [])
@@ -328,8 +337,13 @@ def transient(step: str, stop: float) -> list[str]:
                      FRESH), "if const.reached eq 0", "  quit 1", "end"]
 
 
-def rising_search(key: str, rate: float, step: str, pause: float = 0.) -> list[str]:
-    """Bracket release using the applicable ramp and optional 0.4 V pause."""
+def rising_search(key: str, rate: float, step: str, pause: float = 0., start: float = 0.,
+                  base: float = 0., iters: int = BISECT_ITERS) -> list[str]:
+    """Bracket release using the applicable ramp and optional 0.4 V pause.
+
+    The rail leaves `base` at `start`, so it reaches the search level at
+    `start + (level - base) / rate + pause`.
+    """
     # const survives new transient plots. Record each completed endpoint even
     # when the other endpoint fails to bracket or its simulation stops early.
     return dedent(f"""
@@ -340,7 +354,7 @@ def rising_search(key: str, rate: float, step: str, pause: float = 0.) -> list[s
         let hi = {BISECT_HI_V}
         let it = 0
         let bracket = 1
-        while it lt 2 or (it lt {2 + BISECT_ITERS} and bracket)
+        while it lt 2 or (it lt {2 + iters} and bracket)
           if it eq 0
             let level = lo
           else
@@ -350,7 +364,7 @@ def rising_search(key: str, rate: float, step: str, pause: float = 0.) -> list[s
               let level = (hi + lo) / 2
             end
           end
-          let check = level / {rate:g} + {_f(pause + T_REL_MAX_S)}
+          let check = {_f(start)} + (level - {_f(base)}) / {rate:g} + {_f(pause + T_REL_MAX_S)}
           let stop = check + {step}
           alter vh = level
           let reached = 0
@@ -533,6 +547,15 @@ def dips_script(vc: float, with_trips: bool) -> list[str]:
         lines += release_measures(f"rel{i}", b, stop)
         if i == 3:
             lines.append("end")
+    # The 12 V/s return's crossing gets its own bracket: replay this rail
+    # through the 0.4 V hold (the fault bottom above still drives the third
+    # dip) and rise at 12 V/s to a search level, in place of the plain ramp
+    # search. vd = 0 also parks the fine clock, so the search runs at
+    # REL4_SEARCH_STEP_S like the other searches.
+    lines += ["alter vd = 0", "alter vs = 0", "alter vl4 = 1",
+              *rising_search("vrise_rel4", QS_RATE, _f(REL4_SEARCH_STEP_S),
+                             start=m["rise4"][0], base=VALID_V, iters=REL4_BISECT_ITERS),
+              "alter vl4 = 0", "alter vs = 1"]
     return lines
 
 
