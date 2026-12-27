@@ -28,7 +28,6 @@ from pathlib import Path
 
 from .corners import CORNERS, PvtPoint
 from .graders import (
-    VERDICTS,
     Grade,
     Limits,
     Waveform,
@@ -219,7 +218,6 @@ __all__ = [
     "IDEAL_DECK",
     "SCENARIOS",
     "SMOKE_POINT",
-    "VERDICTS",
     "Scenario",
     "SmokeReport",
     "grade_waveform",

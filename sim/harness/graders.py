@@ -60,8 +60,6 @@ from .strict_json import no_duplicate_keys
 LIMITS_FILENAME = "limits.json"
 LIMITS_PATH = SIM_DIR / LIMITS_FILENAME
 
-VERDICTS = ("PASS", "FAIL", "UNRESOLVED", "ERROR")
-
 #: Verdict precedence, lowest first.
 _VERDICT_RANK = {"PASS": 0, "UNRESOLVED": 1, "FAIL": 2, "ERROR": 3}
 
@@ -101,10 +99,6 @@ class Waveform:
                 )
             if any(not math.isfinite(x) for x in y):
                 raise WaveformError(f"signal {name!r} has a non-finite sample")
-
-    @property
-    def n(self) -> int:
-        return len(self.time)
 
     def signal(self, name: str) -> tuple[float, ...]:
         """Signal ``name``, or :class:`WaveformError` when it was not saved."""

@@ -354,7 +354,6 @@ class VerdictLadderTests(unittest.TestCase):
         self.assertEqual(G._verdict([], []), "PASS")
         self.assertEqual(G._verdict([], ["coarse"]), "UNRESOLVED")
         self.assertEqual(G._verdict(["bad"], ["coarse"]), "FAIL")
-        self.assertEqual(G.VERDICTS, ("PASS", "FAIL", "UNRESOLVED", "ERROR"))
 
 
 if __name__ == "__main__":
