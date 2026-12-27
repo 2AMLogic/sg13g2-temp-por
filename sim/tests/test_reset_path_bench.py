@@ -673,8 +673,8 @@ class BenchTests(unittest.TestCase):
 
     def test_sizing_note_counts_the_units_with_the_10_ns_return(self):
         fine = differences.with_fine_return()
-        sizing = (SIM.parent / "design" / "por_reset-sizing.md").read_text()
-        self.assertIn(f"The 10 ns return is measured at {len(fine['full'])} of the 99 `full` units;", sizing)
+        sizing = " ".join((SIM.parent / "design" / "por_reset-sizing.md").read_text().split())
+        self.assertIn(f"The 10 ns return is measured at {len(fine['full'])} of the 99 `full` units.", sizing)
 
     def test_record_lists_the_units_of_a_refused_slice(self):
         out = Path(tempfile.mkdtemp())

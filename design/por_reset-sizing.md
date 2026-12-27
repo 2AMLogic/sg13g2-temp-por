@@ -392,9 +392,24 @@ each return at 1.20 V equals the TT return at the same temperature, and
 other seven keep every verdict. That job is the only one of eleven slices the
 fleet admitted; the other 76 `full` units were refused `batch_no_capacity`,
 stay unmeasured on these decks and are listed in the record with their
-diagnostics. The 10 ns return is measured at 23 of the 99 `full` units; the
-controls apart from `nocap` at TT, 27 °C and 1.20 V have not been run on
-these decks (`nohys` has no dip bench and measures no return).
+diagnostics. With that record the 10 ns return is measured at 23 of the 99
+`full` units.
+
+**The same return in `sf`, `res_bcs` and `wcs` at the other supplies**
+([record](../sim/reset-path/records/2026-12-27-return-sf-res-bcs-wcs.md)).
+Twenty-two more units in three jobs of about 1650 s each on `c7i.4xlarge`:
+`sf` at −40 °C and 1.20 and 1.32 V and at 27 and 125 °C at every supply,
+`res_bcs` at 27 and 125 °C at every supply and at −40 °C and 1.32 V, `wcs`
+at 27 and 125 °C at 1.08 and 1.32 V and at −40 °C and 1.32 V, and `hbt_bcs`
+at −40 °C and 1.08 and 1.20 V. Largest step 9.901 ns, brackets of about
+10.7 µV, and the return within both 4d limits in all 22: the pin leaves
+valid low 1.62 to 3.33 µs after the crossing. `full_wcs_27_132` loses its
+4b verdict at trip − 50 mV the way `full_tt_125_120` did (the falling
+decision moved 110 µV and the fault bottom sits 0.4 nV above the recomputed
+overdrive threshold); the other 21 keep every verdict. The 10 ns return is
+measured at 45 of the 99 `full` units. The controls apart from `nocap` at
+TT, 27 °C and 1.20 V have not been run on these decks (`nohys` has no dip
+bench and measures no return).
 
 ## What the first record shows (2026-12-26)
 
