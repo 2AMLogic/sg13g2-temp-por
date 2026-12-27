@@ -489,7 +489,7 @@ class BenchTests(unittest.TestCase):
                 artifact = directory / "artifacts" / uid
                 artifact.mkdir(parents=True)
                 (artifact / "stdout.bin").write_text(text)
-            self.assertEqual(run.pending_ids(out), {variant_only})
+            self.assertEqual(run.pending_ids(record.Campaign.of_run(out)), {variant_only})
             with mock.patch.object(run.subprocess, "run", return_value=mock.Mock(returncode=0)) as run_:
                 self.assertEqual(run.main(["retry", tmp, "--dry-run"]), 0)
             request = Path(run_.call_args.args[0][2])
@@ -516,6 +516,68 @@ class BenchTests(unittest.TestCase):
                 self.assertEqual(run.main(["retry", tmp, "--dry-run", "--compare", "nostartup"]), 0)
             spec = json.loads(Path(run_.call_args.args[0][2]).read_text())
         self.assertEqual(len(spec["decks"]), 1 + 162)
+
+    def test_retry_selects_from_one_load_of_the_campaign(self):
+        passed, again_failed = "full_slow100ms_tt_m40_108", "full_slow100ms_tt_27_108"
+        variant_only, absent, stuck = ("full_slow100ms_ff_m40_108", "full_slow100ms_ff_m40_120",
+                                       "full_slow100ms_ff_m40_132")
+        reports = [[unit_entry(passed, "pass"), unit_entry(again_failed, "pass"),
+                    unit_entry(variant_only, "error"), unit_entry(absent, "error"),
+                    unit_entry(stuck, "error")],
+                   [unit_entry(variant_only, "error", 1), unit_entry(absent, "error", 1),
+                    unit_entry(stuck, "error", 1)],
+                   [unit_entry(variant_only, "pass", 2), unit_entry(stuck, "error", 2),
+                    unit_entry(again_failed, "error", 2)]]
+        expected = {again_failed, variant_only, stuck}
+        reads: list[str] = []
+
+        def counted(reader):
+            """A ``Path`` reader that notes the directory of each report it reads."""
+            def read(path, *args, **kwargs):
+                if path.name == "report.json":
+                    reads.append(path.parent.name)
+                return reader(path, *args, **kwargs)
+            return read
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            for n, units in enumerate(reports):
+                directory = out if n == 0 else out / f"retry{n}"
+                directory.mkdir(exist_ok=True)
+                (directory / "report.json").write_text(json.dumps({"units": units}))
+            stream = out / "retry2" / "artifacts" / variant_only / "stdout.bin"
+            stream.parent.mkdir(parents=True)
+            stream.write_text("ic1_end = 4.33e-07\n")
+            campaign = record.Campaign.of_run(out)
+            self.assertEqual(set(campaign.unfinished), {absent, stuck})
+            self.assertEqual(run.pending_ids(campaign), expected)
+            compare = run.compare_ids("nostartup:fast10us:-40")
+            with mock.patch.object(run, "campaign_runs", wraps=run.campaign_runs) as listed, \
+                    mock.patch.object(Path, "read_bytes", counted(Path.read_bytes)), \
+                    mock.patch.object(Path, "read_text", counted(Path.read_text)), \
+                    mock.patch.object(run.subprocess, "run",
+                                      return_value=mock.Mock(returncode=0)) as klt:
+                for selection in ([], ["--compare", "nostartup:fast10us:-40"]):
+                    listed.reset_mock()
+                    reads.clear()
+                    self.assertEqual(run.main(["retry", tmp, "--dry-run", *selection]), 0)
+                    listed.assert_called_once()
+                    self.assertEqual(reads, [out.name, "retry1", "retry2"])
+                    request = Path(klt.call_args.args[0][2])
+                    spec = json.loads(request.read_text())
+                    only = expected | (compare if selection else set())
+                    self.assertEqual([d["id"] for d in spec["decks"]],
+                                     [uid for uid, *params in run.units() if uid in only])
+                    deck = (request.parent / spec["decks"][0]["deck"]).read_text()
+                    self.assertIn(".options cshunt=1e-14 maxord=1\n", deck)
+                    self.assertIn("tran 100u 0.2 0 1u uic", deck)
+                    self.assertEqual(request.parent.name, "preview")
+                listed.reset_mock()
+                self.assertEqual(run.main(["retry", tmp]), 0)
+                listed.assert_called_once()
+            spec = json.loads((out / "retry3" / "request.json").read_text())
+        self.assertEqual([d["id"] for d in spec["decks"]],
+                         [uid for uid, *params in run.units() if uid in expected])
 
     def test_later_measurement_keeps_the_first_result_and_reports_the_difference(self):
         first, again, failed = ("full_slow100ms_tt_m40_108", "full_slow100ms_tt_27_108",
@@ -600,10 +662,10 @@ class BenchTests(unittest.TestCase):
             out = Path(tmp) / "campaign"
             self.assertEqual(run.main(["resume", archived_id, str(out)]), 0)
             self.assertEqual(run.campaign_runs(out), [out, out / "retry1", out / "retry2"])
-            self.assertEqual(run.pending_ids(out), set(archived.unfinished) | archived.model_variants)
             with self.assertRaisesRegex(SystemExit, "not empty"):
                 run.main(["resume", archived_id, str(out)])
             resumed = record.Campaign.of_run(out)
+            self.assertEqual(run.pending_ids(resumed), set(archived.unfinished) | archived.model_variants)
             self.assertEqual((out / "resumed-from").read_text(), archived_id + "\n")
         for name in ("results", "attempts", "measured", "unfinished", "failures", "streams", "errors"):
             self.assertEqual(getattr(resumed, name), getattr(archived, name), name)

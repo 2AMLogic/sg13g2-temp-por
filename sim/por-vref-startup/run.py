@@ -42,11 +42,15 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 sys.path.insert(0, str(ROOT / "sim"))
 from harness.corners import FAMILIES, resolve_corners  # noqa: E402
+
+if TYPE_CHECKING:
+    from record import Campaign
 
 NETLIST = ROOT / "design" / "por_vref.spice"
 BENCH = HERE / "testbench"
@@ -307,14 +311,6 @@ def launched_nothing(directory: Path) -> bool:
     return code in NOT_LAUNCHED
 
 
-def unfinished_ids(out: Path) -> list[str]:
-    """Ids of the units of the run in ``out`` that did not pass."""
-    report = json.loads((out / "report.json").read_text())
-    if not report.get("units"):
-        raise SystemExit(f"{out}/report.json contains no unit results")
-    return [unit["id"] for unit in report["units"] if unit.get("status") != "pass"]
-
-
 def campaign_runs(out: Path) -> list[Path]:
     """The campaign directory and its retries, in attempt order."""
     retries = sorted((p for p in out.glob("retry*") if p.is_dir() and p.name.removeprefix("retry").isdigit()),
@@ -352,24 +348,27 @@ def compare_of(args: list[str]) -> tuple[set[str], list[str]]:
     return ids, args
 
 
-def pending_ids(out: Path) -> set[str]:
-    """Ids of the units of the campaign under ``out`` that have no schematic-model
-    result: unfinished at the last attempt, or measured only as a Q3 model variant."""
-    from record import Campaign
-    campaign = Campaign.of_run(out)
-    return set(unfinished_ids(campaign_runs(out)[-1])) | campaign.model_variants
+def pending_ids(campaign: Campaign) -> set[str]:
+    """Ids of the units of ``campaign`` that have no schematic-model result: not
+    passing at the last attempt, or measured only as a Q3 model variant. Read from
+    the last attempt's report, not ``campaign.unfinished``, which keeps the first
+    pass of a unit that failed when run again and the last failure of a unit the
+    last attempt did not run."""
+    last = campaign.runs[-1][1]["units"]
+    return {unit["id"] for unit in last if unit.get("status") != "pass"} | campaign.model_variants
 
 
 def retry(out: Path, extra: list[str], capacity: str = "spot", compare: set[str] = frozenset()) -> int:
     """Rerun at the next setting every unit of the campaign under ``out`` that has
     no schematic-model result, and the units of ``compare``, which have one."""
-    runs = campaign_runs(out)
-    pending = pending_ids(out)
+    from record import Campaign
+    campaign = Campaign.of_run(out)
+    pending = pending_ids(campaign)
     if not pending and not compare:
         print("All units passed. Nothing to compare. No retry needed.")
         return 0
     only = pending | set(compare)
-    attempt = len(runs)
+    attempt = len(campaign.runs)
     if attempt >= len(SOLVERS):
         raise SystemExit(f"solver ladder exhausted after {len(SOLVERS)} attempts")
     if is_dry_run(extra):
