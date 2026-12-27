@@ -679,6 +679,14 @@ class BenchTests(unittest.TestCase):
         sizing = " ".join((SIM.parent / "design" / "por_reset-sizing.md").read_text().split())
         self.assertIn(f"The 10 ns return is measured at {len(fine['full'])} of the 99 `full` units.", sizing)
 
+    def test_every_full_and_nocap_unit_carries_a_traced_10_ns_return(self):
+        fine = differences.with_fine_return()
+        for variant in ("full", "nocap"):
+            with self.subTest(variant=variant):
+                self.assertEqual(fine[variant], {u.uid for u in run.units() if u.variant == variant})
+        # The nohys deck runs no dip bench, so it measures no return.
+        self.assertEqual(fine["nohys"], set())
+
     def test_campaign_coverage_replays_the_historical_counts_and_coarse_verdicts(self):
         records = SIM / "reset-path" / "records"
         prior = ("2026-12-26-fine-return-tt", "2026-12-26-fine-return-bcs-wcs",

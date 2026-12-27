@@ -249,7 +249,9 @@ in total).
   only `method=gear` completed. All four now carry a bisected rising trip,
   0.98281 to 0.98828 V, and their other measurements match the first fleet
   record where it had them. In `full_ss_m40_132` no rung completed the
-  1.30 V endpoint: its rising trip stays unmeasured.
+  1.30 V endpoint: that record leaves its rising trip unmeasured; the
+  [return record](../sim/reset-path/records/2026-12-27-return-ss-res-wcs-bcs-wcs.md)
+  below measures it at 0.98555 to 0.98828 V.
 - **Resistor and capacitor skew swings the filter the other way.** In
   `res_wcs` (τ +21 %) the 1 µs dip is held in all nine units (margin
   +0.29 V) where `res_bcs` (τ −17 %) asserted in all nine. On the step to
@@ -441,12 +443,54 @@ return within both 4d limits in six; in `fs` at 125 °C it is outside as at
 temperature's return at 1.20 V. `full_res_bcs_m40_120` gains a 4b verdict
 (the fault at trip − 50 mV goes from unscored to within: the falling
 decision moved 18 µV and the fault bottom now sits 1 µV below the recomputed
-overdrive threshold); the other seven keep every verdict. The 10 ns return
-is measured at 75 of the 99 `full` units. The other 24, at `ss`, `res_wcs`,
-`bcs` and `wcs`, were refused `batch_no_capacity` through ten waves of
-capacity waits and are listed with their diagnostics in the records. The
-controls apart from `nocap` at TT, 27 °C and 1.20 V have not been run on
-these decks (`nohys` has no dip bench and measures no return).
+overdrive threshold); the other seven keep every verdict. With that record
+the 10 ns return is measured at 75 of the 99 `full` units; the other 24, at
+`ss`, `res_wcs`, `bcs` and `wcs`, were refused `batch_no_capacity` through
+ten waves of capacity waits and are listed with their diagnostics in the
+records.
+
+**The same return in `ss`, `res_wcs`, `bcs` and `wcs`: the grid is complete**
+([record](../sim/reset-path/records/2026-12-27-return-ss-res-wcs-bcs-wcs.md)).
+The last 24 units in three jobs of 2111 to 2133 s on `m6i.4xlarge`: `ss` at
+27 and 125 °C at every supply and at −40 °C and 1.20 and 1.32 V, `res_wcs`
+at every temperature and supply, `bcs` at −40, 27 and 125 °C at 1.08 and
+1.32 V, and `wcs` at −40 °C and 1.08 V. The fleet admitted one slice on the
+first launch wave and the other two on the next. Largest step 9.901 ns,
+brackets of about 10.7 µV, and the return within both 4d limits in 22; the
+per-unit brackets for leaving valid low span 1.31 to 4.39 µs after the
+crossing. In `bcs` at 125 °C, at 1.08 V as at 1.32 V, the return is outside
+as the 198 ns record scored it: the pin leaves valid low on time and stays
+released, but reaches half-rail at 0.917 V, below the 0.92 V floor. At −40 °C
+the two `ss` returns differ by one bracket width (3.48 to 4.39 µs after the
+crossing at 1.20 V, 2.59 to 3.50 µs at 1.32 V); every other corner's returns
+match across supplies to 1 µV. Four units took the retry ladder at
+`xdut.vsense`, two of them six rungs on `reltol=1.2e-3`. Two verdicts before
+the return change: `full_ss_m40_132` gains a bisected rising trip and its
+paired hysteresis (86.1 to 89.1 mV), and `full_res_wcs_125_108` gains its
+verdict on the fault at trip − 50 mV (unscored to within); the other 22 keep
+every verdict. **The 10 ns return is measured at 99 of the 99 `full` units.**
+Misses before the return are reported as misses in the record's counts: the
+step to 0.4 V is within 4c in 3 of the 24, the 1 µs dip asserts in `bcs` and
+in `ss` at 27 °C and at −40 °C and 1.20 V, and the late 3 µs faults and the
+125 °C trips stay as the earlier records show them.
+
+**The same return in the `nocap` control**
+([record](../sim/reset-path/records/2026-12-27-return-nocap.md)). The 12 V/s
+return of the `nocap` deck, which removes the deglitch capacitor and runs the
+dip bench alone, is traced at 10 ns in all 33 units, the other 32 here in four
+jobs of about 1780 s on `m6i.4xlarge` beside `nocap_tt_27_120` in the TT
+record: largest step 9.901 ns and a 10.7 µV bracket in each. Every crossing
+bracket equals the `full` bracket at the same corner and supply to below
+1 µV: the rising crossing is the comparator's, and the capacitor delays the
+release without moving the trip. Without the capacitor the pin follows the
+comparator: the per-unit brackets for leaving valid low span −0.90 to 3.26 µs
+after the crossing, so the return is outside row 4d in 13 units (it leaves
+valid low less than 1 µs after the crossing), within in 11 and unscored in 8
+where the bracket straddles the 1 µs floor. The 1 µs dip asserts in every
+unit from the released state (4a margin −599.94 to −599.91 mV). `nohys` runs
+no dip bench and measures no return. With these two records every unit of
+the 165-unit grid carries its result, and nothing on the grid is left
+unmeasured on the #53 decks.
 
 ## What the first record shows (2026-12-26)
 
