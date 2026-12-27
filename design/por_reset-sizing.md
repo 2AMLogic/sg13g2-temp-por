@@ -428,9 +428,23 @@ brackets of about 10.7 µV, and the return within both 4d limits in all eight,
 each equal to the `tt` return at the same temperature and supply.
 `full_hbt_wcs_125_120` loses the same 4b verdict as `full_tt_125_120`; the
 other seven keep every verdict. All 18 HBT units now carry the 10 ns return.
-The 10 ns return is measured at 67 of the 99 `full` units. The controls
-apart from `nocap` at TT, 27 °C and 1.20 V have not been run on these decks
-(`nohys` has no dip bench and measures no return).
+
+**The same return in `fs` and `res_bcs` at the other supplies**
+([record](../sim/reset-path/records/2026-12-27-return-fs-res-bcs.md)). The
+last eight units the fleet admitted, `fs` at every temperature at 1.08 and
+1.32 V and `res_bcs` at −40 °C and 1.08 and 1.20 V, in a 2105 s job on an
+`m6i.4xlarge`: largest step 9.901 ns, brackets of about 10.7 µV, and the
+return within both 4d limits in six; in `fs` at 125 °C it is outside as at
+1.20 V, reaching half-rail at 0.874 V. Each `fs` return equals the same
+temperature's return at 1.20 V. `full_res_bcs_m40_120` gains a 4b verdict
+(the fault at trip − 50 mV goes from unscored to within: the falling
+decision moved 18 µV and the fault bottom now sits 1 µV below the recomputed
+overdrive threshold); the other seven keep every verdict. The 10 ns return
+is measured at 75 of the 99 `full` units. The other 24, at `ss`, `res_wcs`,
+`bcs` and `wcs`, were refused `batch_no_capacity` through ten waves of
+capacity waits and are listed with their diagnostics in the records. The
+controls apart from `nocap` at TT, 27 °C and 1.20 V have not been run on
+these decks (`nohys` has no dip bench and measures no return).
 
 ## What the first record shows (2026-12-26)
 
