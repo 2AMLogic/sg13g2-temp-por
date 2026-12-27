@@ -418,10 +418,19 @@ brackets for leaving valid low span 1.27 to 3.85 µs after the crossing. In
 `ff` at 125 °C, at 1.08 V as at 1.32 V, the return is outside as at 1.20 V:
 half-rail is reached with VDD at 0.910 V, below the 0.92 V floor. The supply
 moves none of these returns: each equals the same corner's return at 1.20 V.
-All 14 units keep every verdict before the return. The 10 ns return is
-measured at 59 of the 99 `full` units. The controls apart from `nocap` at
-TT, 27 °C and 1.20 V have not been run on these decks (`nohys` has no dip
-bench and measures no return).
+All 14 units keep every verdict before the return.
+
+**The same return in the other `hbt_wcs` units**
+([record](../sim/reset-path/records/2026-12-27-return-hbt-wcs.md)). The last
+eight HBT units, `hbt_wcs` at −40 °C and 1.20 and 1.32 V and at 27 and 125 °C
+at every supply, in a 2122 s job on an `m6i.4xlarge`: largest step 9.901 ns,
+brackets of about 10.7 µV, and the return within both 4d limits in all eight,
+each equal to the `tt` return at the same temperature and supply.
+`full_hbt_wcs_125_120` loses the same 4b verdict as `full_tt_125_120`; the
+other seven keep every verdict. All 18 HBT units now carry the 10 ns return.
+The 10 ns return is measured at 67 of the 99 `full` units. The controls
+apart from `nocap` at TT, 27 °C and 1.20 V have not been run on these decks
+(`nohys` has no dip bench and measures no return).
 
 ## What the first record shows (2026-12-26)
 
