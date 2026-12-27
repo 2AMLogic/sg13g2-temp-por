@@ -7,7 +7,7 @@ The body below is a snapshot of GitHub label state as of the last merged docs-ma
 <!-- Maintained automatically by the Guide triage agent. Manual edits are fine but may be overwritten. -->
 
 <!-- guide:plan-body:start -->
-_Generated: 2026-12-26T16:56:43Z (snapshot; compare against live labels)_
+_Generated: 2026-12-27T18:39:07Z (snapshot; compare against live labels)_
 ## Operator Attention: Merge-Risk-Hold Pileup
 
 Judge-approved PRs under a hold (`loom:blocked` or `loom:operator`) — a human merge decision, or the prerequisite shown, is missing.
@@ -30,7 +30,7 @@ _None._
 
 Human-approved issues (`loom:issue`) ready for implementation — excluding held (`loom:blocked`/`loom:operator`/`loom:frozen`), `loom:building`, and issues with an open linked PR (native admission `OPEN_PR`; listed under Issues with Open PRs).
 
-- **#25**: Design a first-cut reset path: divider, hysteresis comparator, deglitch latch and RST_N driver
+_None._
 
 ## Issues with Open PRs (Not Dispatchable)
 
@@ -42,17 +42,17 @@ _None._
 
 Issues currently being built (`loom:building`).
 
-- **#45**: Use one netlist snapshot for each POR reference campaign operation
+_None._
 
 ## PRs Awaiting Review
 
 PRs waiting on Judge (`loom:review-requested`).
 
-- **#50**: refactor(sim): read the POR reference netlist once per campaign operation (#45)
+_None._
 
 ## Approved (Awaiting Merge)
 
-PRs that passed review (`loom:pr`); unmarked PRs are queued for Champion auto-merge, PRs marked `*(held …)*` are not (the hold decides).
+PRs that passed review (`loom:pr`); unmarked PRs are queued for Champion auto-merge, PRs marked `*(held …)*` are not (the hold decides), and PRs marked `*(draft: not queued)*` are drafts the Champion queue skips.
 
 _None._
 
@@ -60,16 +60,13 @@ _None._
 
 Issues carrying `loom:curated`.
 
-- **#25**: Design a first-cut reset path: divider, hysteresis comparator, deglitch latch and RST_N driver *(curated)*
+_None._
 
 ## Proposed (Architect / Hermit)
 
-- **#29**: Remove four never-passed optional parameters from the sim harness report and runner *(hermit)*
-- **#34**: Retire the first-generation POR graders now covered by the spec section 3 checks *(hermit)*
-- **#36**: Drop unused Q1 crossing-time measurements from future temp-core decks *(hermit)*
 - **#38**: Use the checked-in PDK library paths in both device campaign runners *(hermit)* *(held)*
-- **#40**: Share ngspice stdout parsing between the two campaign recorders *(hermit)*
-- **#51**: Remove the unused waveform category from POR supply stimulus objects *(hermit)*
+- **#51**: Remove the unused waveform category from POR supply stimulus objects *(hermit)* *(held)*
+- **#56**: Use the reset-path variant as the batch group *(hermit)* *(held)*
 
 ## Epics
 
@@ -82,12 +79,12 @@ _None._
 | Operator merge-risk holds | 0 |
 | Very important | 0 |
 | Important | 0 |
-| Ready (`loom:issue`, net of holds/building/open-linked-PRs) | 1 |
-| In Progress (`loom:building`) | 1 |
+| Ready (`loom:issue`, net of holds/building/open-linked-PRs) | 0 |
+| In Progress (`loom:building`) | 0 |
 | Held, no other bucket | 2 |
-| PRs awaiting review | 1 |
+| PRs awaiting review | 0 |
 | Approved PRs awaiting merge | 0 |
-| Curated | 1 |
-| Architect / Hermit proposals | 6 |
+| Curated | 0 |
+| Architect / Hermit proposals | 3 |
 | Active epics | 0 |
 <!-- guide:plan-body:end -->
