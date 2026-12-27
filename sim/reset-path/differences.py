@@ -2,20 +2,25 @@
 """Per-unit differences between records, for a record's campaign coverage.
 
     python3 sim/reset-path/differences.py RECORD_ID [EARLIER_ID ...]
+        [--prior-coverage RECORD_ID ...]
 
 Prints markdown: how each unit of RECORD_ID differs from the latest earlier
 record that measured it (by default the three fleet records whose decks
 predate the 10 ns return). Every proposed-target verdict that changed, the
 measurements taken before the 12 V/s return that moved, and the return itself
-with its bracket, step and 4d verdict. Standard library only.
+with its bracket, step and 4d verdict. Pass any additional prior records in
+commit order with --prior-coverage to include them in the coverage totals.
+Standard library only.
 """
 
 from __future__ import annotations
 
+import argparse
 import gzip
 import json
 import re
 import sys
+from collections.abc import Iterable
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -96,28 +101,22 @@ def load(record_id: str) -> dict[str, dict]:
             for uid, stream in json.loads(gzip.decompress(path.read_bytes())).items()}
 
 
-def latest(*record_ids: str) -> dict[str, dict]:
-    """The last measurement set of each unit across records in commit order."""
-    out: dict[str, dict] = {}
-    for record_id in record_ids:
-        out.update(load(record_id))
-    return out
-
-
 def traces_return(v: dict) -> bool:
     """The deck that took these measurements traced the return at 10 ns and
     bracketed its crossing."""
     return "vrise_rel4_lo" in v and record.resolved(v, "m_rel4_step")
 
 
-def with_fine_return() -> dict[str, set[str]]:
-    """Variant -> units that some record measured on a deck tracing the
-    return at 10 ns."""
+def with_fine_return(results: Iterable[dict[str, dict]] | None = None) -> dict[str, set[str]]:
+    """Variant -> units with a 10 ns return in the supplied results or the whole archive."""
+    if results is None:
+        results = (load(path.parent.name)
+                   for path in sorted((record.HERE / "records").glob("*/stdout.json.gz")))
     out: dict[str, set[str]] = {variant: set() for variant in run.VARIANTS}
-    for path in sorted((record.HERE / "records").glob("*/stdout.json.gz")):
-        for uid, stream in json.loads(gzip.decompress(path.read_bytes())).items():
+    for measurements in results:
+        for uid, v in measurements.items():
             variant = uid.split("_", 1)[0]
-            if variant in out and traces_return(record.parse(stream)):
+            if variant in out and traces_return(v):
                 out[variant].add(uid)
     return out
 
@@ -180,9 +179,13 @@ def moved(before: dict, after: dict) -> dict[str, list[tuple[float, str]]]:
 
 
 def appeared(before: dict, after: dict) -> list[str]:
-    """Measurements one deck has and the other lacks, outside the return."""
+    """Measurements one deck has and the other lacks, outside the return. A
+    retry rung only this deck took is left out (the record's aborted-analyses
+    section lists it); one only the earlier deck took is listed here."""
     return [f"{'now' if key in after else 'no longer'} {gloss(key)}"
-            for key in sorted(before.keys() ^ after.keys()) if not RETURN_KEYS.match(key)]
+            for key in sorted(before.keys() ^ after.keys())
+            if not RETURN_KEYS.match(key)
+            and not (key.startswith("recoveries_") and key in after)]
 
 
 def trip_cells(before: dict, after: dict) -> list[str]:
@@ -220,25 +223,41 @@ def return_cells(unit: run.Unit, v: dict) -> list[str]:
             LABEL[record.release_score(v, unit.vdd, "rel4")]]
 
 
-def coverage(now: dict, ran: list[str]) -> list[str]:
-    """Which units of the grid carry the 10 ns return, in this record and in all."""
-    fine = with_fine_return()
-    here = [uid for uid in ran if traces_return(now[uid])]
-    for variant, uids in fine.items():
-        uids.update(uid for uid in here if uid.startswith(f"{variant}_"))
-    grid = {variant: sum(u.variant == variant for u in run.units()) for variant in run.VARIANTS}
+def coverage(now: dict[str, dict], units: dict[str, run.Unit],
+             prior: list[dict[str, dict]]) -> list[str]:
+    """Report 10 ns coverage and grade the outstanding units from the archived measurements."""
+    archives = [*prior, now]
+    fine = with_fine_return(archives)
+    grid = {variant: sum(u.variant == variant for u in units.values()) for variant in run.VARIANTS}
+    full = [u for u in units.values() if u.variant == "full"]
+    here = sum(traces_return(now.get(u.uid, {})) for u in full)
+    total = len(fine["full"])
+    summary = (f"The 12 V/s return from 0.4 V at 10 ns is measured in {total} of the "
+               f"{grid['full']} `full` units: {here} in this record and {total - here} in earlier records.")
+    outstanding = [u for u in full if u.uid not in fine["full"]]
+    if outstanding:
+        latest = {uid: v for archive in archives for uid, v in archive.items() if v}
+        scores = {u.uid: record.release_score(latest.get(u.uid, {}), u.vdd, "rel4")
+                  for u in outstanding}
+        verdicts = list(scores.values())
+        counts = ", ".join(f"{verdicts.count(score)} {LABEL[score]}"
+                           for score in (False, None, True) if score in verdicts)
+        summary += (f" The other {len(outstanding)} still need the 10 ns return. "
+                    f"Their archived row 4d results are {counts}.")
+        misses = [f"`{uid}`" for uid, score in scores.items() if score is False]
+        if misses:
+            summary += f" The units already outside row 4d are {', '.join(misses)}."
     controls = [f"`{variant}` {len(fine[variant])} of {grid[variant]}" for variant in run.CONTROL_VARIANTS]
-    return [f"The 12 V/s return from 0.4 V at 10 ns is measured in {len(fine['full'])} of the "
-            f"{grid['full']} `full` units: {len(here)} in this record and "
-            f"{len(fine['full']) - len(here)} in earlier records. The other "
-            f"{grid['full'] - len(fine['full'])} still carry the 198 ns return and no `rel4` verdict. "
-            f"The controls: {', '.join(controls)}; the `nocap` deck replays the dips and brackets "
-            "its return the same way, the `nohys` deck runs no dip bench and measures none."]
+    return [f"{summary} The controls: {', '.join(controls)}; the `nocap` deck replays the dips "
+            "and brackets its return the same way, the `nohys` deck runs no dip bench and measures none."]
 
 
-def section(record_id: str, earlier: tuple[str, ...] = EARLIER) -> list[str]:
+def section(record_id: str, earlier: tuple[str, ...] = EARLIER,
+            *, prior_coverage: tuple[str, ...] = ()) -> list[str]:
     """The campaign coverage of one record: the return, then the differences."""
-    baseline = latest(*earlier)
+    comparisons = [load(rid) for rid in earlier]
+    baseline = {uid: v for results in comparisons for uid, v in results.items()}
+    prior = comparisons + [load(rid) for rid in prior_coverage]
     now = load(record_id)
     units = {u.uid: u for u in run.units()}
     ran = sorted(uid for uid, v in now.items() if v and units[uid].variant == "full")
@@ -247,7 +266,7 @@ def section(record_id: str, earlier: tuple[str, ...] = EARLIER) -> list[str]:
     kept = [uid for uid in changes if not changes[uid]]
     flipped = [uid for uid in ran if changes.get(uid)]
     links = ", ".join(f"[{e}]({e}.md)" for e in reversed(earlier))
-    out = ["## Campaign coverage", "", *coverage(now, ran), "",
+    out = ["## Campaign coverage", "", *coverage(now, units, prior), "",
            "### The 12 V/s return in this record", "",
            "| Unit | Largest step over the return (ns) | Crossing bracket (V) | Leaving 0.20 V (µs) | "
            "Reaching half-rail (µs) | VDD at half-rail (V) | Within 4d |",
@@ -284,10 +303,15 @@ def section(record_id: str, earlier: tuple[str, ...] = EARLIER) -> list[str]:
 
 
 def main(argv: list[str]) -> int:
-    if len(argv) < 1:
-        print(__doc__, file=sys.stderr)
-        return 2
-    print("\n".join(section(argv[0], tuple(argv[1:]) or EARLIER)))
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("record_id")
+    parser.add_argument("earlier", nargs="*", metavar="EARLIER_ID",
+                        help="comparison records in commit order (defaults to the three fleet baselines)")
+    parser.add_argument("--prior-coverage", nargs="+", metavar="RECORD_ID", default=(),
+                        help="additional prior records in commit order for coverage only")
+    args = parser.parse_args(argv)
+    print("\n".join(section(args.record_id, tuple(args.earlier) or EARLIER,
+                            prior_coverage=tuple(args.prior_coverage))))
     return 0
 
 

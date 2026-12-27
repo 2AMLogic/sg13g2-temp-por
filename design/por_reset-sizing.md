@@ -392,7 +392,59 @@ each return at 1.20 V equals the TT return at the same temperature, and
 other seven keep every verdict. That job is the only one of eleven slices the
 fleet admitted; the other 76 `full` units were refused `batch_no_capacity`,
 stay unmeasured on these decks and are listed in the record with their
-diagnostics. The 10 ns return is measured at 23 of the 99 `full` units; the
+diagnostics. With that record the 10 ns return is measured at 23 of the 99
+`full` units.
+
+**The same return in `sf`, `res_bcs` and `wcs` at the other supplies**
+([record](../sim/reset-path/records/2026-12-27-return-sf-res-bcs-wcs.md)).
+Twenty-two more units in three jobs of about 1650 s each on `c7i.4xlarge`:
+`sf` at −40 °C and 1.20 and 1.32 V and at 27 and 125 °C at every supply,
+`res_bcs` at 27 and 125 °C at every supply and at −40 °C and 1.32 V, `wcs`
+at 27 and 125 °C at 1.08 and 1.32 V and at −40 °C and 1.32 V, and `hbt_bcs`
+at −40 °C and 1.08 and 1.20 V. Largest step 9.901 ns, brackets of about
+10.7 µV, and the return within both 4d limits in all 22: the per-unit
+brackets for leaving valid low span 1.62 to 4.24 µs after the crossing.
+`full_wcs_27_132` loses its 4b verdict at trip − 50 mV the way `full_tt_125_120` did (the falling
+decision moved 110 µV and the fault bottom sits 0.4 nV above the recomputed
+overdrive threshold); the other 21 keep every verdict.
+
+**The same return in `tt`, `ss`, `ff` and `sf` at 1.08 and 1.32 V**
+([record](../sim/reset-path/records/2026-12-27-return-tt-ss-ff.md)).
+Fourteen more units in two jobs: `tt` at every temperature at 1.08 and
+1.32 V, `ff` at every temperature at 1.08 and 1.32 V, `ss` at −40 °C and
+1.08 V and `sf` at −40 °C and 1.08 V. Largest step 9.901 ns, brackets of
+about 10.7 µV, and the return within both 4d limits in 12; the per-unit
+brackets for leaving valid low span 1.27 to 3.85 µs after the crossing. In
+`ff` at 125 °C, at 1.08 V as at 1.32 V, the return is outside as at 1.20 V:
+half-rail is reached with VDD at 0.910 V, below the 0.92 V floor. The 12
+`tt` and `ff` returns and the −40 °C `sf` return match their 1.20 V
+counterparts to 1 µV in the crossing bracket and 1 ns in leaving-low time.
+The −40 °C `ss` point at 1.20 V still needs a 10 ns run.
+All 14 units keep every verdict before the return.
+
+**The same return in the other `hbt_wcs` units**
+([record](../sim/reset-path/records/2026-12-27-return-hbt-wcs.md)). The last
+eight HBT units, `hbt_wcs` at −40 °C and 1.20 and 1.32 V and at 27 and 125 °C
+at every supply, in a 2122 s job on an `m6i.4xlarge`: largest step 9.901 ns,
+brackets of about 10.7 µV, and the return within both 4d limits in all eight,
+each equal to the `tt` return at the same temperature and supply.
+`full_hbt_wcs_125_120` loses the same 4b verdict as `full_tt_125_120`; the
+other seven keep every verdict. All 18 HBT units now carry the 10 ns return.
+
+**The same return in `fs` and `res_bcs` at the other supplies**
+([record](../sim/reset-path/records/2026-12-27-return-fs-res-bcs.md)). The
+last eight units the fleet admitted, `fs` at every temperature at 1.08 and
+1.32 V and `res_bcs` at −40 °C and 1.08 and 1.20 V, in a 2105 s job on an
+`m6i.4xlarge`: largest step 9.901 ns, brackets of about 10.7 µV, and the
+return within both 4d limits in six; in `fs` at 125 °C it is outside as at
+1.20 V, reaching half-rail at 0.874 V. Each `fs` return equals the same
+temperature's return at 1.20 V. `full_res_bcs_m40_120` gains a 4b verdict
+(the fault at trip − 50 mV goes from unscored to within: the falling
+decision moved 18 µV and the fault bottom now sits 1 µV below the recomputed
+overdrive threshold); the other seven keep every verdict. The 10 ns return
+is measured at 75 of the 99 `full` units. The other 24, at `ss`, `res_wcs`,
+`bcs` and `wcs`, were refused `batch_no_capacity` through ten waves of
+capacity waits and are listed with their diagnostics in the records. The
 controls apart from `nocap` at TT, 27 °C and 1.20 V have not been run on
 these decks (`nohys` has no dip bench and measures no return).
 
