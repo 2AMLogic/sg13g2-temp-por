@@ -495,6 +495,17 @@ def trip_bracket(v, key):
     return f"{fmt(lo, digits=digits)} to {fmt(hi, digits=digits)}"
 
 
+def release_cells(v, vc, tag):
+    """The rising bracket, the leaving-low and half-rail intervals, and the
+    supply range at half-rail, as the four measurement cells of a release edge."""
+    bounds = release_bounds(v, vc, tag)
+    times = ["n/a" if i is None else f"{fmt(i[0], 1e6)} to {fmt(i[1], 1e6)}"
+             for i in ((None, None) if bounds is None else bounds[:2])]
+    rail = release_rail(v, vc, tag)
+    at = "n/a" if rail is None else f"{fmt(rail[0])} to {fmt(rail[1])}"
+    return [trip_bracket(v, rising_key(tag)), *times, at]
+
+
 def measurement_tables(results):
     ran = [(u, v) for u, v in results.items() if v]
     out = ["## Paired trips", "",
@@ -569,13 +580,8 @@ def measurement_tables(results):
         for tag, name in RELEASES:
             if RELEASE_BENCHES[tag] not in run.VARIANTS[u.variant]:
                 continue
-            bounds = release_bounds(v, u.vdd, tag)
-            intervals = (None, None) if bounds is None else bounds[:2]
-            times = ["n/a" if i is None else f"{fmt(i[0], 1e6)} to {fmt(i[1], 1e6)}" for i in intervals]
-            rail = release_rail(v, u.vdd, tag)
-            at = "n/a" if rail is None else f"{fmt(rail[0])} to {fmt(rail[1])}"
-            out.append(f"| {u.uid} | {name} | {trip_bracket(v, rising_key(tag))} | "
-                       f"{' | '.join(times)} | {at} | {label[high_by_ceiling_deadline(v, u.vdd, tag)]} "
+            out.append(f"| {u.uid} | {name} | " + " | ".join(release_cells(v, u.vdd, tag))
+                       + f" | {label[high_by_ceiling_deadline(v, u.vdd, tag)]} "
                        f"| {label[release_score(v, u.vdd, tag)]} |")
     return out
 

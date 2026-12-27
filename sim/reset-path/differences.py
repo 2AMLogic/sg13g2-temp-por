@@ -214,12 +214,8 @@ def fmt_bracket(values: list) -> str:
 
 
 def return_cells(unit: run.Unit, v: dict) -> list[str]:
-    bounds = record.release_bounds(v, unit.vdd, "rel4")
-    rail = record.release_rail(v, unit.vdd, "rel4")
-    times = ["n/a" if i is None else f"{record.fmt(i[0], 1e6)} to {record.fmt(i[1], 1e6)}"
-             for i in ((None, None) if bounds is None else bounds[:2])]
-    return [record.fmt(v.get("m_rel4_step"), 1e9, 3), record.trip_bracket(v, "vrise_rel4"), *times,
-            "n/a" if rail is None else f"{record.fmt(rail[0])} to {record.fmt(rail[1])}",
+    return [record.fmt(v.get("m_rel4_step"), 1e9, 3),
+            *record.release_cells(v, unit.vdd, "rel4"),
             LABEL[record.release_score(v, unit.vdd, "rel4")]]
 
 
