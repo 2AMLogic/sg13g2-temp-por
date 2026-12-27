@@ -19,7 +19,7 @@ Characterization against proposed spec rows 2–4. Schematic devices, ideal refe
 
 ## Campaign coverage
 
-The 12 V/s return from 0.4 V at 10 ns is measured in 75 of the 99 `full` units: 8 in this record and 67 in earlier records. The other 24 still carry the 198 ns return and no `rel4` verdict. The controls: `nocap` 1 of 33, `nohys` 0 of 33; the `nocap` deck replays the dips and brackets its return the same way, the `nohys` deck runs no dip bench and measures none.
+The 12 V/s return from 0.4 V at 10 ns is measured in 75 of the 99 `full` units: 8 in this record and 67 in earlier records. The other 24 still need the 10 ns return. Their archived row 4d results are 2 outside, 22 unscored. The units already outside row 4d are `full_bcs_125_108`, `full_bcs_125_132`. The controls: `nocap` 1 of 33, `nohys` 0 of 33; the `nocap` deck replays the dips and brackets its return the same way, the `nohys` deck runs no dip bench and measures none.
 
 ### The 12 V/s return in this record
 

@@ -416,8 +416,10 @@ Fourteen more units in two jobs: `tt` at every temperature at 1.08 and
 about 10.7 µV, and the return within both 4d limits in 12; the per-unit
 brackets for leaving valid low span 1.27 to 3.85 µs after the crossing. In
 `ff` at 125 °C, at 1.08 V as at 1.32 V, the return is outside as at 1.20 V:
-half-rail is reached with VDD at 0.910 V, below the 0.92 V floor. The supply
-moves none of these returns: each equals the same corner's return at 1.20 V.
+half-rail is reached with VDD at 0.910 V, below the 0.92 V floor. The 12
+`tt` and `ff` returns and the −40 °C `sf` return match their 1.20 V
+counterparts to 1 µV in the crossing bracket and 1 ns in leaving-low time.
+The −40 °C `ss` point at 1.20 V still needs a 10 ns run.
 All 14 units keep every verdict before the return.
 
 **The same return in the other `hbt_wcs` units**

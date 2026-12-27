@@ -656,12 +656,7 @@ class BenchTests(unittest.TestCase):
                               "nocap-00-report.json.gz", "nocap-01-report.json.gz", "stdout.json.gz"])
 
     def test_differences_name_the_units_that_change_a_verdict(self):
-        fine = differences.with_fine_return()
         text = "\n".join(differences.section("2026-12-26-fine-return-ff-fs-tt"))
-        self.assertIn(f"measured in {len(fine['full'])} of the 99 `full` units: 8 in this record and "
-                      f"{len(fine['full']) - 8} in earlier records. The other {99 - len(fine['full'])} "
-                      "still carry the 198 ns return and no `rel4` verdict.", text)
-        self.assertIn(f"The controls: `nocap` {len(fine['nocap'])} of 33, `nohys` {len(fine['nohys'])} of 33;", text)
         # The trip − 50 mV fault of full_tt_125_120 goes from within to unscored; all else stands.
         table = text.partition("**Units that change a verdict**\n\n")[2].split("\n\n", 1)[0]
         self.assertIn("| full_tt_125_120 | 4b, 3 µs fault at falling trip − 50 mV | within | unscored |", table)
@@ -683,6 +678,36 @@ class BenchTests(unittest.TestCase):
         fine = differences.with_fine_return()
         sizing = " ".join((SIM.parent / "design" / "por_reset-sizing.md").read_text().split())
         self.assertIn(f"The 10 ns return is measured at {len(fine['full'])} of the 99 `full` units.", sizing)
+
+    def test_campaign_coverage_replays_the_historical_counts_and_coarse_verdicts(self):
+        records = SIM / "reset-path" / "records"
+        prior = ("2026-12-26-fine-return-tt", "2026-12-26-fine-return-bcs-wcs",
+                 "2026-12-26-fine-return-ff-fs-tt", "2026-12-26-return-hbt-bcs-wcs")
+        cases = (("sf-res-bcs-wcs", 45, 22, ("ff", "fs", "bcs"), 48),
+                 ("tt-ss-ff", 59, 14, ("fs", "bcs"), 36),
+                 ("hbt-wcs", 67, 8, ("fs", "bcs"), 28),
+                 ("fs-res-bcs", 75, 8, ("bcs",), 22))
+        for suffix, total, here, missed_corners, unscored in cases:
+            record_id = f"2026-12-27-return-{suffix}"
+            with self.subTest(record_id=record_id):
+                output = subprocess.check_output([
+                    sys.executable, str(SIM / "reset-path" / "differences.py"),
+                    record_id, "--prior-coverage", *prior,
+                ], text=True)
+                summary = output.splitlines()[2]
+                self.assertIn(f"measured in {total} of the 99 `full` units: {here} in this record and "
+                              f"{total - here} in earlier records.", summary)
+                self.assertIn(f"The other {99 - total} still need the 10 ns return.", summary)
+                misses = [f"`full_{corner}_125_{supply}`"
+                          for corner in missed_corners for supply in (108, 132)]
+                self.assertIn(f"Their archived row 4d results are {len(misses)} outside, {unscored} unscored.",
+                              summary)
+                self.assertIn(f"The units already outside row 4d are {', '.join(misses)}.", summary)
+                self.assertIn("`nocap` 1 of 33, `nohys` 0 of 33", summary)
+                committed = (records / f"{record_id}.md").read_text()
+                self.assertEqual(committed.split("## Campaign coverage\n\n", 1)[1].splitlines()[0],
+                                 summary)
+            prior += (record_id,)
 
     def test_final_return_record_states_the_units_still_unmeasured(self):
         records = SIM / "reset-path" / "records"

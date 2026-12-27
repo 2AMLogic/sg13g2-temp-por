@@ -43,10 +43,25 @@ with a fleet refusal and no completed units. Use the output directory of the
 local or batch run so the recorder can find its reports or refusal logs.
 
 A record's campaign coverage comes from
-`python3 sim/reset-path/differences.py RECORD_ID [EARLIER_ID ...]`: the
-12 V/s return per unit, every proposed-target verdict that changed against
-the earlier records, and the largest movements before the return. Slices
-submitted one at a time with `klt sim --submit-only --wait-for-capacity 600`
+`python3 sim/reset-path/differences.py RECORD_ID [EARLIER_ID ...]`. It lists
+the 12 V/s return per unit, changes in proposed-target verdicts, and the
+largest movements before the return. The optional `EARLIER_ID` arguments
+select the comparison records in commit order. By default, the tool compares
+against the three fleet records whose decks predate the 10 ns return.
+
+Coverage totals use the target record, the comparison records, and any
+additional earlier records named after `--prior-coverage` in commit order.
+Run this command to reproduce the first December 27 record's historical
+total of 45 units, including 23 from earlier records.
+
+```sh
+python3 sim/reset-path/differences.py 2026-12-27-return-sf-res-bcs-wcs \
+  --prior-coverage 2026-12-26-fine-return-tt \
+  2026-12-26-fine-return-bcs-wcs 2026-12-26-fine-return-ff-fs-tt \
+  2026-12-26-return-hbt-bcs-wcs
+```
+
+Slices submitted one at a time with `klt sim --submit-only --wait-for-capacity 600`
 and collected with `klt sim <request> --backend batch --attach <job-id>
 -o <out>/<group>/<NN>/artifacts --report-out <out>/<group>/<NN>/report.json`
 are recorded the same way; a slice the fleet refused is listed with its
