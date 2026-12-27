@@ -406,8 +406,20 @@ at −40 °C and 1.08 and 1.20 V. Largest step 9.901 ns, brackets of about
 brackets for leaving valid low span 1.62 to 4.24 µs after the crossing. `full_wcs_27_132` loses its
 4b verdict at trip − 50 mV the way `full_tt_125_120` did (the falling
 decision moved 110 µV and the fault bottom sits 0.4 nV above the recomputed
-overdrive threshold); the other 21 keep every verdict. The 10 ns return is
-measured at 45 of the 99 `full` units. The controls apart from `nocap` at
+overdrive threshold); the other 21 keep every verdict.
+
+**The same return in `tt`, `ff` and `sf` at 1.08 and 1.32 V**
+([record](../sim/reset-path/records/2026-12-27-return-tt-ss-ff.md)).
+Fourteen more units in two jobs: `tt` at every temperature at 1.08 and
+1.32 V, `ff` at every temperature at 1.08 and 1.32 V, `ss` at −40 °C and
+1.08 V and `sf` at −40 °C and 1.08 V. Largest step 9.901 ns, brackets of
+about 10.7 µV, and the return within both 4d limits in 12; the per-unit
+brackets for leaving valid low span 1.27 to 3.85 µs after the crossing. In
+`ff` at 125 °C, at 1.08 V as at 1.32 V, the return is outside as at 1.20 V:
+half-rail is reached with VDD at 0.910 V, below the 0.92 V floor. The supply
+moves none of these returns: each equals the same corner's return at 1.20 V.
+All 14 units keep every verdict before the return. The 10 ns return is
+measured at 59 of the 99 `full` units. The controls apart from `nocap` at
 TT, 27 °C and 1.20 V have not been run on these decks (`nohys` has no dip
 bench and measures no return).
 
