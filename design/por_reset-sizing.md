@@ -403,12 +403,12 @@ Twenty-two more units in three jobs of about 1650 s each on `c7i.4xlarge`:
 at 27 and 125 °C at 1.08 and 1.32 V and at −40 °C and 1.32 V, and `hbt_bcs`
 at −40 °C and 1.08 and 1.20 V. Largest step 9.901 ns, brackets of about
 10.7 µV, and the return within both 4d limits in all 22: the per-unit
-brackets for leaving valid low span 1.62 to 4.24 µs after the crossing. `full_wcs_27_132` loses its
-4b verdict at trip − 50 mV the way `full_tt_125_120` did (the falling
+brackets for leaving valid low span 1.62 to 4.24 µs after the crossing.
+`full_wcs_27_132` loses its 4b verdict at trip − 50 mV the way `full_tt_125_120` did (the falling
 decision moved 110 µV and the fault bottom sits 0.4 nV above the recomputed
 overdrive threshold); the other 21 keep every verdict.
 
-**The same return in `tt`, `ff` and `sf` at 1.08 and 1.32 V**
+**The same return in `tt`, `ss`, `ff` and `sf` at 1.08 and 1.32 V**
 ([record](../sim/reset-path/records/2026-12-27-return-tt-ss-ff.md)).
 Fourteen more units in two jobs: `tt` at every temperature at 1.08 and
 1.32 V, `ff` at every temperature at 1.08 and 1.32 V, `ss` at −40 °C and

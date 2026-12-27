@@ -1,10 +1,12 @@
 """The committed reset-path benches stay in step with the netlist and generator."""
 
+import collections
 import gzip
 import hashlib
 import importlib.util
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -681,6 +683,30 @@ class BenchTests(unittest.TestCase):
         fine = differences.with_fine_return()
         sizing = " ".join((SIM.parent / "design" / "por_reset-sizing.md").read_text().split())
         self.assertIn(f"The 10 ns return is measured at {len(fine['full'])} of the 99 `full` units.", sizing)
+
+    def test_final_return_record_states_the_units_still_unmeasured(self):
+        records = SIM / "reset-path" / "records"
+        md = (records / "2026-12-27-return-fs-res-bcs.md").read_text()
+        # The records that existed when this one was written; later ones measure more.
+        written = sorted(records.glob("2026-12-26-*/stdout.json.gz")) + [
+            records / f"2026-12-27-return-{name}" / "stdout.json.gz"
+            for name in ("sf-res-bcs-wcs", "tt-ss-ff", "hbt-wcs", "fs-res-bcs")]
+        measured = {uid for path in written for uid, v in differences.load(path.parent.name).items()
+                    if differences.traces_return(v)}
+        left = {u.uid: u for u in run.units() if u.variant == "full" and u.uid not in measured}
+        refused = [uid for line in md.splitlines() if "submission (" in line
+                   for uid in re.findall(r"`(full_\w+)`", line)]
+        self.assertEqual(sorted(refused), sorted(left))
+        # The prose gives a count per corner; each must be the grid's.
+        prose = md.partition("are still unmeasured on these decks: ")[2].partition(" Over the return")[0]
+        stated = {corner: int(n) for corner, n in re.findall(r"`(\w+)` \((\d+) units?\)", prose)}
+        actual = collections.Counter(re.fullmatch(r"full_(\w+?)_m?\d+_\d+", uid).group(1) for uid in left)
+        self.assertEqual(stated, dict(actual))
+
+    def test_differences_list_a_retry_rung_only_the_earlier_deck_took(self):
+        self.assertEqual(differences.appeared({"recoveries_1": 1.0}, {}),
+                         [f"no longer {differences.gloss('recoveries_1')}"])
+        self.assertEqual(differences.appeared({}, {"recoveries_1": 1.0}), [])
 
     def test_record_lists_the_units_of_a_refused_slice(self):
         out = Path(tempfile.mkdtemp())
