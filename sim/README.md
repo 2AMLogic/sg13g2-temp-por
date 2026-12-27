@@ -42,6 +42,16 @@ When recording a partial reset-path campaign, pass a nonblank
 with a fleet refusal and no completed units. Use the output directory of the
 local or batch run so the recorder can find its reports or refusal logs.
 
+A record's campaign coverage comes from
+`python3 sim/reset-path/differences.py RECORD_ID [EARLIER_ID ...]`: the
+12 V/s return per unit, every proposed-target verdict that changed against
+the earlier records, and the largest movements before the return. Slices
+submitted one at a time with `klt sim --submit-only --wait-for-capacity 600`
+and collected with `klt sim <request> --backend batch --attach <job-id>
+-o <out>/<group>/<NN>/artifacts --report-out <out>/<group>/<NN>/report.json`
+are recorded the same way; a slice the fleet refused is listed with its
+units and diagnostic. Keep the requests and job ids outside a worktree.
+
 The reset-path dip decks use ngspice's XSPICE `triangle` model to schedule
 10 ns steps or finer across 100 ns edges and their holds, and across the
 whole 12 V/s return from 0.4 V to 100 ns after it ends, the section 3 dip

@@ -180,9 +180,11 @@ def moved(before: dict, after: dict) -> dict[str, list[tuple[float, str]]]:
 
 
 def appeared(before: dict, after: dict) -> list[str]:
-    """Measurements one deck has and the other lacks, outside the return."""
+    """Measurements one deck has and the other lacks, outside the return and
+    the retry rungs (the record's aborted-analyses section lists those)."""
     return [f"{'now' if key in after else 'no longer'} {gloss(key)}"
-            for key in sorted(before.keys() ^ after.keys()) if not RETURN_KEYS.match(key)]
+            for key in sorted(before.keys() ^ after.keys())
+            if not RETURN_KEYS.match(key) and not key.startswith("recoveries_")]
 
 
 def trip_cells(before: dict, after: dict) -> list[str]:
