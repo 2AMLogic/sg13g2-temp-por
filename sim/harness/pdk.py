@@ -157,7 +157,7 @@ class Pdk:
     design_include_rel: str | None = None
     #: Optional per-family corner libraries (``sim/pdk.json`` ``family_libs``):
     #: ``corners.FAMILIES`` name -> path relative to the variant dir. A family
-    #: with no entry reads its sections from ``model_lib``.
+    #: with no entry reads its sections from the library ``model_lib_rel`` names.
     family_libs_rel: dict[str, str] = field(default_factory=dict)
     #: Optional OSDI (compiled Verilog-A compact-model) modules, relative to
     #: the variant dir, that the corner libraries' models need.
@@ -165,16 +165,12 @@ class Pdk:
     #: Install file naming the revision :attr:`version` reports.
     version_file: str = "SOURCES"
 
-    @property
-    def model_lib(self) -> Path:
-        """Model ``.lib`` file. ``corners.py`` sections are read from here."""
-        return self.path / self.model_lib_rel
-
     def family_lib(self, family: str) -> Path:
         """Corner library whose ``.lib`` sections family ``family`` reads.
 
-        ``sim/pdk.json`` ``family_libs[family]`` when configured, else
-        :attr:`model_lib`` -- so a single-file PDK needs no ``family_libs``.
+        ``sim/pdk.json`` ``family_libs[family]`` when configured, else the
+        library :attr:`model_lib_rel` names -- so a single-file PDK needs no
+        ``family_libs``.
         """
         return self.path / self.family_libs_rel.get(family, self.model_lib_rel)
 

@@ -546,7 +546,7 @@ class BenchTests(unittest.TestCase):
         self.assertEqual(list(unfinished), [bad.uid])
         self.assertEqual(jobs, {"full": {"job": None, "instance": None, "pool": None,
                                          "elapsed_s": None, "state": None}})
-        md = record.markdown(results, streams, unfinished, backends, "t", jobs=jobs)
+        md = record.markdown(results, unfinished, backends, "t", jobs=jobs)
         self.assertIn("- Job `full`: on this host, pool of None, None s.", md)
         self.assertIn("PARTIAL RECORD: 1 of 165 units have results", md)
         self.assertIn(f"error (engine_error): 1 unit(s): `{bad.uid}`", md)
@@ -633,7 +633,7 @@ class BenchTests(unittest.TestCase):
             self.assertEqual(backends, {"full": "batch", "nocap": "batch"})
             self.assertEqual(aborted, {second.uid: [trouble, "tran simulation(s) aborted"]})
             results[second]["recoveries_0"] = 1
-            md = record.markdown(results, streams, unfinished, backends, "t", aborted=aborted)
+            md = record.markdown(results, unfinished, backends, "t", aborted=aborted)
             self.assertIn(f"; recovered 1 at `{run.RECOVERY[0]}`", md)
             del results[second]["recoveries_0"]
             self.assertEqual(list(jobs), ["full/99", "full/100", "nocap/00", "nocap/01"])
@@ -741,7 +741,7 @@ class BenchTests(unittest.TestCase):
             {"decks": [{"id": "full_tt_27_108"}, {"id": "full_tt_27_132"}]}))
         (refused / "stderr.log").write_text('[batch_no_capacity] batch backend failed: '
                                             'shared vCPU budget exhausted after 8 launch attempts\n')
-        md = record.markdown({}, {}, {}, {"full": "batch"}, "t", record.fleet_refusals(out))
+        md = record.markdown({}, {}, {"full": "batch"}, "t", record.fleet_refusals(out))
         self.assertIn("- `full/90` submission (2 units: `full_tt_27_108`, `full_tt_27_132`): "
                       "batch_no_capacity (8 launch attempts). Diagnostic in `t/full-90-stderr.log.gz`.", md)
 
@@ -822,7 +822,7 @@ class BenchTests(unittest.TestCase):
         u = run.unit("nocap", "tt", 27, 1.2)
         values = {"m_4a_start": .6, "m_4a_cmp": .01, "m_4a_min": .01, "m_4a_margin": -.29}
         self.assertIs(record.immunity_score(values), False)
-        rows = record.markdown({u: values}, {}, {}, {}, "test")
+        rows = record.markdown({u: values}, {}, {}, "test")
         self.assertIn("| nocap_tt_27_120 | 0.01000 | 0.01000 | -0.290 | no |", rows)
         self.assertNotIn("does not assert", rows)
 
