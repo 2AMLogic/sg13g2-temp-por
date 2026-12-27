@@ -202,7 +202,7 @@ class PdkResolutionTests(unittest.TestCase):
         self.assertEqual(found.variant, "ihp-sg13g2")
         self.assertEqual(found.version, "0.3.0")
         self.assertEqual(found.family_lib("hbt"), self.variant / FAMILY_LIBS["hbt"])
-        self.assertEqual(found.family_lib("mos_lv"), found.model_lib)
+        self.assertEqual(found.family_lib("mos_lv"), found.path / found.model_lib_rel)
         self.assertEqual([m.name for m in found.osdi_modules],
                          [Path(rel).name for rel in REPO_CONFIG["osdi"]])
         self.assertEqual(found.provenance()["family_libs"], FAMILY_LIBS)

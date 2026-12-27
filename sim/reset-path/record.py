@@ -639,7 +639,7 @@ def job_lines(jobs: dict) -> list[str]:
     return out
 
 
-def markdown(results: dict, streams: dict, unfinished: dict, backends: dict, record_id: str,
+def markdown(results: dict, unfinished: dict, backends: dict, record_id: str,
              refusals: dict | None = None, subset_reason: str | None = None,
              jobs: dict | None = None, aborted: dict | None = None) -> str:
     netlist_sha = hashlib.sha256(run.NETLIST.read_bytes()).hexdigest()
@@ -749,7 +749,7 @@ def write_record(out_dir: Path, record_id: str, subset_reason: str | None = None
     subset_reason = (subset_reason or "").strip()
     if ran < len(results) and not subset_reason:
         raise SystemExit(f"partial campaign ({ran} of {len(results)} units): provide --subset-reason")
-    text = markdown(results, streams, unfinished, backends, record_id, refusals, subset_reason,
+    text = markdown(results, unfinished, backends, record_id, refusals, subset_reason,
                     jobs, aborted)
     paths = [directory / "report.json" for group in backends
              for directory in run.job_dirs(out_dir, group) if (directory / "report.json").is_file()]
