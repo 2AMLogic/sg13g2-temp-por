@@ -157,10 +157,10 @@ reach their stop time, and both miss the current budget.
 - **Negative control.** With the first ring stage made like the other four
   (`nostartup_fast10us_max`, netlist `d5eea93b...`), the transient aborts
   at 186 us (`xdut.ro2`) with the clocks never having run: the symmetric
-  clocks had not started when the solver gave up. The
-  checker scores it as a failure. The control therefore shows only that
-  the checker rejects a run whose clocks never start; a solver abort is not
-  evidence that the circuit would stay stuck.
+  clocks had not started when the solver gave up. `run.py` grades this
+  `inconclusive`: the expected response is a completed run in which the
+  clocks stay stopped or illegal, and a solver abort is not evidence that
+  the circuit would stay stuck.
 - **What is shown about startup.** The asymmetric generator started and
   counted on the 10 us ramp, at `tt`, 27 C, in both runs, and that is all.
   There is no universal no-stuck-state argument: at DC each ring node is its

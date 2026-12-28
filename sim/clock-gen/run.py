@@ -14,7 +14,12 @@ the same decks here two at a time. Every unit is one transient from the
 discharged rail (`uic`; no `.ic`, `.nodeset`, external clock, reset or forced
 bias). The generator drives a copy of the core's switch-gate inputs (see
 `load_lines`). The checks are written down here, before any run: `count()`
-over each steady window, `startup()` and `handovers()`. Standard library
+over each steady window, `startup()` and `handovers()`. A first valid
+crossing is claimed only over an interval the saved waveform covers, with VDD
+following the supply (`coverage()`); the negative control has its own outcome
+(`control_outcome()`). A submit records the identities of what it sent
+(`sources.json`), and `collect` grades nothing it cannot match to them.
+Standard library
 only; PVT sections come from sim/harness/corners.py.
 """
 
@@ -579,6 +584,69 @@ def startup(t, y, t_from: float, t_until: float) -> dict:
     return verdict
 
 
+def supply_at(points: list[tuple[float, float]], when: float) -> float:
+    """The PWL supply at `when`; it holds its end values outside its points."""
+    k = bisect_right([p[0] for p in points], when)
+    if k == 0:
+        return points[0][1]
+    if k == len(points):
+        return points[-1][1]
+    (t0, v0), (t1, v1) = points[k - 1], points[k]
+    return v0 + (v1 - v0) * (when - t0) / (t1 - t0)
+
+
+def coverage(t, y, u: Unit, lo: float, hi: float) -> list[str]:
+    """Why the waveform is no evidence about [lo, hi]; empty if it is.
+
+    It must span the interval with no sample gap above the unit's maximum
+    step, hold finite signals, and show the VDD the deck applies (ramp, and
+    dip for the brownout) at every sample.
+    """
+    if len(t) < 2:
+        return ["fewer than two samples in the waveform"]
+    if not all(math.isfinite(x) for x in t) or any(t[i] <= t[i - 1] for i in range(1, len(t))):
+        return ["waveform times must be finite and strictly increasing"]
+    # a `uic` transient saves its first point within one step of 0 s
+    if t[0] > lo + u.tmax + TIME_EPS_S or t[-1] < hi - 1e-9:
+        return [f"waveform spans {t[0]:.6g} to {t[-1]:.6g} s, not {lo:.6g} to {hi:.6g} s"]
+    start = max(0, bisect_right(t, lo) - 1)
+    end = min(len(t) - 1, bisect_left(t, hi))
+    gap = max((t[i] - t[i - 1] for i in range(start + 1, end + 1)), default=0.0)
+    if gap > u.tmax + TIME_EPS_S:
+        return [f"sample gap {gap * 1e9:.3f} ns between {lo:.6g} and {hi:.6g} s exceeds "
+                f"the {u.tmax * 1e9:g} ns bound"]
+    if any(len(sig) != len(t) or not all(math.isfinite(x) for x in sig) for sig in y.values()):
+        return ["waveform signals must have a finite value at each sample"]
+    points = u.supply
+    for i in range(start, end + 1):
+        want = supply_at(points, t[i])
+        if abs(y["vdd"][i] - want) > RAIL_V:
+            return [f"saved VDD is {y['vdd'][i]:.3f} V at {t[i]:.6g} s where the supply is {want:.3f} V"]
+    return []
+
+
+def first_valid_crossing(t, y, u: Unit, t_from: float, t_until: float, covered_from: float) -> dict:
+    """`startup()`, claimed only if the waveform covers [covered_from, t_until]."""
+    problems = coverage(t, y, u, covered_from, t_until)
+    if not problems:
+        return startup(t, y, t_from, t_until)
+    return {"from_s": t_from, "until_s": t_until, "periods": 0, "t_valid_s": None,
+            "startup_s": None, "bad_periods": None, "vdd_at_valid_v": None,
+            "sequence": [], "pass": False, "problems": problems}
+
+
+def control_outcome(t, y, u: Unit) -> str:
+    """The negative control's own grade, from a completed run: `expected` if
+    no chop period in any steady window counts (clocks stopped or in an
+    illegal state), `unexpected` if one does, `inconclusive` if the waveform
+    does not cover the run. An aborted run is `inconclusive` too."""
+    if coverage(t, y, u, 0.0, u.stop):
+        return "inconclusive"
+    counts = any(g["ok"] and not g["order_problem"]
+                 for window in u.windows.values() for g in period_grades(t, y, *window))
+    return "unexpected" if counts else "expected"
+
+
 def handovers(t, y, window: tuple[float, float], tick_s: float, since: float | None = None) -> dict:
     """Overlap and dead time at every handover of a steady window.
 
@@ -680,21 +748,32 @@ def timing_misses(timing: dict) -> list[dict]:
     return misses
 
 
-def convergence(a: dict, b: dict, window: str) -> dict:
-    """Compare a wave's `max` and `half` units against the declared tolerances."""
-    out = {"f_rel": None, "i_rel": None, "overlap_delta_s": None, "dead_delta_s": None, "within": None}
+def convergence(a: dict, b: dict, windows) -> dict:
+    """Compare a wave's `max` and `half` units against the declared tolerances.
+
+    `within` is False if any comparison fails, True only if every one was
+    made (frequency, current, and overlap and dead time in each of `windows`)
+    and passed, and None when evidence is missing.
+    """
+    out = {"f_rel": None, "i_rel": None, "timing": {}, "within": None}
     if not (a.get("pass") and b.get("pass") and a.get("f_osc_hz") and a.get("iclk_a")):
         return out
     out["f_rel"] = (b["f_osc_hz"] - a["f_osc_hz"]) / a["f_osc_hz"]
     out["i_rel"] = (b["iclk_a"] - a["iclk_a"]) / a["iclk_a"]
-    ta, tb = (a.get("timing") or {}).get(window) or {}, (b.get("timing") or {}).get(window) or {}
-    if ta.get("worst_overlap_s") is not None and tb.get("worst_overlap_s") is not None:
-        out["overlap_delta_s"] = tb["worst_overlap_s"] - ta["worst_overlap_s"]
-        out["dead_delta_s"] = tb["worst_dead_s"] - ta["worst_dead_s"]
-    ok = abs(out["f_rel"]) <= FREQ_TOL and abs(out["i_rel"]) <= CURRENT_TOL
-    if out["overlap_delta_s"] is not None:
-        ok = ok and abs(out["overlap_delta_s"]) <= TIMING_TOL_S and abs(out["dead_delta_s"]) <= TIMING_TOL_S
-    out["within"] = ok
+    failed = abs(out["f_rel"]) > FREQ_TOL or abs(out["i_rel"]) > CURRENT_TOL
+    missing = False
+    for window in windows:
+        ta = (a.get("timing") or {}).get(window) or {}
+        tb = (b.get("timing") or {}).get(window) or {}
+        deltas = out["timing"][window] = {}
+        for key, delta in (("worst_overlap_s", "overlap_delta_s"), ("worst_dead_s", "dead_delta_s")):
+            if ta.get(key) is None or tb.get(key) is None:
+                deltas[delta] = None
+                missing = True
+            else:
+                deltas[delta] = tb[key] - ta[key]
+                failed = failed or abs(deltas[delta]) > TIMING_TOL_S
+    out["within"] = False if failed else None if missing else True
     return out
 
 
@@ -705,6 +784,8 @@ def check_result(result: dict, raw_path: Path) -> dict:
     misses = []
     verdict = {"uid": u.uid, "variant": u.variant, "windows": {}, "timing": {},
                "startup": None, "first_valid": None, "recovery": None, "dip": None}
+    if u.variant == "nostartup":
+        verdict["control"] = "inconclusive"
     n_problems = len(problems)
     if not result.get("completed") or result.get("exit", 0) != 0:
         if not problems:
@@ -726,11 +807,14 @@ def check_result(result: dict, raw_path: Path) -> dict:
             n_problems += 1
         else:
             until = u.stop if u.dip is None else u.dip[0]
-            verdict["startup"] = startup(t, y, u.ramp, until)
-            verdict["first_valid"] = startup(t, y, 0.0, until)
+            if u.variant == "nostartup":
+                verdict["control"] = control_outcome(t, y, u)
+            verdict["startup"] = first_valid_crossing(t, y, u, u.ramp, until, 0.0)
+            verdict["first_valid"] = first_valid_crossing(t, y, u, 0.0, until, 0.0)
             if u.dip is not None:
-                verdict["recovery"] = startup(t, y, u.dip[3], u.stop)
-                verdict["dip"] = dip_states(t, y, u)
+                verdict["recovery"] = first_valid_crossing(t, y, u, u.dip[3], u.stop, u.dip[0])
+                if not coverage(t, y, u, u.dip[0], u.stop):
+                    verdict["dip"] = dip_states(t, y, u)
                 for key in ("startup", "recovery"):
                     if not verdict[key]["pass"]:
                         problems.extend(f"{key}: {p}" for p in verdict[key]["problems"])
@@ -813,11 +897,27 @@ def write_json(path: Path, data: dict) -> None:
     Path(stream.name).replace(path)
 
 
+def sha256_of(path: Path) -> str | None:
+    return hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else None
+
+
+def source_identities(netlist: str) -> dict[str, str]:
+    return {"netlist_sha256": hashlib.sha256(netlist.encode()).hexdigest(),
+            "core_netlist_sha256": hashlib.sha256(CORE_NETLIST.read_bytes()).hexdigest()}
+
+
 def base_result(u: Unit, deck_path: Path, stdout: str, stderr: str, exit: int,
-                wall: float | None) -> dict:
-    """What a run's files say about it, before its waveform is graded."""
+                wall: float | None, raw_path: Path | None = None,
+                sources: dict | None = None) -> dict:
+    """What a run's files say about it, before its waveform is graded.
+
+    `sources` holds the netlist identities saved when the deck was written;
+    without it (a run here and now) they are read from the checkout.
+    """
+    if sources is None:
+        sources = source_identities(netlist_text(u))
     points, tlast = printed(stdout, "n"), printed(stdout, "tlast")
-    raw_path = deck_path.parent / f"{u.uid}.raw"
+    raw_path = raw_path or deck_path.parent / f"{u.uid}.raw"
     if (points is None or tlast is None) and raw_path.is_file():
         # A signaled simulator may have written the raw file before flushing
         # its stdout. Recover only measurements the waveform actually contains.
@@ -839,10 +939,11 @@ def base_result(u: Unit, deck_path: Path, stdout: str, stderr: str, exit: int,
         problems.append("no raw file")
     return {
         "uid": u.uid, "wave": u.wave, "step": u.step, "variant": u.variant,
-        "deck": deck_path.name, "deck_sha256": hashlib.sha256(deck_path.read_bytes()).hexdigest(),
-        "netlist_sha256": hashlib.sha256(netlist_text(u).encode()).hexdigest(),
-        "core_netlist_sha256": hashlib.sha256(CORE_NETLIST.read_bytes()).hexdigest(),
-        "solver": solver_of(deck_path), "tmax_s": u.tmax, "tick_s": u.tick_s,
+        "deck": deck_path.name,
+        "deck_sha256": sha256_of(deck_path),
+        "netlist_sha256": sources.get("netlist_sha256"),
+        "core_netlist_sha256": sources.get("core_netlist_sha256"),
+        "solver": solver_of(deck_path) if deck_path.is_file() else None, "tmax_s": u.tmax, "tick_s": u.tick_s,
         "window_step_s": u.window_step, "ngspice_version": ngspice_version(),
         "pdk_version": pdk_version(), "stop_s": u.stop, "window_s": list(u.window),
         "windows_s": {k: list(v) for k, v in u.windows.items()}, "ramp_s": u.ramp,
@@ -908,11 +1009,15 @@ def submit(out: Path, pattern: str = "", backend: str = "batch") -> int:
     if request.exists():
         raise SystemExit(f"{request} already exists: use a fresh output directory")
     (out / "decks").mkdir(parents=True, exist_ok=True)
-    entries = []
+    entries, sources = [], {}
     for u in units:
-        (out / "decks" / f"{u.uid}.spice").write_text(deck(u, f"{u.uid}.raw"))
+        netlist = netlist_text(u)
+        deck_path = out / "decks" / f"{u.uid}.spice"
+        deck_path.write_text(deck(u, f"{u.uid}.raw", text=netlist))
+        sources[u.uid] = {"deck_sha256": sha256_of(deck_path), **source_identities(netlist)}
         entries.append({"id": u.uid, "deck": f"decks/{u.uid}.spice", "outputs": [f"{u.uid}.raw"],
                         "timeout_s": UNIT_TIMEOUT_S})
+    write_json(out / "sources.json", sources)
     request.write_text(json.dumps({"backend": backend, "models": {"pdk": "ihp-sg13g2"},
                                    "decks": entries, "options": {"max_workers": WORKERS}}, indent=1) + "\n")
     extra = (["--wait-for-capacity", os.environ.get("KLT_BATCH_CAPACITY_WAIT_S", CAPACITY_WAIT_S)]
@@ -936,14 +1041,27 @@ def collect(out: Path) -> dict[str, dict]:
     remote = report.get("environment", {}).get("remote") or {}
     worker = remote.get("worker_environment") or {}
     pdk = ((worker.get("pdk") or {}).get("install") or {}).get("version") or "unknown"
+    sources_path = out / "sources.json"
+    sources = json.loads(sources_path.read_text()) if sources_path.is_file() else {}
     results = {}
     for entry in report.get("units", []):
         u = next((x for x in ALL_UNITS if x.uid == entry["id"]), None)
         if u is None:
             continue
         artifacts = out / "artifacts"
-        deck_path = artifacts / entry["id"] / entry.get("deck", f"{u.uid}.spice")
-        deck_path = deck_path if deck_path.is_file() else out / "decks" / f"{u.uid}.spice"
+        deck_path = out / "decks" / f"{u.uid}.spice"
+        returned = artifacts / entry["id"] / entry.get("deck", f"{u.uid}.spice")
+        sent = sources.get(u.uid) or {}
+        unmatched = []
+        if not sent:
+            unmatched.append("sources.json has no record of this unit's submitted deck")
+        else:
+            if sha256_of(deck_path) != sent["deck_sha256"]:
+                unmatched.append("the submitted deck is missing or changed since the submit")
+            if entry.get("deck_sha256") != sent["deck_sha256"]:
+                unmatched.append("the fleet report's deck digest is not the submitted deck's")
+            if returned.is_file() and sha256_of(returned) != sent["deck_sha256"]:
+                unmatched.append("the returned deck is not the submitted deck")
         stdout = (artifacts / entry["stdout"]).read_text(errors="replace") if entry.get("stdout") else ""
         stderr = (artifacts / entry["stderr"]).read_text(errors="replace") if entry.get("stderr") else ""
         exit = entry.get("exit_code")
@@ -959,8 +1077,11 @@ def collect(out: Path) -> dict[str, dict]:
                     raw = candidate
         if raw is None:
             stderr += "\nngspice wrote no raw file\n"
-        result = base_result(u, deck_path, stdout, stderr, exit, entry.get("duration_s"))
-        result["deck"] = f"{u.uid}.spice"
+        result = base_result(u, deck_path, stdout, stderr, exit, entry.get("duration_s"),
+                             raw_path=raw or out / "no-raw-file", sources=sent)
+        if unmatched:
+            result["completed"] = False
+            result["problems"] = unmatched + result["problems"]
         result.update(backend=report.get("backend"), job_id=remote.get("job_id"),
                       instance_type=remote.get("instance_type"), cpu_model=worker.get("cpu_model"),
                       pdk_version=pdk,
@@ -1018,16 +1139,27 @@ def requested_units(out: Path) -> list[str]:
     return [entry["id"] for entry in json.loads(request.read_text())["decks"]]
 
 
+def unreturned_units(out: Path) -> list[str]:
+    """Requested units the fleet's own report does not contain. A later local
+    run of one of them does not make the submitted campaign complete."""
+    report = out / "report.json"
+    units = json.loads(report.read_text()).get("units", []) if report.is_file() else []
+    reported = {entry["id"] for entry in units}
+    return [uid for uid in requested_units(out) if uid not in reported]
+
+
 def regrade(out: Path) -> int:
-    """Regrade the latest attempt of every unit under out; 1 if any fails or
-    a requested unit has no attempt."""
+    """Regrade the latest attempt of every unit under out; 1 if any fails, a
+    requested unit has no attempt or is not in the fleet report, or the
+    negative control does not respond as expected."""
     directories = attempt_dirs(out)
     if not directories:
         print(f"no attempts under {out}", file=sys.stderr)
         return 1
     passed = True
+    unreturned = unreturned_units(out)
     for uid in requested_units(out):
-        if uid not in directories:
+        if uid not in directories or uid in unreturned:
             print(uid, "FAIL (requested, but no result came back)")
             passed = False
     for uid, directory in sorted(directories.items()):
@@ -1040,6 +1172,12 @@ def regrade(out: Path) -> int:
         raw = directory / f"{uid}.raw"
         v = check_result(r, raw)
         write_json(directory / "verdict.json", v)
+        if "control" in v:
+            print(uid, "CONTROL", v["control"])
+            if v["control"] != "expected":
+                print(r.get("solver_message") or "; ".join(v["problems"]))
+                passed = False
+            continue
         print(uid, "PASS" if v["pass"] else "FAIL", v["n_problems"], "problems",
               "MISSES " + ", ".join(m["what"] for m in v["misses"]) if v["misses"]
               else "" if v["within_limits"] else "LIMITS NOT ASSESSED")
@@ -1051,7 +1189,8 @@ def regrade(out: Path) -> int:
 
 def summary(r: dict) -> str:
     return json.dumps({k: r.get(k) for k in ("uid", "completed", "pass", "within_limits", "points",
-                                             "wall_s", "tlast", "solver_message", "problems", "misses")})
+                                             "wall_s", "tlast", "solver_message", "problems", "misses",
+                                             *(["control"] if "control" in r else []))})
 
 
 def main(argv: list[str]) -> int:

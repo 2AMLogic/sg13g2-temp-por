@@ -76,7 +76,23 @@ def startup_cell(r: dict, key: str) -> str:
     return f"{_s(s['startup_s'])} (VDD {_f(s['vdd_at_valid_v'], fmt='{:.2f}')} V)"
 
 
-def markdown(results: dict, record_id: str) -> str:
+def control_text(r: dict) -> str:
+    """What the negative control showed, from its own outcome."""
+    outcome = r.get("control")
+    if not r.get("completed"):
+        return (f"**Inconclusive:** it did not finish ({r.get('solver_message')}). A simulator abort "
+                "shows neither a stopped nor an illegal state.")
+    if outcome == "expected":
+        return ("**Expected response:** no chop period in any steady window counts (clocks stopped "
+                "or in an illegal state).")
+    if outcome == "unexpected":
+        start = r.get("first_valid") or {}
+        return ("**Unexpected response:** chop periods count with the startup path removed"
+                + (f", from {_s(start.get('t_valid_s'))}" if start.get("pass") else "") + ".")
+    return "**Inconclusive:** the waveform does not cover the run, or this result has no control grade."
+
+
+def markdown(results: dict, record_id: str, unreturned: list[str] = ()) -> str:
     units = [u for u in run.UNITS if u.uid in results]
     control = results.get(run.CONTROL.uid)
     passed = [u for u in units if results[u.uid].get("pass")]
@@ -91,6 +107,11 @@ def markdown(results: dict, record_id: str) -> str:
     else:
         head = (f"**PARTIAL RECORD: {len(units)} of {len(run.UNITS)} units have results; "
                 f"{len(passed)} passes, {len(within)} within limits.**")
+    if unreturned:
+        head = ("**FAIL: INCOMPLETE FLEET CAMPAIGN. Requested but not in the fleet report: "
+                + ", ".join(f"`{uid}`" for uid in unreturned)
+                + ".** Any result shown for one of them comes from a separate run (see its backend).\n> "
+                + head)
     lines = [f"# Clock generator at tt on three supply waveforms, {record_id}", "",
              f"> {head}", "",
              "A unit passes only if its transient reached the stated stop time and every full chop "
@@ -156,7 +177,9 @@ def markdown(results: dict, record_id: str) -> str:
         f"|dI|/I <= {run.CURRENT_TOL * 100:g} % and |d overlap|, |d dead time| <= {run.TIMING_TOL_S * 1e9:g} ns.",
         f"- Solver settings from the archived decks: {solver_text(results)}.",
         "- Waveforms must cover both window endpoints and stay within the sampling bound "
-        "reported for each unit below.",
+        "reported for each unit below. A startup, first-valid or recovery time is claimed only "
+        "if the waveform covers its interval at that bound and the saved VDD follows the supply "
+        f"within {run.RAIL_V * 1e3:g} mV.",
         "",
         "## Run inputs", "",
         "| unit | backend | job | instance | ngspice | IHP-Open-PDK | max step (ns) | tick (ns) |",
@@ -169,9 +192,9 @@ def markdown(results: dict, record_id: str) -> str:
                      f"{_f(r.get('tick_s'), 1e9, fmt='{:g}')} |")
     lines += ["", "| unit | generator netlist SHA-256 | core netlist SHA-256 | deck SHA-256 |",
               "|---|---|---|---|",
-              *[f"| `{u.uid}` | `{results[u.uid].get('netlist_sha256', 'unknown')}` | "
-                f"`{results[u.uid].get('core_netlist_sha256', 'unknown')}` | "
-                f"`{results[u.uid].get('deck_sha256', 'unknown')}` |" for u in units],
+              *[f"| `{u.uid}` | `{results[u.uid].get('netlist_sha256') or 'unknown'}` | "
+                f"`{results[u.uid].get('core_netlist_sha256') or 'unknown'}` | "
+                f"`{results[u.uid].get('deck_sha256') or 'unknown'}` |" for u in units],
               "",
               "## Results", "",
               "| unit | pass | points | wall (s) | f_osc (kHz) | f_chop (kHz) | periods | startup | first valid from 0 s | "
@@ -217,20 +240,26 @@ def markdown(results: dict, record_id: str) -> str:
               "| wave | f_osc max (kHz) | f_osc half (kHz) | df/f | I_gen max (uA) | I_gen half (uA) | dI/I | "
               "overlap max / half (ns) | dead max / half (ns) | within the tolerances |",
               "|---|---|---|---|---|---|---|---|---|---|"]
+    lines[-2] = lines[-2].replace("| wave |", "| wave | window |")
+    lines[-1] += "---|"
     for w in run.WAVES:
         a, b = results.get(run.Unit(w, "max").uid), results.get(run.Unit(w, "half").uid)
         if not (a and b):
             continue
-        name = list(run.Unit(w, "max").windows)[-1]
-        c = run.convergence(a, b, name)
-        ta, tb = (a.get("timing") or {}).get(name) or {}, (b.get("timing") or {}).get(name) or {}
-        lines.append(f"| `{w}` | {_f(a.get('f_osc_hz'), 1e-3, fmt='{:.2f}')} | {_f(b.get('f_osc_hz'), 1e-3, fmt='{:.2f}')} | "
-                     f"{_f(c['f_rel'], 100, '%', '{:+.2f}')} | {_f(a.get('iclk_a'), 1e6)} | {_f(b.get('iclk_a'), 1e6)} | "
-                     f"{_f(c['i_rel'], 100, '%', '{:+.2f}')} | {_f(ta.get('worst_overlap_s'), 1e9)} / {_f(tb.get('worst_overlap_s'), 1e9)} | "
-                     f"{_f(ta.get('worst_dead_s'), 1e9)} / {_f(tb.get('worst_dead_s'), 1e9)} | "
-                     f"{'-' if c['within'] is None else 'yes' if c['within'] else 'no'} |")
-    lines += ["", "A blank comparison means one of the two units did not pass, so there is nothing to "
-               "compare; `no` means the two steps disagree by more than the declared tolerance.", ""]
+        windows = list(run.Unit(w, "max").windows)
+        c = run.convergence(a, b, windows)
+        for name in windows:
+            ta, tb = (a.get("timing") or {}).get(name) or {}, (b.get("timing") or {}).get(name) or {}
+            lines.append(f"| `{w}` | {name} | {_f(a.get('f_osc_hz'), 1e-3, fmt='{:.2f}')} | {_f(b.get('f_osc_hz'), 1e-3, fmt='{:.2f}')} | "
+                         f"{_f(c['f_rel'], 100, '%', '{:+.2f}')} | {_f(a.get('iclk_a'), 1e6)} | {_f(b.get('iclk_a'), 1e6)} | "
+                         f"{_f(c['i_rel'], 100, '%', '{:+.2f}')} | {_f(ta.get('worst_overlap_s'), 1e9)} / {_f(tb.get('worst_overlap_s'), 1e9)} | "
+                         f"{_f(ta.get('worst_dead_s'), 1e9)} / {_f(tb.get('worst_dead_s'), 1e9)} | "
+                         f"{'-' if c['within'] is None else 'yes' if c['within'] else 'no'} |")
+    lines += ["", "The last column is one decision per wave over every window. `yes` means every "
+               "comparison was made and passed; `no` means the two steps disagree by more than a "
+               "declared tolerance; `-` means evidence is missing (a unit did not pass, or a window "
+               "lacks a handover time) and none of the comparisons made failed. The frequency and "
+               "current columns are those of the measurement window.", ""]
 
     brown = [u for u in units if u.wave == "brownout"]
     if brown:
@@ -244,7 +273,7 @@ def markdown(results: dict, record_id: str) -> str:
             lines.append(f"| `{u.uid}` | {startup_cell(r, 'startup')} | "
                          f"{', '.join(_f(v, 1, fmt='{:.2f}') for v in d.get('phase_levels_at_bottom_v', [])) or '-'} | "
                          f"{d.get('chop_rises_in_dip', '-')} | {d.get('periods_after_return', '-')} | "
-                         f"{d.get('bad_after_return', '-')} | {d.get('sequence', '-')} | {startup_cell(r, 'recovery')} |")
+                         f"{d.get('bad_after_return', '-')} | {(r.get('recovery') or {}).get('sequence') or '-'} | {startup_cell(r, 'recovery')} |")
         lines += ["", "The phases are read at the end of the dip, just before VDD returns. A bad "
                    "period after the return is one that fails any counting condition, zero or "
                    "several phases high included.", ""]
@@ -254,15 +283,8 @@ def markdown(results: dict, record_id: str) -> str:
         lines += ["### Negative control: the startup path disabled", "",
                   f"`{run.CONTROL.uid}` is the same deck with the first ring stage made like the "
                   "other four (NMOS 0.15 um instead of 0.18 um), so the ring has no built-in "
-                  f"asymmetry to leave its metastable point. Netlist SHA-256 `{r.get('netlist_sha256', 'unknown')}`. "
-                  + (f"It did not finish: {r.get('solver_message')}." if not r.get("completed") else
-                     f"From the discharged rail the clocks {'count' if r.get('startup', {}).get('pass') else 'never count'} "
-                     f"from {_s((r.get('startup') or {}).get('t_valid_s'))} "
-                     f"(startup {_s((r.get('startup') or {}).get('startup_s'))}); "
-                     f"the window {'passes' if r.get('pass') else 'fails'} the count"
-                     + (f" ({'; '.join(r.get('problems', [])[:3])})" if r.get("problems") else "") + ".")
-                  + " This control is reported, not graded: it shows what the checker does with a "
-                  "generator whose startup path is removed.", ""]
+                  f"asymmetry to leave its metastable point. Netlist SHA-256 `{r.get('netlist_sha256') or 'unknown'}`. "
+                  + control_text(r), ""]
 
     lines += ["### Current against the design-note budget", "",
               "| unit | I_gen (uA) | against the 1.0 uA budget |", "|---|---|---|"]
@@ -327,11 +349,12 @@ def write_record(out: Path, record_id: str) -> None:
                     suffix = "spice" if path == deck else name
                     (artifacts / f"{uid}.{suffix}.gz").write_bytes(
                         gzip.compress(path.read_bytes(), mtime=0))
-        report = out / "report.json"
-        if report.is_file():
-            (artifacts / "report.json.gz").write_bytes(gzip.compress(report.read_bytes(), mtime=0))
+        for name in ("report.json", "request.json", "sources.json"):
+            path = out / name
+            if path.is_file():
+                (artifacts / f"{name}.gz").write_bytes(gzip.compress(path.read_bytes(), mtime=0))
         rendered = stage / "record.md"
-        rendered.write_text(markdown(results, record_id).rstrip() + "\n")
+        rendered.write_text(markdown(results, record_id, run.unreturned_units(out)).rstrip() + "\n")
         # Reserve the append-only ID after staging. Publish the index last.
         try:
             target.mkdir()

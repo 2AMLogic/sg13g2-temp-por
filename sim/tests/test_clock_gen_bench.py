@@ -41,7 +41,7 @@ def _square(t, period, first, duty=0.5, lo=0.0, hi=1.2):
 
 
 def synth(start, stop, dt=20e-9, f_osc=F_OSC, handover=20e-9, skew=0.0, edge=2e-9,
-          bad_first=0, fine=None, fine_from=None):
+          bad_first=0, fine=None, fine_from=None, supply=None):
     """(time, signals) of a generator from a discharged rail: the ring starts
     at `start` + 0.3 us, chop toggles at every oscillator fall after the
     first, and the phases advance `handover` after every chop rise, p1 first.
@@ -87,7 +87,8 @@ def synth(start, stop, dt=20e-9, f_osc=F_OSC, handover=20e-9, skew=0.0, edge=2e-
             sig[i] = value
         phases.append(sig)
     return t, {"osc": osc, "chop": chop, "p1": phases[0], "p2": phases[1],
-               "p3": phases[2], "vdd": array("d", [1.2] * len(t))}
+               "p3": phases[2],
+               "vdd": array("d", (1.2 if supply is None else run.supply_at(supply, x) for x in t))}
 
 
 class CountTests(unittest.TestCase):
@@ -383,12 +384,12 @@ class HandoverTests(unittest.TestCase):
                 "timing": {"steady": {"worst_overlap_s": 0.8e-9, "worst_dead_s": 1.0e-9}}}
         near = {**base, "f_osc_hz": 378e3, "iclk_a": 1.09e-6,
                 "timing": {"steady": {"worst_overlap_s": 0.9e-9, "worst_dead_s": 1.1e-9}}}
-        c = run.convergence(base, near, "steady")
+        c = run.convergence(base, near, ["steady"])
         self.assertTrue(c["within"])
         self.assertAlmostEqual(c["f_rel"], -2e3 / 380e3)
         far = {**near, "f_osc_hz": 374e3}
-        self.assertFalse(run.convergence(base, far, "steady")["within"])
-        self.assertIsNone(run.convergence(base, {**near, "pass": False}, "steady")["within"])
+        self.assertFalse(run.convergence(base, far, ["steady"])["within"])
+        self.assertIsNone(run.convergence(base, {**near, "pass": False}, ["steady"])["within"])
 
 
 class DeckTests(unittest.TestCase):
@@ -568,7 +569,7 @@ class RawTests(unittest.TestCase):
         """A synthetic good run: coarse samples, the last TIMING_S at the tick."""
         def call(cmd, cwd=None, stdout=None, stderr=None):
             t, y = synth(0.0, unit.stop, dt=unit.window_step, fine=unit.tick_s,
-                         fine_from=unit.stop - run.TIMING_S)
+                         fine_from=unit.stop - run.TIMING_S, supply=unit.supply)
             if sparse:
                 t, y = t[-1:], {name: sig[-1:] for name, sig in y.items()}
             written = next(ln.split()[1] for ln in (cwd / cmd[-1]).read_text().splitlines()
@@ -646,7 +647,8 @@ class RawTests(unittest.TestCase):
         unit = run.Unit("fast10us", "max")
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "x.raw"
-            t, y = synth(0.0, unit.stop, dt=unit.window_step, fine=unit.tick_s, fine_from=unit.stop - run.TIMING_S)
+            t, y = synth(0.0, unit.stop, dt=unit.window_step, fine=unit.tick_s, fine_from=unit.stop - run.TIMING_S,
+                         supply=unit.supply)
             self._write_raw(path, t, y)
             result = {"uid": unit.uid, "wave": unit.wave, "step": unit.step, "completed": True, "exit": 0,
                       "points": len(t), "wall_s": 1.0, "tlast": unit.stop, "m_idd": -1.16e-6, "m_ild": 5e-8}
@@ -661,7 +663,7 @@ class RawTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "x.raw"
             t, y = synth(0.0, unit.stop, dt=unit.window_step, fine=unit.tick_s,
-                         fine_from=unit.stop - run.TIMING_S)
+                         fine_from=unit.stop - run.TIMING_S, supply=unit.supply)
             self._write_raw(path, t, y)
             result = {"uid": unit.uid, "wave": unit.wave, "step": unit.step, "completed": True, "exit": 0,
                       "points": len(t), "wall_s": 1.0, "tlast": unit.stop, "m_idd": -1.04e-6, "m_ild": 5e-8}
@@ -675,18 +677,32 @@ class RawTests(unittest.TestCase):
             self.assertEqual(v["misses"], [])
             self.assertIsNone(v["within_limits"])
 
+    @staticmethod
+    def _sent(out: Path, unit):
+        """What submit keeps about a unit: its deck and source identities."""
+        (out / "decks").mkdir(parents=True, exist_ok=True)
+        path = out / "decks" / f"{unit.uid}.spice"
+        path.write_text(run.deck(unit, f"{unit.uid}.raw"))
+        sources = out / "sources.json"
+        known = json.loads(sources.read_text()) if sources.is_file() else {}
+        known[unit.uid] = {"deck_sha256": run.sha256_of(path),
+                           **run.source_identities(run.netlist_text(unit))}
+        sources.write_text(json.dumps(known))
+
     def _fleet_run(self, out: Path, unit, fine=True):
         """What klt sim leaves behind: artifacts/<id>/{deck,stdout.bin,stderr.bin,raw}."""
         artifacts = out / "artifacts" / unit.uid
         artifacts.mkdir(parents=True)
-        (artifacts / f"{unit.uid}.spice").write_text(run.deck(unit))
+        (artifacts / f"{unit.uid}.spice").write_text(run.deck(unit, f"{unit.uid}.raw"))
+        self._sent(out, unit)
         t, y = synth(0.0, unit.stop, dt=unit.window_step,
-                     fine=unit.tick_s if fine else None, fine_from=unit.stop - run.TIMING_S)
+                     fine=unit.tick_s if fine else None, fine_from=unit.stop - run.TIMING_S,
+                     supply=unit.supply)
         self._write_raw(artifacts / f"{unit.uid}.raw", t, y)
         (artifacts / "stdout.bin").write_text(f"n = {len(t)}\ntlast = {unit.stop}\nm_idd = -1.04e-6\nm_ild = 5.0e-8\n")
         (artifacts / "stderr.bin").write_text("")
         return {"id": unit.uid, "status": "pass", "exit_code": 0, "timed_out": False, "duration_s": 12.5,
-                "engine_version": "47", "deck": f"{unit.uid}.spice", "deck_sha256": "a" * 64,
+                "engine_version": "47", "deck": f"{unit.uid}.spice", "deck_sha256": run.sha256_of(out / "decks" / f"{unit.uid}.spice"),
                 "stdout": f"{unit.uid}/stdout.bin", "stderr": f"{unit.uid}/stderr.bin",
                 "outputs": [f"{unit.uid}/{unit.uid}.raw"], "missing_outputs": [], "diagnostics": []}
 
@@ -698,11 +714,13 @@ class RawTests(unittest.TestCase):
             bad = run.Unit("fast10us", "half")
             artifacts = out / "artifacts" / bad.uid
             artifacts.mkdir(parents=True)
-            (artifacts / f"{bad.uid}.spice").write_text(run.deck(bad))
+            (artifacts / f"{bad.uid}.spice").write_text(run.deck(bad, f"{bad.uid}.raw"))
+            self._sent(out, bad)
             (artifacts / "stdout.bin").write_text("n = 1.0e+03\ntlast = 0.00017\n")
             (artifacts / "stderr.bin").write_text("doAnalyses: TRAN: Timestep too small at node xdut.ro2\ntran simulation(s) aborted\n")
             report = {"backend": "batch", "units": [good, {**good, "id": bad.uid, "status": "error", "exit_code": 1,
-                                                           "deck": f"{bad.uid}.spice", "stdout": f"{bad.uid}/stdout.bin",
+                                                           "deck": f"{bad.uid}.spice",
+                                                           "deck_sha256": run.sha256_of(out / "decks" / f"{bad.uid}.spice"), "stdout": f"{bad.uid}/stdout.bin",
                                                            "stderr": f"{bad.uid}/stderr.bin", "outputs": [],
                                                            "missing_outputs": [f"{bad.uid}.raw"]}],
                       "environment": {"remote": {"job_id": "klt-sim-test", "instance_type": "c7i.4xlarge",
@@ -754,6 +772,129 @@ class RawTests(unittest.TestCase):
 
             with mock.patch.object(run.subprocess, "call", side_effect=fleet):
                 self.assertEqual(run.main(["submit", str(out), "^fast10us_max$"]), 3)
+
+
+class EvidenceTests(unittest.TestCase):
+    def _trace(self, unit, supply=None, start=0.0):
+        """A good run of `unit`; the ends of both steady windows at the tick."""
+        t, y = synth(start, unit.stop, dt=unit.window_step, fine=unit.tick_s,
+                     fine_from=unit.stop - run.TIMING_S, supply=supply or unit.supply)
+        return t, y
+
+    def _check(self, unit, t, y):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "x.raw"
+            RawTests._write_raw(path, t, y)
+            return run.check_result({"uid": unit.uid, "wave": unit.wave, "step": unit.step,
+                                     "variant": unit.variant, "completed": True, "exit": 0,
+                                     "m_idd": -1.04e-6, "m_ild": 5e-8}, path)
+
+    def test_a_brownout_trace_that_never_dipped_shows_no_recovery(self):
+        unit = run.Unit("brownout", "max")
+        t, y = self._trace(unit, supply=unit.supply[:2])
+        v = self._check(unit, t, y)
+        self.assertFalse(v["pass"])
+        self.assertFalse(v["recovery"]["pass"])
+        self.assertIsNone(v["recovery"]["startup_s"])
+        self.assertIsNone(v["dip"])
+        self.assertTrue(any("recovery: saved VDD" in p for p in v["problems"]), v["problems"])
+
+    def test_a_missing_startup_prefix_claims_no_first_valid_time(self):
+        unit = run.Unit("fast10us", "max")
+        t, y = self._trace(unit)
+        k = next(i for i, x in enumerate(t) if x >= 110e-6)
+        v = self._check(unit, t[k:], {n: s[k:] for n, s in y.items()})
+        self.assertTrue(v["windows"]["steady"]["pass"], v["windows"]["steady"]["problems"])
+        self.assertFalse(v["pass"])
+        for key in ("startup", "first_valid"):
+            self.assertIsNone(v[key]["t_valid_s"])
+
+    def test_a_gap_in_the_startup_interval_is_not_covered(self):
+        unit = run.Unit("fast10us", "max")
+        t, y = self._trace(unit)
+        keep = [i for i, x in enumerate(t) if not 20e-6 < x < 20.1e-6]
+        t = array("d", (t[i] for i in keep))
+        y = {n: array("d", (s[i] for i in keep)) for n, s in y.items()}
+        self.assertIn("sample gap", run.coverage(t, y, unit, 0.0, unit.stop)[0])
+
+    def test_control_outcome_tells_stopped_clocks_from_counting_and_abort(self):
+        unit = run.CONTROL
+        t, y = self._trace(unit)
+        self.assertEqual(self._check(unit, t, y)["control"], "unexpected")
+        stopped = {n: (s if n == "vdd" else array("d", bytes(8 * len(t)))) for n, s in y.items()}
+        self.assertEqual(self._check(unit, t, stopped)["control"], "expected")
+        self.assertEqual(run.check_result({"wave": unit.wave, "step": unit.step, "variant": unit.variant,
+                                           "completed": False}, Path("none"))["control"], "inconclusive")
+
+
+class ProvenanceTests(unittest.TestCase):
+    unit = run.Unit("fast10us", "max")
+
+    def _campaign(self, out):
+        entry = RawTests()._fleet_run(out, self.unit)
+        (out / "report.json").write_text(json.dumps({"backend": "batch", "units": [entry]}))
+        return out / "artifacts" / self.unit.uid
+
+    def test_identities_come_from_the_submit_not_the_checkout(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            (self._campaign(out) / f"{self.unit.uid}.spice").unlink()      # raw found without it
+            sent = json.loads((out / "sources.json").read_text())[self.unit.uid]
+            with mock.patch.object(run, "netlist_text", return_value="changed"):
+                r = run.collect(out)[self.unit.uid]
+            self.assertTrue(r["pass"], r["problems"])
+            self.assertEqual(r["netlist_sha256"], sent["netlist_sha256"])
+            self.assertEqual(r["deck_sha256"], sent["deck_sha256"])
+
+    def test_a_deck_that_does_not_match_is_not_graded(self):
+        for which in ("returned", "submitted", "report", "sources"):
+            with self.subTest(which), tempfile.TemporaryDirectory() as tmp:
+                out = Path(tmp)
+                artifacts = self._campaign(out)
+                if which == "returned":
+                    (artifacts / f"{self.unit.uid}.spice").write_text("* other\n")
+                elif which == "submitted":
+                    (out / "decks" / f"{self.unit.uid}.spice").write_text("* other\n")
+                elif which == "report":
+                    report = json.loads((out / "report.json").read_text())
+                    report["units"][0]["deck_sha256"] = "a" * 64
+                    (out / "report.json").write_text(json.dumps(report))
+                else:
+                    (out / "sources.json").unlink()
+                r = run.collect(out)[self.unit.uid]
+                self.assertFalse(r["completed"])
+                self.assertFalse(r["pass"])
+
+    def test_a_local_run_does_not_complete_the_fleet_report(self):
+        half = run.Unit("fast10us", "half")
+        with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()):
+            out = Path(tmp)
+            self._campaign(out)
+            (out / "request.json").write_text(json.dumps({"decks": [{"id": self.unit.uid}, {"id": half.uid}]}))
+            run.collect(out)
+            with mock.patch.object(run.subprocess, "call", side_effect=RawTests()._finished(half)):
+                self.assertEqual(run.main(["local", tmp, half.wave, half.step]), 0)
+            self.assertEqual(run.main(["collect", tmp]), 1)
+            self.assertEqual(run.main(["check", tmp]), 1)
+            with mock.patch.object(record, "HERE", out):
+                record.write_record(out, "partial")
+            self.assertIn("INCOMPLETE FLEET CAMPAIGN. Requested but not in the fleet report: `fast10us_half`",
+                          (out / "records" / "partial.md").read_text())
+
+
+class ConvergenceTests(unittest.TestCase):
+    base = {"pass": True, "f_osc_hz": 380e3, "iclk_a": 1.1e-6,
+            "timing": {w: {"worst_overlap_s": 0.0, "worst_dead_s": 1e-9} for w in ("predip", "recovered")}}
+
+    def test_every_window_is_compared(self):
+        other = {**self.base, "timing": {**self.base["timing"],
+                                         "predip": {"worst_overlap_s": 0.0, "worst_dead_s": 4e-9}}}
+        self.assertFalse(run.convergence(self.base, other, ["predip", "recovered"])["within"])
+
+    def test_missing_timing_is_not_a_pass(self):
+        other = {**self.base, "timing": {}}
+        self.assertIsNone(run.convergence(self.base, other, ["predip", "recovered"])["within"])
+        self.assertTrue(run.convergence(self.base, self.base, ["predip", "recovered"])["within"])
 
 
 class RecordTests(unittest.TestCase):
@@ -815,19 +956,21 @@ class RecordTests(unittest.TestCase):
         half = {**good, "uid": "fast10us_half", "step": "half", "f_osc_hz": 396.0e3, "iclk_a": 1.04e-6,
                 "timing": {"steady": {**good["timing"]["steady"], "worst_overlap_s": 0.7e-9}}}
         text = record.markdown({"fast10us_max": good, "fast10us_half": half}, "cmp")
-        self.assertIn("| `fast10us` | 397.91 | 396.00 | -0.48% | 1.045 | 1.040 | -0.48% | 0.600 / 0.700 | "
+        self.assertIn("| `fast10us` | steady | 397.91 | 396.00 | -0.48% | 1.045 | 1.040 | -0.48% | 0.600 / 0.700 | "
                       "1.200 / 1.200 | yes |", text)
         brown = {**good, "uid": "brownout_max", "wave": "brownout",
                  "dip": {"phase_levels_at_bottom_v": [0.3, 0.0, 0.0], "chop_rises_in_dip": 4,
-                         "periods_after_return": 190, "bad_after_return": 2, "sequence": [None, 0, 1, 2]},
-                 "recovery": {"pass": True, "startup_s": 6e-6, "t_valid_s": 523.6e-6, "vdd_at_valid_v": 1.2},
+                         "periods_after_return": 190, "bad_after_return": 2},
+                 "recovery": {"pass": True, "startup_s": 6e-6, "t_valid_s": 523.6e-6, "vdd_at_valid_v": 1.2,
+                              "sequence": [2, 0, 1]},
                  "timing": {"predip": good["timing"]["steady"], "recovered": good["timing"]["steady"]}}
         text = record.markdown({"brownout_max": brown}, "brown")
         self.assertIn("| `brownout_max` | 4.000 us (VDD 1.20 V) | 0.30, 0.00, 0.00 | 4 | 190 | 2 | "
-                      "[None, 0, 1, 2] | 6.000 us (VDD 1.20 V) |", text)
-        control = {**good, "uid": run.CONTROL.uid, "variant": "nostartup", "netlist_sha256": "e" * 64}
+                      "[2, 0, 1] | 6.000 us (VDD 1.20 V) |", text)
+        control = {**good, "uid": run.CONTROL.uid, "variant": "nostartup", "netlist_sha256": "e" * 64,
+                   "control": "unexpected"}
         text = record.markdown({"nostartup_fast10us_max": control}, "ctl")
-        self.assertIn("From the discharged rail the clocks count from 14.000 us", text)
+        self.assertIn("chop periods count with the startup path removed, from 14.000 us", text)
         self.assertIn("NMOS 0.15 um instead of 0.18 um", text)
 
     def test_historical_results_are_graded_from_the_measured_current(self):
