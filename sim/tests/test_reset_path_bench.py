@@ -326,11 +326,12 @@ class BenchTests(unittest.TestCase):
         for line in section.splitlines():
             cells = [c.strip() for c in line.strip("|").split("|")]
             # A trip row names a corner and its temperature (1.20 V) or its supply.
-            if len(cells) == 7 and re.fullmatch(r"`\w+`", cells[0]):
-                temp, vdd = (int(cells[1]), 1.2) if re.fullmatch(r"-?\d+", cells[1]) else (125, float(cells[1]))
-                note[run.unit("full", cells[0].strip("`"), temp, vdd).uid] = cells[2:]
-        # 33 points at 1.20 V and the five tightest at the other two supplies.
-        self.assertEqual(len(note), 43)
+            if len(cells) in (7, 8) and re.fullmatch(r"`\w+`", cells[0]):
+                temp, vdd = (int(cells[1]), 1.2) if len(cells) == 7 else (int(cells[1]), float(cells[2]))
+                note[run.unit("full", cells[0].strip("`"), temp, vdd).uid] = cells[-5:]
+        # 33 points at 1.20 V; the five tightest at the other two supplies, the
+        # unmeasured ones included; and the five more units of the admitted slice.
+        self.assertEqual(len(note), 48)
         self.assertNotIn("WAVE2_TABLE_HERE", section)
         source = (SIM / "reset-path" / "records" / f"{record_id}.md").read_text()
         trips = source.split("## Paired trips\n", 1)[1].split("\n## ", 1)[0]
@@ -354,7 +355,7 @@ class BenchTests(unittest.TestCase):
                 c = cells_of[uid]
                 self.assertEqual(bracket, c[1])
                 self.assertTrue(close(falling, float(c[3]), 4), (falling, c[3]))
-                self.assertTrue(close(hys, float(c[4]) * 1e-3, 1), (hys, c[4]))
+                self.assertTrue(close(hys, float(c[4]), 1), (hys, c[4]))
                 self.assertEqual(edges, c[9])
                 self.assertTrue(close(current, float(c[7]), 3), (current, c[7]))
                 # Every listed point is within both proposed rows and made one round trip.
@@ -880,7 +881,9 @@ class BenchTests(unittest.TestCase):
                 delays = md.split("## Release delay intervals\n", 1)[1].split("\n## ", 1)[0]
                 rows = [line.strip("|").split("|") for line in delays.splitlines()
                         if "| 12 V/s recovery from 0.4 V |" in line]
-                self.assertEqual(len(rows), sum(differences.traces_return(v) for v in now.values()))
+                # Every unit that ran the return has a row; a return whose bracket
+                # search lost a trial (2026-12-28, wcs at -40 C) is listed unscored.
+                self.assertEqual(len(rows), sum("m_rel4_start" in v for v in now.values()))
                 for cells in rows:
                     cells = [cell.strip() for cell in cells]
                     # The record's table also carries the independent 1.06 V deadline

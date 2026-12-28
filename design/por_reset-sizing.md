@@ -315,15 +315,38 @@ current above 10 µA at 125 °C in the fast corners is not the buffer's.
 The five points with the smallest margin to either row, misses first and the
 `hbt_*` copies of `tt` counted once, are `ff`, `bcs`, `fs`, `res_wcs` and
 `tt` at 125 °C (62.3, 63.8, 68.2, 76.2 and 76.5 mV; every row 2 margin is at
-least 68 mV). At 1.08 and 1.32 V:
+least 68 mV). At 1.08 and 1.32 V two of the ten ran, `bcs` from the one slice
+the fleet admitted: the same 0.98828 to 0.99102 V bracket, a 0.9258 V falling decision,
+63.8 mV and two transitions each. The other eight are listed as unmeasured:
+six slices carrying them were refused `batch_no_capacity`
+through 600 s capacity waits each (five to six launch attempts; diagnostics
+in the record), and this host does not run grids locally.
 
-WAVE2_TABLE_HERE
+| Corner | T (°C) | VDD (V) | Rising bracket (V) | Falling decision (V) | Paired hysteresis (mV) | Comparator / pin transitions | Released current (µA) |
+|---|---:|---:|---|---:|---:|---|---:|
+| `ff` | 125 | 1.08 | unmeasured (fleet refusal) | unmeasured | unmeasured | unmeasured | unmeasured |
+| `ff` | 125 | 1.32 | unmeasured (fleet refusal) | unmeasured | unmeasured | unmeasured | unmeasured |
+| `bcs` | 125 | 1.08 | 0.98828 to 0.99102 | 0.9258 | 63.8 | 2 / 2 | 10.837 |
+| `bcs` | 125 | 1.32 | 0.98828 to 0.99102 | 0.9258 | 63.8 | 2 / 2 | 13.072 |
+| `fs` | 125 | 1.08 | unmeasured (fleet refusal) | unmeasured | unmeasured | unmeasured | unmeasured |
+| `fs` | 125 | 1.32 | unmeasured (fleet refusal) | unmeasured | unmeasured | unmeasured | unmeasured |
+| `res_wcs` | 125 | 1.08 | unmeasured (fleet refusal) | unmeasured | unmeasured | unmeasured | unmeasured |
+| `res_wcs` | 125 | 1.32 | unmeasured (fleet refusal) | unmeasured | unmeasured | unmeasured | unmeasured |
+| `tt` | 125 | 1.08 | unmeasured (fleet refusal) | unmeasured | unmeasured | unmeasured | unmeasured |
+| `tt` | 125 | 1.32 | unmeasured (fleet refusal) | unmeasured | unmeasured | unmeasured | unmeasured |
+| — | — | — | *also run, from the same admitted slice* | | | | |
+| `bcs` | 27 | 1.08 | 0.98828 to 0.99102 | 0.9035 | 86.2 | 2 / 2 | 6.425 |
+| `bcs` | 27 | 1.32 | 0.98828 to 0.99102 | 0.9035 | 86.1 | 2 / 2 | 8.239 |
+| `res_bcs` | 125 | 1.32 | 0.98828 to 0.99102 | 0.9126 | 77.1 | 2 / 2 | 9.249 |
+| `wcs` | 125 | 1.08 | 0.98828 to 0.99102 | 0.9068 | 82.9 | 2 / 2 | 5.206 |
+| `wcs` | 125 | 1.32 | 0.98828 to 0.99102 | 0.9068 | 82.9 | 2 / 2 | 6.624 |
 
 **What else moved, at the same 33 points against the first cut's latest
 records.** Rows 2 and 3 go from 30 and 30 units within to 33 and 33, the
 paused startups from 30 to 33, and the 12 V/s recovery from 0.4 V (row 4d)
-from 18 within to 32: `ff`, `fs` and `bcs` at 125 °C no longer release below
-0.92 V on the return. The 3 µs faults keep their delays (at 0.60 V 2.09 to
+from 18 within to 32 (`wcs` at −40 °C is unscored: its bracket search lost a
+trial): `ff`, `fs` and `bcs` at 125 °C no longer release below 0.92 V on the
+return. The 3 µs faults keep their delays (at 0.60 V 2.09 to
 3.02 µs from overdrive entry, at trip − 50 mV 1.47 to 2.23 µs): 25 within at
 0.60 V against 24, and 32 at trip − 50 mV against 28, the rest unscored. The
 1 µs dip moves the other way: row 4a goes from 19 within to 9, and the ten
