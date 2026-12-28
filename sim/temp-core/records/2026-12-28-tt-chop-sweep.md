@@ -29,6 +29,10 @@
   125 C. **No 100 kHz unit has a result**, and neither has any nominal-clock
   rerun unit, so the trim is the baseline's nominal-clock 27 C PTAT, which the
   record states.
+- **Still open under #89:** the other eight units (100 kHz at -40 / 27 /
+  125 C, nominal-clock rerun at -40 / 27 / 125 C, 400 kHz at -40 / 27 C). #89
+  stays open until they are run, with a longer `timeout_s` or on a faster
+  instance.
 
 ## Local single-unit probe (not part of this record)
 
@@ -44,7 +48,7 @@ A comparison, not a spec check: no unit is graded and no bound is applied.
 Schematic level, `fast10us` ramp (0.12 V/us, 2 ms hold), `tt`, 1.20 V. **Junction (`pnpMPA`) mismatch is not modelled**, no device mismatch is sampled, and there are no layout parasitics.
 
 - DUT netlist: `design/ptat_ctat_core.spice`, sha256 `0f9621e996aa9d3c383f77f1b9fae0cc4c117ac9607192eec49f00206f76d59c`
-- Temperatures [-40, 27, 125] C; nominal is rerun in the same job as half and twice, so all three columns describe one run.
+- Temperatures [-40, 27, 125] C; nominal is submitted in the same job as half and twice, but not every nominal unit has a result: a nominal cell marked `*` is borrowed from `2026-12-25-tt-local` and is not from this run.
 - `klt sim` deck-list runs and backend: chopsweep: `batch`
 - Solver options, tried in order until the transient finishes; units finished per setting: `rshunt=1e12 cshunt=1e-15 itl4=100 method=gear`: 1; `rshunt=1e12 cshunt=1e-15 itl4=100`: 0; `rshunt=1e12 cshunt=1e-14 itl4=100 method=gear`: 0; `rshunt=1e12 cshunt=1e-15 itl4=500 method=gear reltol=1e-4`: 0; `rshunt=1e11 cshunt=2e-15 itl4=100 method=gear`: 0.
 

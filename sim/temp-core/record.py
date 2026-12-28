@@ -402,6 +402,13 @@ def sweep_markdown(out_dir: Path, values: dict, record_id: str) -> str:
     for path in sorted(out_dir.glob("**/report.json")):
         report = json.loads(path.read_text() or "{}")
         jobs.append(f"{path.parent.relative_to(out_dir)}: `{report.get('backend', 'unknown')}`")
+    if all(by.get((run.CHOP_S, t), {}).get("ptat") is not None for t in run.TEMPS):
+        provenance = ("nominal is rerun in the same job as half and twice, so all "
+                      "three columns describe one run.")
+    else:
+        provenance = ("nominal is submitted in the same job as half and twice, but "
+                      "not every nominal unit has a result: a nominal cell marked `*` "
+                      f"is borrowed from `{BASELINE.name}` and is not from this run.")
     out += [
         "A comparison, not a spec check: no unit is graded and no bound is applied.",
         "Schematic level, `fast10us` ramp (0.12 V/us, 2 ms hold), `tt`, 1.20 V. "
@@ -409,8 +416,7 @@ def sweep_markdown(out_dir: Path, values: dict, record_id: str) -> str:
         "sampled, and there are no layout parasitics.",
         "",
         f"- DUT netlist: `design/ptat_ctat_core.spice`, sha256 `{sha}`",
-        f"- Temperatures {list(run.TEMPS)} C; nominal is rerun in the same job as "
-        "half and twice, so all three columns describe one run.",
+        f"- Temperatures {list(run.TEMPS)} C; {provenance}",
         "- `klt sim` deck-list runs and backend: " + ("; ".join(jobs) or "none"),
         "- Solver options, tried in order until the transient finishes; units "
         "finished per setting: " + "; ".join(
@@ -433,7 +439,7 @@ def sweep_markdown(out_dir: Path, values: dict, record_id: str) -> str:
     if trim is None and same:
         # The baseline is this netlist on this waveform at the nominal clock,
         # so its 27 C PTAT is the nominal-clock trim when the rerun has none.
-        trim, trim_from = base[27].get("ptat"), f"`{BASELINE.name}`, whose record " \
+        trim, trim_from = base.get(27, {}).get("ptat"), f"`{BASELINE.name}`, whose record " \
             "states this netlist sha256 (the rerun's nominal-clock 27 C unit has no result)"
     out += [
         "",
@@ -469,7 +475,7 @@ def sweep_markdown(out_dir: Path, values: dict, record_id: str) -> str:
         """One cell; the nominal column may borrow the baseline's value."""
         x = by.get((c, t), {}).get(name)
         if x is None and c == run.CHOP_S and same:
-            x = base[t].get(name)
+            x = base.get(t, {}).get(name)
             if x is not None:
                 borrowed.add((t, name))
         return x
@@ -493,7 +499,7 @@ def sweep_markdown(out_dir: Path, values: dict, record_id: str) -> str:
                 "| CTAT rerun (V) | CTAT baseline (V) | difference (mV) |",
                 "|---|---|---|---|---|---|---|"]
         for t in run.TEMPS:
-            b, n = base[t], by.get((run.CHOP_S, t), {})
+            b, n = base.get(t, {}), by.get((run.CHOP_S, t), {})
             out.append(f"| {t} | {fmt(n.get('ptat'), 1, 4)} | {fmt(b.get('ptat'), 1, 4)} "
                        f"| {fmt(diff(n.get('ptat'), b.get('ptat')), 1e3, 2)} "
                        f"| {fmt(n.get('ctat'), 1, 4)} | {fmt(b.get('ctat'), 1, 4)} "

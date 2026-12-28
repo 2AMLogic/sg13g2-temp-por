@@ -286,6 +286,7 @@ class BenchTests(unittest.TestCase):
         self.assertIn("| `full_fast10us_tt_m40_120_100k` | not run | - |", text)
         self.assertIn("Gain trim: the nominal-clock (200 kHz) 27 C PTAT, `0.6000 V` "
                       "from this run, held at every frequency", text)
+        self.assertIn("so all three columns describe one run.", text)
         self.assertIn("| 100 kHz | 10 | 30 | 1000 | 120 | 1200 |", text)
         self.assertIn("| 400 kHz | 2.5 | 7.5 | 250 | 30 | 300 |", text)
 
@@ -305,6 +306,9 @@ class BenchTests(unittest.TestCase):
                 {"id": nom.uid, "status": "timeout", "diagnostics": [{"severity": "error", "code": "timeout", "message": "ngspice did not complete within 2400s, killed -- partial streams preserved"}]}]}))
             values, _ = record.collect(out, run.sweep_units())
             text = record.sweep_markdown(out, values, "t")
+        # no nominal unit has a result, so the record must not claim one run
+        self.assertNotIn("describe one run", text)
+        self.assertIn("is borrowed from `2026-12-25-tt-local` and is not from this run.", text)
         base = record.baseline_values()[27]["ptat"]
         self.assertIn(f"27 C PTAT, `{base:.4f} V` from `2026-12-25-tt-local`, whose record "
                       "states this netlist sha256 (the rerun's nominal-clock 27 C unit has "
