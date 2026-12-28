@@ -33,13 +33,32 @@ TEMPS, SUPPLIES = run.TEMPS, run.SUPPLIES
 FAST_RETURNS = (("rel2", "from 0.60 V"), ("rel3", "from trip − 50 mV"))
 
 
+#: Commit order of records that share a date; names alone do not give it.
+#: A later record of a listed date that is not listed here sorts after these.
+COMMIT_ORDER = (
+    "2026-12-26-resolved-holds-tt", "2026-12-26-corrected-tt", "2026-12-26-bracket-scored-tt",
+    "2026-12-26-latch-and-startup-tt", "2026-12-26-bounded-return-tt", "2026-12-26-shared-crossing-tt",
+    "2026-12-26-first-fleet-slices", "2026-12-26-retry-ladder-rerun-and-res-wcs",
+    "2026-12-26-fine-return-tt", "2026-12-26-remaining-corners-and-nohys",
+    "2026-12-26-fine-return-bcs-wcs", "2026-12-26-fine-return-ff-fs-tt",
+    "2026-12-26-return-hbt-bcs-wcs",
+    "2026-12-27-return-sf-res-bcs-wcs", "2026-12-27-return-tt-ss-ff", "2026-12-27-return-hbt-wcs",
+    "2026-12-27-return-fs-res-bcs", "2026-12-27-return-ss-res-wcs-bcs-wcs", "2026-12-27-return-nocap",
+    "2026-12-28-switched-coupling", "2026-12-28-switched-coupling-grid")
+
+
+def chronology(name: str) -> tuple[str, int, str]:
+    order = COMMIT_ORDER.index(name) if name in COMMIT_ORDER else len(COMMIT_ORDER)
+    return name[:10], order, name
+
+
 def records_on(dut: str) -> list[str]:
-    """Records whose DUT is this export, oldest first by record name."""
+    """Records whose DUT is this export, oldest first."""
     found = []
     for path in sorted((HERE / "records").glob("*.md")):
         if record.dut_sha(path) == dut and (path.parent / path.stem).is_dir():
             found.append(path.stem)
-    return found
+    return sorted(found, key=chronology)
 
 
 def merged(dut: str) -> tuple[dict[str, dict], dict[str, str]]:
@@ -55,6 +74,12 @@ def merged(dut: str) -> tuple[dict[str, dict], dict[str, str]]:
 def full_units() -> list[tuple[run.Unit, dict]]:
     units = getattr(run, "units")()
     return [(u, u.uid) for u in units if u.variant == "full"]
+
+
+def after_edge(v: dict, vc: float, tag: str) -> float | None:
+    """Time from the start of the recovery edge to the pin leaving valid low."""
+    edge, left = record.release_edge(v, vc, tag), v.get(f"m_{tag}_t")
+    return None if edge is None or left is None else left - edge[0]
 
 
 def cell(values: list) -> str:
@@ -94,11 +119,8 @@ def main(argv: list[str]) -> int:
     print(f"DUT `{a.dut}` measured by {', '.join(f'`{n}`' for n in names)}; "
           f"{len(units)} of 99 `full` units have a verified result."
           + (f" Missing: {', '.join(f'`{m}`' for m in missing)}." if missing else ""))
-    print(f"Records: {', '.join(f'`{n}`' for n in names)}. Scored with the deck's "
-          f"{run.FAULT_QUANTUM_V * 1e6:g} µV overdrive-entry tolerance (record.entry_tolerance).")
     print()
-    with record.entry_tolerance(run.FAULT_QUANTUM_V):
-        return report(a, units, missing, names, latest, source)
+    return report(a, units, missing, names, latest, source)
 
 
 def report(a, units, missing, names, latest, source) -> int:
@@ -119,8 +141,8 @@ def report(a, units, missing, names, latest, source) -> int:
     # 4a: the pin margin above half-rail; a bold miss.
     rows4a = by(units, lambda u, v: v.get("m_4a_margin"))
     print()
-    for line in grid({k: [f"**{x * 1e3:.0f}**" if x is not None and x < 0 else fmt(x, 1e3, 0, " mV")
-                          for x in vs.values()] for k, vs in rows4a.items() if isinstance(vs, dict)},
+    for line in grid({k: {s: f"**{x * 1e3:.0f}**" if x is not None and x < 0 else fmt(x, 1e3, 0, " mV")
+                          for s, x in vs.items()} for k, vs in rows4a.items()},
                      "## 4a: minimum loaded pin margin above half-rail through the 1 µs dip and recovery",
                      "Corner (1.08 / 1.20 / 1.32 V)"):
         print(line)
@@ -130,9 +152,9 @@ def report(a, units, missing, names, latest, source) -> int:
             else v[f"m_{tag}_t"] - record.entry_time(v, u.vdd, tag), 1e6))
         print()
         verdicts = {(u.corner, u.temp, u.vdd): record.fault_score(v, u.vdd, tag) for u, v in units}
-        for line in grid({k: [f"**{x}**" if verdicts.get((k[0], k[1], s)) is False else
-                              (f"{x} (unscored)" if verdicts.get((k[0], k[1], s)) is None else x)
-                              for s, x in vs.items()] for k, vs in rows.items()},
+        for line in grid({k: {s: f"**{x}**" if verdicts[(*k, s)] is False else
+                              (f"{x} (unscored)" if verdicts[(*k, s)] is None else x)
+                              for s, x in vs.items()} for k, vs in rows.items()},
                          f"## 4b: {name} fault, assertion from overdrive entry (µs); bold misses the 3 µs deadline",
                          "Corner (1.08 / 1.20 / 1.32 V)"):
             print(line)
@@ -141,8 +163,8 @@ def report(a, units, missing, names, latest, source) -> int:
         else v["m_4c_t"] - record.entry_time(v, u.vdd, "4c"), 1e6))
     step = {(u.corner, u.temp, u.vdd): record.step_score(v) for u, v in units}
     print()
-    for line in grid({k: [f"**{x}**" if step.get((k[0], k[1], s)) is True else x
-                          for s, x in vs.items()] for k, vs in rows4c.items()},
+    for line in grid({k: {s: f"**{x}**" if step[(*k, s)] is True else x
+                          for s, x in vs.items()} for k, vs in rows4c.items()},
                      "## 4c: released-to-0.4 V step, `RST_N` at 0.20 V from overdrive entry (µs); bold within 3 µs and held",
                      "Corner (1.08 / 1.20 / 1.32 V)"):
         print(line)
@@ -154,11 +176,9 @@ def report(a, units, missing, names, latest, source) -> int:
             print(line)
         print()
     for tag, name in FAST_RETURNS:
-        rows = by(units, lambda u, v, tag=tag: fmt(
-            None if record.release_bounds(v, u.vdd, tag) is None or record.release_bounds(v, u.vdd, tag)[0] is None
-            else record.release_bounds(v, u.vdd, tag)[0][0], 1e6))
+        rows = by(units, lambda u, v, tag=tag: fmt(after_edge(v, u.vdd, tag), 1e6))
         print()
-        for line in grid(rows, f"## 4d: fast return {name}, earliest leaving of 0.20 V after the edge starts (µs)",
+        for line in grid(rows, f"## 4d: fast return {name}, leaving of 0.20 V after the recovery edge starts (µs)",
                          "Corner (1.08 / 1.20 / 1.32 V)"):
             print(line)
     print()
@@ -185,7 +205,8 @@ def report(a, units, missing, names, latest, source) -> int:
         "cold 10 µs ramp: 0.20 V less the highest pin (mV)": [(None if v.get("m_cold2_max") is None else (run.VALID_LOW_V - v["m_cold2_max"]) * 1e3, u) for u, v in units],
     }
     for tag, name in FAST_RETURNS:
-        margins[f"4d fast return {name}: leaving time less the 1 µs floor (µs)"] = [
+        margins[f"4d fast return {name}: earliest leaving after the rising-trip crossing "
+                "less the 1 µs floor (µs)"] = [
             (None if record.release_bounds(v, u.vdd, tag) is None or record.release_bounds(v, u.vdd, tag)[0] is None
              else record.release_bounds(v, u.vdd, tag)[0][0] * 1e6 - 1.0, u) for u, v in units]
     print("## Smallest signed margins (corner results; no mismatch sampled)\n")

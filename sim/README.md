@@ -82,7 +82,9 @@ released-to-step holds of 100 µs, to 0.40, 0.45, 0.50 and 0.55 V, with the
 comparator, filter and output nodes read through the 0.40 V step. It reads
 the committed export and, with `--netlist`, each named candidate subcircuit
 beside it; `summary OUT/ID` prints the tables and `record OUT/ID` appends
-them under `records/` with the transcripts and the probed netlists. The
+them under `records/` with the transcripts and the probed netlists, after
+checking each deck's digest and transcript against the report. Each step is
+timed with the point's measured falling trip. The
 full campaign scores rows 4a to 4c; the probe locates the lowest step that
 still supports valid low and shows why a point misses.
 
@@ -90,8 +92,9 @@ still supports valid low and shows why a point misses.
 result of every `full` unit from all records measured on one export and
 prints the counts against the proposed rows, the per-corner grids of 4a to 4d
 with the deadline misses in bold, the smallest signed margins with their
-units, and every miss, unscored result and missing run. It scores with
-`record.entry_tolerance`, the deck's overdrive-entry quantization.
+units, and every miss, unscored result and missing run. Scoring is
+`record.py`'s: a fault bottom that stays above the overdrive level is
+unscored.
 
 A record's campaign coverage comes from
 `python3 sim/reset-path/differences.py RECORD_ID [EARLIER_ID ...]`. It lists

@@ -3,7 +3,7 @@
 
     python3 sim/reset-path/step_probe.py submit OUT/ID
     python3 sim/reset-path/step_probe.py summary OUT/ID
-    python3 sim/reset-path/step_probe.py record OUT/ID [--netlist NAME=FILE ...]
+    python3 sim/reset-path/step_probe.py record OUT/ID [RECORD_ID] [--netlist NAME=FILE ...]
 
 At each point of POINTS one deck starts from the released state and runs
 the 1 µs dip with its recovery, the 3 µs fault at 0.60 V, and then four
@@ -20,6 +20,8 @@ locates the lowest tested step that still supports valid low.
 from __future__ import annotations
 
 import argparse
+import gzip
+import hashlib
 import io
 import json
 import re
@@ -32,6 +34,7 @@ ROOT = HERE.parents[1]
 sys.path.insert(0, str(ROOT / "sim"))
 from harness.corners import FAMILIES, resolve_corners  # noqa: E402
 
+import grid  # noqa: E402
 import run  # noqa: E402
 
 #: point name -> what it bounds on the committed export's records.
@@ -85,7 +88,10 @@ def wave(vc: float) -> tuple[run.Wave, dict[str, tuple[float, float]], dict[str,
         w.hold(hold)
         w.to(vc, edge=run.EDGE_S, name=f"rise_{name}")
         fall, rise = w.marks[f"fall_{name}"], w.marks[f"rise_{name}"]
-        windows[name] = (fall[0] - run.PAD_S, rise[1] + AFTER_S)
+        # The dip's margin runs through its 10 µs recovery, as row 4a reads it,
+        # so the fine clock and the step check must reach that far too.
+        after = max(AFTER_S, run.AFTER_REJECT_S) if name == "dip" else AFTER_S
+        windows[name] = (fall[0] - run.PAD_S, rise[1] + after)
         marks[name] = {"fall": fall[0], "fall_end": fall[1], "rise": rise[0], "rise_end": rise[1]}
         w.hold(SETTLE_S)
     return w, windows, marks
@@ -101,7 +107,7 @@ def clock(windows: dict[str, tuple[float, float]]) -> list[str]:
             f".model step_clock triangle(cntl_array=[0 1] freq_array=[1 {run._f(1.01 / FINE_S)}])"]
 
 
-def control(vc: float) -> list[str]:
+def control(vc: float, trip: float) -> list[str]:
     pdk = "$PDK_ROOT/ihp-sg13g2/libs.tech/ngspice"
     w, windows, marks = wave(vc)
     lines = [*[f"pre_osdi {pdk}/osdi/{n}.osdi" for n in run.OSDI],
@@ -113,8 +119,7 @@ def control(vc: float) -> list[str]:
         lines += run.max_step(f"m_{name}_step", start, stop)
     for name, m in marks.items():
         a, resume = m["fall"], m["rise"]
-        # The dip's margin runs through its 10 µs recovery, as row 4a reads it.
-        window = f"FROM={run._f(a)} TO={run._f(m['rise_end'] + (run.AFTER_REJECT_S if name == 'dip' else 0))}"
+        window = f"FROM={run._f(a)} TO={run._f(windows[name][1] if name == 'dip' else m['rise_end'])}"
         pin_window = f"FROM={run._f(a)} TO={run._f(resume)}"
         lines += [f"meas tran m_{name}_flt_min MIN v(xdut.flt) {window}",
                   f"meas tran m_{name}_pin_min MIN v(rst_n) {pin_window}",
@@ -128,7 +133,7 @@ def control(vc: float) -> list[str]:
         if not name.startswith("step"):
             continue
         level = int(name[4:]) / 100
-        deadline = overdrive_entry(vc, level, a) + run.DEADLINE_S
+        deadline = overdrive_entry(vc, level, trip, m) + run.DEADLINE_S
         lines += [f"let m_{name}_low = -1",
                   f"meas tran m_{name}_low WHEN v(rst_n)={run.VALID_LOW_V} FALL=1 {pin_window}",
                   f"let since_{name} = time - {run._f(deadline)}",
@@ -149,18 +154,29 @@ def step40() -> str:
     return step_name(STEPS[0])
 
 
-def overdrive_entry(vc: float, level: float, fall: float) -> float:
-    """The campaign's deadline origin on this edge: the crossing of 0.85 V, the
-    nominal falling trip less 50 mV (the measured trips move it by under 5 ns)."""
-    edge = (vc - level) / 0.8 * run.EDGE_S
-    return fall + (vc - 0.85) / (vc - level) * edge
+def overdrive_entry(vc: float, level: float, trip: float, m: dict[str, float]) -> float:
+    """The campaign's deadline origin on this edge: the crossing of the
+    sample's falling trip less 50 mV, interpolated on the generated fall."""
+    vod = trip - run.OVERDRIVE_V
+    return m["fall"] + (vc - vod) / (vc - level) * (m["fall_end"] - m["fall"])
+
+
+def sample_trip(name: str) -> float:
+    """The falling trip the committed export's campaign measured for this
+    point. A candidate netlist has none of its own and is timed with it too."""
+    latest, _ = grid.merged(hashlib.sha256(run.NETLIST.read_bytes()).hexdigest())
+    trip = latest.get(f"full_{name}", {}).get("m_vfall")
+    if trip is None:
+        raise SystemExit(f"no measured falling trip for full_{name} on this export")
+    return trip
 
 
 def tag(delay: float) -> str:
     return str(delay).replace(".", "p")
 
 
-def deck(name: str, netlist: str) -> str:
+def deck(name: str, netlist: str, key: str | None = None) -> str:
+    key = key or uid(name)
     corner, temp, vc = parse_point(name)
     c = resolve_corners([corner])[0]
     sections = dict(zip(FAMILIES, c.sections))
@@ -169,15 +185,20 @@ def deck(name: str, netlist: str) -> str:
     vectors = ["v(vdd)", "v(rst_n)", "v(clock_en)", *[f"v(xdut.{n})" for n in NODES]]
     body = [run.pwl("pdip", w.points) if line.startswith("Vpdip ") else line
             for line in run.body("full", vc, netlist=netlist).splitlines()]
-    lines = [f"* por_reset step probe {uid(name)}",
+    lines = [f"* por_reset step probe {key}",
              *[f".lib {pdk}/models/{lib} {sections[fam]}" for fam, lib in run.FAMILY_LIBS.items()],
              f".temp {temp}", *body, ".save " + " ".join(vectors), *clock(windows),
-             ".control", *control(vc),
+             ".control", *control(vc, sample_trip(name)),
              *[f"print m_{n}_step" for n in windows],
              *[f"let recoveries_{i} = const.rec{i}" for i in range(len(run.RECOVERY))],
              f"print {' '.join(f'recoveries_{i}' for i in range(len(run.RECOVERY)))}",
+             f"echo step_probe_complete {key}",
              ".endc", ".end", ""]
     return "\n".join(lines)
+
+
+def unit_key(name: str, label: str) -> str:
+    return uid(name) if label == "export" else f"{uid(name)}_{label}"
 
 
 def submit(directory: Path, netlists: dict[str, Path] = ()) -> int:
@@ -189,9 +210,8 @@ def submit(directory: Path, netlists: dict[str, Path] = ()) -> int:
     for label, path in sources.items():
         netlist = path.read_text()
         for name in POINTS:
-            key = uid(name) if label == "export" else f"{uid(name)}_{label}"
-            (directory / "decks" / f"{key}.spice").write_text(deck(name, netlist).replace(
-                f"* por_reset step probe {uid(name)}", f"* por_reset step probe {key}"))
+            key = unit_key(name, label)
+            (directory / "decks" / f"{key}.spice").write_text(deck(name, netlist, key))
             entries.append({"id": key, "deck": f"decks/{key}.spice", "timeout_s": UNIT_TIMEOUT_S})
     request = directory / "request.json"
     request.write_text(json.dumps(
@@ -249,7 +269,7 @@ def summary(directory: Path) -> int:
         for level in STEPS:
             key = step_name(level)
             low = value(text, f"m_{key}_low")
-            entry = overdrive_entry(vc, level, marks[key]["fall"])
+            entry = overdrive_entry(vc, level, sample_trip(name), marks[key])
             print(f"| {level:.2f} V | {fmt(None if low is None or low < 0 else low - entry, 1e6)} µs | "
                   f"{fmt(value(text, f'm_{key}_at_deadline'), digits=4)} V | "
                   f"{fmt(value(text, f'm_{key}_max_after'), digits=4)} V | "
@@ -264,11 +284,43 @@ def summary(directory: Path) -> int:
     return 0
 
 
-def record(directory: Path, record_id: str, netlists: dict[str, Path] = {}) -> int:
+def verify(directory: Path, report: dict, sources: dict[str, Path]) -> dict[str, str]:
+    """Unit -> transcript, only if the report holds exactly the decks these
+    netlists generate, each passed, with its own complete transcript."""
+    expected = {unit_key(name, label): (name, path) for label, path in sources.items() for name in POINTS}
+    ids = [u["id"] for u in report.get("units", [])]
+    if sorted(ids) != sorted(expected):
+        raise SystemExit(f"report units differ from the expected decks: missing "
+                         f"{sorted(set(expected) - set(ids))}, unexpected {sorted(set(ids) - set(expected))} "
+                         "(name every probed candidate with --netlist)")
+    streams = {}
+    for entry in report["units"]:
+        key = entry["id"]
+        name, path = expected[key]
+        stdout = directory / "artifacts" / key / "stdout.bin"
+        if entry.get("status") != "pass":
+            raise SystemExit(f"{key}: report status is {entry.get('status')}")
+        digest = hashlib.sha256(deck(name, path.read_text(), key).encode()).hexdigest()
+        if entry.get("deck") != f"{key}.spice" or entry.get("deck_sha256") != digest:
+            raise SystemExit(f"{key}: submitted deck differs from the one these sources generate")
+        if not stdout.is_file():
+            raise SystemExit(f"{key}: no transcript")
+        data = stdout.read_bytes()
+        lines = data.decode("utf-8", errors="replace").splitlines()
+        if (entry.get("stdout") != f"{key}/stdout.bin"
+                or entry.get("stdout_sha256") not in (None, hashlib.sha256(data).hexdigest())
+                or f"Circuit: * por_reset step probe {key}" not in lines
+                or f"step_probe_complete {key}" not in lines):
+            raise SystemExit(f"{key}: incomplete or wrong transcript")
+        streams[key] = data.decode("utf-8", errors="replace")
+    return streams
+
+
+def record(directory: Path, record_id: str | None = None, netlists: dict[str, Path] = {},
+           note: str | None = None) -> int:
     """Append-only record of a finished probe: the summary tables, every deck's
     transcript, the klt report and each probed netlist's SHA-256."""
-    import gzip
-    import hashlib
+    record_id = record_id or directory.name
     records = HERE / "records"
     md, bundle = records / f"{record_id}.md", records / record_id
     if md.exists() or bundle.exists():
@@ -276,6 +328,7 @@ def record(directory: Path, record_id: str, netlists: dict[str, Path] = {}) -> i
     report = json.loads((directory / "report.json").read_text())
     units = {u["id"]: u for u in report["units"]}
     sources = {"export": run.NETLIST, **netlists}
+    streams = verify(directory, report, sources)
     lines = [f"# Record {record_id}: por_reset released-to-step probe (issue #83)", "",
              f"Probe of `design/por_reset.spice` and {len(netlists)} candidate(s) on the batch "
              f"fleet: job `{report['environment']['remote']['job_id']}`, "
@@ -286,26 +339,28 @@ def record(directory: Path, record_id: str, netlists: dict[str, Path] = {}) -> i
              "100 µs, with the committed export or a candidate subcircuit. Characterization only: "
              "nothing here is graded against a ratified bound, and the full campaign (`run.py`) "
              "scores rows 4a to 4c with its own deadlines.", "",
+             *([note, ""] if note else []),
              "## Netlists", ""]
     for label, path in sources.items():
         lines.append(f"- `{label}`: SHA-256 `{hashlib.sha256(path.read_bytes()).hexdigest()}`"
                      + (f" (`{path.name}`)" if label != "export" else " (`design/por_reset.spice`)"))
     lines += ["", "## Method", "",
-              "- Each step's time runs from overdrive entry, the crossing of 0.85 V (the nominal "
-              "falling trip less 50 mV) on the falling edge, to `RST_N <= 0.20 V`; the deadline column "
-              "reads the pin 3 µs after that entry, and the next column the highest pin from there to "
-              "the recovery. The campaign scores the same way with each unit's own measured trip.",
+              "- Each step's time runs from overdrive entry, the crossing of the sample's measured "
+              "falling trip less 50 mV, interpolated on the generated falling edge, to "
+              "`RST_N <= 0.20 V`; the deadline column reads the pin 3 µs after that entry, and the next "
+              "column the highest pin from there to the recovery. The trips are the committed export's "
+              "campaign values (" + ", ".join(f"`{n}` {sample_trip(n):.4f} V" for n in POINTS) + "); "
+              "a candidate has no trip of its own and is timed with the export's.",
               "- The node table reads the supply, the divider, the comparator's internal nodes, the "
               "filter node, the output inverter and the loaded pin at fixed delays after the 0.40 V fall.",
               "- Dip edges are 100 ns (10–90 %); the load is 10 pF and 100 kΩ to the ideal supply; the "
-              "reference is ideal at 0.75 V. Every traced window holds a largest step of 10 ns.", ""]
+              "reference is ideal at 0.75 V. Every traced window, including the dip's whole 10 µs "
+              "recovery, holds a largest step of 10 ns.", ""]
     lines += summary_lines(directory)
     text = "\n".join(lines) + "\n"
     bundle.mkdir(parents=True)
     files = {"report.json.gz": gzip.compress((directory / "report.json").read_bytes(), mtime=0),
-             "stdout.json.gz": gzip.compress(json.dumps(
-                 {p.parent.name: p.read_text() for p in sorted(directory.glob("artifacts/*/stdout.bin"))},
-                 sort_keys=True).encode(), mtime=0)}
+             "stdout.json.gz": gzip.compress(json.dumps(streams, sort_keys=True).encode(), mtime=0)}
     for label, path in netlists.items():
         files[path.name] = path.read_bytes()
     for name, data in files.items():
@@ -329,16 +384,17 @@ def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(prog="step_probe.py", allow_abbrev=False)
     parser.add_argument("command", choices=("submit", "summary", "record"))
     parser.add_argument("directory", type=Path)
-    parser.add_argument("record_id", nargs="?", help="the record `record` writes")
+    parser.add_argument("record_id", nargs="?", help="the record `record` writes; the directory name by default")
     parser.add_argument("--netlist", action="append", default=[], metavar="NAME=FILE",
                         help="a candidate subcircuit to probe beside the export, at every point")
+    parser.add_argument("--note", help="what the record supersedes, printed in its head")
     a = parser.parse_args(argv)
     if a.command == "record":
         candidates = {}
         for item in a.netlist:
             label, _, file = item.partition("=")
             candidates[label] = Path(file)
-        return record(a.directory.resolve(), a.record_id, candidates)
+        return record(a.directory.resolve(), a.record_id, candidates, a.note)
     if a.command == "submit":
         candidates = {}
         for item in a.netlist:

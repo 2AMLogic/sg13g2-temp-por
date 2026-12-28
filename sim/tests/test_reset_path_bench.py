@@ -13,6 +13,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 from unittest import mock
 
@@ -351,53 +352,104 @@ class BenchTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "cold10"):
                     dip_probe.cold_peaks(stdout)
 
-    def test_step_probe_deadline_starts_at_overdrive_entry(self):
-        for name, module in (("run", run), ("record", record)):
+    def _probe(self):
+        for name, module in (("run", run), ("record", record), ("differences", differences)):
             sys.modules[name] = module
             self.addCleanup(sys.modules.pop, name, None)
-        step_probe = _load("reset_path_step_probe", "step_probe.py")
+        grid = _load("reset_path_grid", "grid.py")
+        sys.modules["grid"] = grid
+        self.addCleanup(sys.modules.pop, "grid", None)
+        return grid, _load("reset_path_step_probe", "step_probe.py")
+
+    def test_step_probe_deadline_starts_at_the_samples_crossing_of_the_generated_edge(self):
+        _, step_probe = self._probe()
         text = step_probe.deck("ss_m40_120", run.NETLIST.read_text())
         w, windows, marks = step_probe.wave(1.2)
-        fall = marks["step40"]["fall"]
-        # 0.85 V lies 0.35 V into the 0.8 V fall: 44 % of the 100 ns edge.
-        self.assertAlmostEqual(step_probe.overdrive_entry(1.2, .4, fall) - fall, .35 / .8 * 100e-9)
-        self.assertIn(f"let since_step40 = time - {run._f(fall + .35 / .8 * 100e-9 + 3e-6)}", text)
+        # The generated 1.20 -> 0.45 V edge passes 0.85 V after 58.33 ns, not 43.75 ns.
+        m = marks["step45"]
+        self.assertAlmostEqual((step_probe.overdrive_entry(1.2, .45, .9, m) - m["fall"]) * 1e9, 58.333, 3)
+        m = marks["step40"]
+        entry = step_probe.overdrive_entry(1.2, .4, step_probe.sample_trip("ss_m40_120"), m)
+        self.assertIn(f"let since_step40 = time - {run._f(entry + run.DEADLINE_S)}", text)
         for level in step_probe.STEPS:
             self.assertIn(f"meas tran m_{step_probe.step_name(level)}_low WHEN v(rst_n)=0.2 FALL=1", text)
-        self.assertEqual([marks[k]["fall"] for k in windows][2], fall)
-        for name, level in ((step_probe.step_name(l), l) for l in step_probe.STEPS):
+            name = step_probe.step_name(level)
             self.assertAlmostEqual(marks[name]["rise"] - marks[name]["fall_end"], step_probe.HOLD_S)
             self.assertEqual(w.points[[p[0] for p in w.points].index(marks[name]["fall_end"])][1], level)
         self.assertEqual(step_probe.value("m_x       =  1.200000000000e+00 at=  2.9e-04", "m_x"), 1.2)
         self.assertIsNone(step_probe.value("m_y       =  -1", "m_x"))
 
-    def test_entry_tolerance_scores_within_the_decks_quantization_only_when_asked(self):
-        self.assertEqual(record.ENTRY_TOLERANCE_V, 1e-11)
+    def test_step_probe_resolves_the_whole_dip_recovery(self):
+        _, step_probe = self._probe()
+        _, windows, marks = step_probe.wave(1.2)
+        end = marks["dip"]["rise_end"] + run.AFTER_REJECT_S
+        self.assertGreaterEqual(windows["dip"][1], end - 1e-12)
+        text = step_probe.deck("tt_27_120", run.NETLIST.read_text())
+        self.assertIn(f"TO={run._f(windows['dip'][1])}", text)
+
+    def test_step_probe_records_only_the_submitted_decks_and_their_transcripts(self):
+        _, step_probe = self._probe()
+        netlist = run.NETLIST.read_text()
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            units = []
+            for name in step_probe.POINTS:
+                key = step_probe.uid(name)
+                stdout = directory / "artifacts" / key / "stdout.bin"
+                stdout.parent.mkdir(parents=True)
+                stdout.write_text(f"Circuit: * por_reset step probe {key}\nstep_probe_complete {key}\n")
+                digest = hashlib.sha256(step_probe.deck(name, netlist, key).encode()).hexdigest()
+                units.append({"id": key, "status": "pass", "deck": f"{key}.spice",
+                              "deck_sha256": digest, "stdout": f"{key}/stdout.bin"})
+            sources = {"export": run.NETLIST}
+            report = {"units": units}
+            self.assertEqual(len(step_probe.verify(directory, report, sources)), len(units))
+            for change in ({"status": "error"}, {"deck_sha256": "0" * 64}):
+                bad = {"units": [{**units[0], **change}, *units[1:]]}
+                with self.assertRaises(SystemExit):
+                    step_probe.verify(directory, bad, sources)
+            with self.assertRaises(SystemExit):
+                step_probe.verify(directory, {"units": units[1:]}, sources)
+            (directory / "artifacts" / units[0]["id"] / "stdout.bin").unlink()
+            with self.assertRaisesRegex(SystemExit, "no transcript"):
+                step_probe.verify(directory, report, sources)
+
+    def test_row_4b_clock_needs_a_measured_overdrive_crossing(self):
         v = {"m_vfall": 0.9010779856675, "m_4bod_vdd": 0.851078, "m_4bod_t": 6.0958e-3}
-        # 14 nV above the recomputed level: outside the historical tolerance, inside the deck's.
+        # 14 nV above the level: the rail never crossed it.
         self.assertIsNone(record.entry_time(v, 1.08, "4bod"))
-        with record.entry_tolerance(run.FAULT_QUANTUM_V):
-            self.assertEqual(record.ENTRY_TOLERANCE_V, run.FAULT_QUANTUM_V)
-            entry = record.entry_time(v, 1.08, "4bod")
-            # The bottom is the overdrive level to within the quantum: entry at the edge's end.
-            self.assertAlmostEqual(entry, run.dips_wave(1.08).marks["fall3"][1])
-        self.assertEqual(record.ENTRY_TOLERANCE_V, 1e-11)
         self.assertIsNone(record.fault_score(v, 1.08, "4bod"))
 
     def test_grid_merges_every_record_measured_on_the_export(self):
-        for name, module in (("run", run), ("record", record), ("differences", differences)):
-            sys.modules[name] = module
-            self.addCleanup(sys.modules.pop, name, None)
-        grid = _load("reset_path_grid", "grid.py")
+        grid, _ = self._probe()
         sha = hashlib.sha256(run.NETLIST.read_bytes()).hexdigest()
         latest, source = grid.merged(sha)
-        self.assertIn("2026-12-28-switched-coupling", grid.records_on(sha))
-        verified = record.VERIFIED_UNITS.search(
-            (record.HERE / "records" / "2026-12-28-switched-coupling.md").read_text())
-        for uid in json.loads(verified[1]):
-            self.assertIn(uid, latest, uid)
-        self.assertEqual(len(latest), len({u.uid for u in run.units() if u.uid in latest}))
-        self.assertTrue(all(record.dut_sha(record.HERE / "records" / f"{r}.md") == sha for r in source.values()))
+        names = grid.records_on(sha)
+        self.assertLess(names.index("2026-12-28-switched-coupling"),
+                        names.index("2026-12-28-switched-coupling-grid"))
+        for name in ("full_bcs_m40_108", "full_fs_m40_108", "full_res_bcs_m40_120"):
+            self.assertEqual(source[name], "2026-12-28-switched-coupling-grid")
+        units = [(u, latest[u.uid]) for u in run.units() if u.variant == "full"]
+        scores = [record.fault_score(v, u.vdd, "4bod") for u, v in units]
+        self.assertEqual((scores.count(True), scores.count(None)), (93, 6))
+
+    def test_grid_takes_the_later_of_two_distinct_results(self):
+        grid, _ = self._probe()
+        results = {"2026-12-28-switched-coupling": {"full_x": {"m": 1}},
+                   "2026-12-28-switched-coupling-grid": {"full_x": {"m": 2}}}
+        with patch.object(grid, "records_on", lambda dut: sorted(reversed(list(results)), key=grid.chronology)), \
+                patch.object(grid, "load", results.__getitem__):
+            latest, source = grid.merged("sha")
+        self.assertEqual(latest["full_x"], {"m": 2})
+        self.assertEqual(source["full_x"], "2026-12-28-switched-coupling-grid")
+
+    def test_grid_keeps_supply_positions_and_times_returns_from_the_edge(self):
+        grid, _ = self._probe()
+        lines = grid.grid({("bcs", 125): {1.32: "286 mV"}}, "t")
+        self.assertIn("— / — / 286 mV", "\n".join(lines))
+        start = run.dips_wave(1.2).marks["rise2"][0]
+        v = {"m_rel2_t": start + .424e-6, "m_4b60_vdd": .6}
+        self.assertAlmostEqual(grid.after_edge(v, 1.2, "rel2") * 1e6, .424)
 
     def test_comparator_probe_reads_the_decision_and_the_pair_balance(self):
         sys.modules["run"] = run
