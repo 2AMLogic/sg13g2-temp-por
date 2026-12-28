@@ -613,7 +613,9 @@ class CompletedPointTests(unittest.TestCase):
         text = (record.HERE / "records" / f"{self.DONE}.md").read_text()
         self.assertEqual(record.markdown(campaign, self.DONE, "mm-point"), text)
         for needle in ("Distinct classified seeds on `slow100ms`: 200", "No seed above 200 is drawn",
-                       "the 49 seeds that aborted", "a difference of +6.72 mV",
+                       "the 49 seeds that aborted", "a difference between the two groups of +6.72 mV",
+                       "+1.65 mV on `fast10us` and +1.65 mV on `slow100ms`", "Report scope:",
+                       "`set num_threads=1`, 11 job(s).",
                        "The largest gap is seed 22 at 1.14 mV", "141 of the point's seeds also finished",
                        "| ff | -40 | `slow100ms` | 10 | 0.000000 | 0.4890 | 0.4890 | -0.0 | 0.4902 |",
                        "`npn13G2` mismatch is one term", "The `mm_off - plain` column measures that shift",
@@ -636,6 +638,50 @@ class CompletedPointTests(unittest.TestCase):
         self.assertIn("No seed above 200 is drawn", text)
         self.assertEqual(sum("| unfinished | unfinished | - |" in ln for ln in text.splitlines()), 49)
         self.assertNotIn("Cross-check at a second setting", text)
+
+    def record_command(self, out, *bundles):
+        """`record --part mm-point` with the records directory read-only in effect:
+        the write is captured, not made."""
+        written = {}
+        args = ["record", str(out), "zz-not-a-record", "--part", "mm-point"]
+        for b in bundles:
+            args += ["--from", b]
+        with mock.patch.object(Path, "mkdir"), mock.patch.object(Path, "write_bytes"), \
+                mock.patch.object(Path, "write_text", lambda p, t, *a, **k: written.update(text=t)), \
+                contextlib.redirect_stdout(io.StringIO()), mock.patch.dict(sys.modules, record=record):
+            run.main(args)
+        return written["text"]
+
+    def test_the_record_command_calls_a_short_point_partial(self):
+        text = self.record_command(self.root / "none", self.A3)
+        title = text.splitlines()[0]
+        self.assertIn("partial (151 of 200 seeds classified)", title)
+        self.assertNotIn("completed", title)
+        self.assertNotIn("`slow100ms` completed", text)
+
+    def test_the_record_command_names_a_missing_ramp(self):
+        self.live()  # OUT now holds this record's own jobs, slow ramp only
+        with self.assertRaisesRegex(SystemExit, "none for `fast10us`: add --from"):
+            self.record_command(self.root / "out")
+
+    def test_a_job_archived_by_two_records_is_refused(self):
+        with self.assertRaisesRegex(SystemExit, "is read twice"):
+            self.record_command(self.root / "none", self.A3, self.DONE)
+
+    def test_the_cross_check_counts_distinct_full_draw_seeds(self):
+        campaign = self.live()
+        uid = record.mm_uid("ff_mm", -40, "slow100ms", 5)
+        chosen = campaign.attempts[uid]
+        values = campaign.measured[uid]
+        copy = record.Candidate(chosen, {}, "", "", values, [])
+        campaign.superseded.setdefault(uid, {})[chosen] = copy  # same setting: not independent
+        campaign.superseded["mm_off_is_not_a_draw"] = {0: copy}
+        text = "\n".join(record.mm_point_lines(campaign))
+        self.assertIn("141 of the point's seeds also finished", text)
+
+    def test_a_bundle_with_model_experiments_is_refused(self):
+        with self.assertRaisesRegex(SystemExit, "model experiments"):
+            record.bundle_runs("2026-12-28-brownout-restart-a3", self.root)
 
     def test_a_bundle_is_read_with_each_attempts_own_stream(self):
         s1, s2, s3 = (f"full_slow100ms_ff_mm_m40_s{k:03d}" for k in (1, 5, 7))

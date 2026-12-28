@@ -13,7 +13,8 @@ Characterization against **proposed** spec rows; no pass/fail verdict, no spec r
 - Fleet: 4 job(s) on `c7i.4xlarge` (spot), worker pool 8, state failed.
 - Fleet: 1 job(s) on `m6i.4xlarge` (spot), worker pool 8, state done.
 - Fleet: 4 job(s) on `m6i.4xlarge` (spot), worker pool 8, state failed.
-- Simulator threads per deck worker (`options.ngspice_init`): `set num_threads=1`, 39 job(s).
+- Report scope: each report in `reports.json.gz` lists only this record's units of its job; its header counters (`unit_count`, `passed`, `errored`, `timed_out`, `status`) and the job state above describe the whole submitted job.
+- Simulator threads per deck worker (`options.ngspice_init`): `set num_threads=1`, 11 job(s).
 
 ## Criteria
 
@@ -37,7 +38,7 @@ Characterization against **proposed** spec rows; no pass/fail verdict, no spec r
 - `slow100ms` against `fast10us`: 200 against 200 classified; `vref` mean 0.4902 V against 0.4902 V (+0.01 mV); sample sigma 18.25 mV against 18.26 mV.
 - Over the 200 seeds classified on both ramps, 199 settle to the same voltage within 100 nV (median 3.535 nV).
   - The largest gap is seed 22 at 1.14 mV: its `su_on` node, the startup switch's gate, reads 0.185 V at 200 ms against 0.056 V at 300 us, so on that die the startup circuit has not fully released by the end of the slow ramp's hold; two solver settings agree on that value within 0.46 nV.
-- **Selection the original aborts made**: the 49 seeds that aborted on `slow100ms` at every setting the earlier record tried are not a random subset of the 200: on `fast10us`, where they all finish, their `vref` mean is 0.4953 V (sigma 17.29 mV, n = 49) against 0.4886 V (sigma 18.32 mV, n = 151) for the other seeds, a difference of +6.72 mV. Finishing those seeds, rather than drawing others in their place, is what keeps the `slow100ms` mean free of that shift; replacing them would have moved it by about as much.
+- **Selection the original aborts made**: the 49 seeds that aborted on `slow100ms` at every setting the earlier record tried are not a random subset of the 200: on `fast10us` their `vref` mean is 0.4953 V (sigma 17.29 mV, n = 49) against 0.4886 V (sigma 18.32 mV, n = 151) for the other seeds, a difference between the two groups of +6.72 mV. Including them moves the mean from that of the other seeds by +1.65 mV on `fast10us` and +1.65 mV on `slow100ms`. No replacement seeds were drawn, so what drawing others in their place would have given is not known.
 - **Cross-check at a second setting**: 141 of the point's seeds also finished at attempt 6 (`.options cshunt=1e-14 maxord=1 chgtol=1e-16 reltol=1e-5 abstol=1e-15`); their end voltages agree with the results read here within 12 nV. The record reads the first setting that finished each draw and keeps the other in `stdout-other-attempts.json.gz`.
 
 

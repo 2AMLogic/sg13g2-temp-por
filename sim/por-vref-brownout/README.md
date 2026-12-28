@@ -21,7 +21,10 @@ campaign, so `retry` can pick up the units that record left unfinished and
 `record --part mm-point` can complete one point over it; `--again` also reruns,
 as a cross-check at the given setting, every unit of the pattern that failed at
 a schematic attempt and has since been classified (that is every rerun unit of
-an earlier record too, not only the last retry).
+an earlier record too, not only the last retry). `--from` refuses a record with
+Q3 model experiments (their streams are not replayed) and a fleet job that would
+be read twice. `mm-point` needs reports for both ramps and is titled *partial*
+until all 200 seeds are classified.
 
 ## Units
 
@@ -140,9 +143,10 @@ other 8. Both agree on every seed they both finished within 12 nV. The point
 now has 200 distinct classified seeds, no seed above 200 drawn, `vref` mean
 0.4902 V and sigma 18.25 mV against 0.4902 V and 18.26 mV for the 200-seed
 `fast10us` result at the same point. The 49 aborted seeds were not a random
-subset (their `fast10us` end voltages average 6.72 mV above the other 151), so
-finishing them, not replacing them, is what keeps the mean unbiased. Attempt 6
-also reran the 108 draws a3 read from attempts 1 to 3, as a cross-check. The
+subset (their `fast10us` end voltages average 6.72 mV above the other 151);
+including them raises the mean over the other 151 by 1.65 mV on either ramp. No
+replacement seeds were drawn. Attempt 6 also reran 100 draws a3 had classified
+at attempts 1 to 3 (8, 25 and 67), as a cross-check. The
 record is written with `record --part mm-point --from
 2026-12-28-mismatch-tt-ss-ff-a3`; the new rungs are numbered after the Q3 model
 variant so that the attempts the archived records name keep their meaning.
