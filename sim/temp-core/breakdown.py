@@ -7,8 +7,9 @@ operating point, so the error it removes is that limit's share:
 - ``cascode``: the PMOS mirror with its bias copy and startup, the cascodes
   and the core amplifier's PMOS side run from an ideal supply 0.24 V above
   VDD, so the cascode stack above ``pt`` has the headroom it has at 1.32 V.
-- ``gain``: an ideal source adds ten times the amplifier's own gain in
-  series with its output, so the residual V(a) - V(b) shrinks tenfold.
+- ``gain``: an ideal source in series with the amplifier output adds 10 V/V
+  to its transfer. This does not multiply the amplifier's gain, so a share is
+  read from it only if the residual V(a) - V(b) is seen to shrink (record.py).
 - ``buffer``: an ideal unity-gain source drives the PTAT pin from ``pt``;
   the real output stage is left on a dangling node.
 - ``switch``: the 18 DEM rotation switches become 1 ohm ideal switches.

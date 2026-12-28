@@ -4,6 +4,7 @@ import contextlib
 import hashlib
 import importlib.util
 import io
+import json
 import re
 import sys
 import tempfile
@@ -35,12 +36,24 @@ else:
     sys.modules["run"] = _saved
 
 
-def _place(out: Path, u, data) -> None:
+def _place(out: Path, u, data, attempt: int = 0) -> None:
     """Write one unit's ngspice stdout under ``out``; None leaves it missing."""
     if data is not None:
         path = out / u.group / "artifacts" / u.uid / "stdout.bin"
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(data)
+        deck = run.deck(u, attempt)
+        (path.parent / "unit.json").write_text(json.dumps({"result": {
+            "id": u.uid, "status": "pass",
+            "deck_sha256": hashlib.sha256(deck.encode()).hexdigest(),
+            "stdout_sha256": hashlib.sha256(data).hexdigest()}}))
+        _deck(out, u, deck)
+
+
+def _deck(out: Path, u, text: str) -> None:
+    path = out / u.group / "decks" / f"{u.uid}.spice"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text)
 
 
 def _stdout(to: float, value: float = 0.6) -> bytes:
@@ -147,7 +160,7 @@ class BenchTests(unittest.TestCase):
         def submit(directory, pattern, backend, attempt, only):
             submitted.append((directory.name, backend, attempt, set(only)))
             for uid in only:
-                _place(directory, by[uid], _stdout(end))
+                _place(directory, by[uid], _stdout(end), attempt)
             return 0
 
         def counting(out_dir, u):
@@ -172,6 +185,7 @@ class BenchTests(unittest.TestCase):
                 tmp = tempfile.TemporaryDirectory()
                 self.addCleanup(tmp.cleanup)
                 out = Path(tmp.name)
+                _deck(out, u, run.deck(u))
                 served, reads, submitted = [first, second], [], []
 
                 def submit(directory, pattern, backend, attempt, only):
@@ -234,6 +248,91 @@ class BenchTests(unittest.TestCase):
         self.assertEqual(record.aborted(text), "timestep too small at 0.00023 s, trouble with xdut.xq1")
         self.assertEqual(record.aborted(""), "not run")
         self.assertEqual(record.aborted("Error: incomplete or empty netlist"), "Error: incomplete or empty netlist")
+
+    def _unit(self, uid):
+        return next(u for u in run.units() if u.uid == uid)
+
+    def test_output_of_another_deck_is_neither_accepted_nor_retried(self):
+        u = self._unit("full_fast10us_tt_27_120")
+        data = _stdout(run.stop_time(u.wave, u.vdd))
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            _place(out, u, data)
+            self.assertEqual(record.collect(out)[0][u]["ptat"], 0.6)
+            # A pre-port campaign: same unit id, a deck without the reference.
+            old = run.deck(u).replace("Xref vdd 0 vref nbias por_vref\n", "")
+            path = out / u.group / "artifacts" / u.uid / "unit.json"
+            row = json.loads(path.read_text())
+            row["result"]["deck_sha256"] = hashlib.sha256(old.encode()).hexdigest()
+            path.write_text(json.dumps(row))
+            _deck(out, u, old)
+            values, streams = record.collect(out)
+            self.assertNotIn("ptat", values[u])
+            self.assertNotIn(u.uid, streams)
+            self.assertIn("deck differs", values[u]["rejected"])
+            with mock.patch.dict(sys.modules, {"record": record}), \
+                 self.assertRaises(SystemExit):
+                run.retry(out)
+            path.unlink()
+            self.assertEqual(record.collect(out)[0][u]["rejected"],
+                             "attempt 0: no deck hash recorded")
+
+    def test_attempt_is_part_of_the_identity(self):
+        u = self._unit("full_fast10us_tt_27_120")
+        data = _stdout(run.stop_time(u.wave, u.vdd))
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            _place(out / "retry2", u, data, attempt=1)
+            self.assertNotIn("ptat", record.collect(out)[0][u])
+
+    def test_corner_baselines_come_from_the_unmodified_first_cut(self):
+        values = {u: {} for u in run.units()}
+        for u in values:
+            if u.variant == "fc":
+                values[u] = {"ptat": 0.6 * (u.temp + 273.15) / 300.15}
+        with tempfile.TemporaryDirectory() as tmp:
+            text = record.markdown(Path(tmp), values, "x")
+        for corner in ("ss", "ff"):
+            for vdd in run.SUPPLIES:
+                self.assertIn(f"| {corner} | {vdd} | 0.00 | 0.00 | 0.00 | rerun |", text)
+        self.assertIn("| tt | 1.2 | -0.16 | 0.00 | 0.28 | recorded |", text)
+
+    def test_every_unfinished_unit_is_listed_with_its_disposition(self):
+        values = {u: {} for u in run.units()}
+        u = self._unit("full_brownout_tt_m40_108")
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            (out / "g").mkdir()
+            (out / "g" / "report.json").write_text(json.dumps(
+                {"units": [{"id": u.uid, "status": "interrupted", "diagnostics": []}]}))
+            lines = record.unfinished(out, values, {})
+        text = "\n".join(lines)
+        for each in values:
+            self.assertIn(f"`{each.uid}`", text)
+        self.assertIn(f"**attempt status `interrupted`** (1): `{u.uid}`", text)
+
+    def test_breakdown_shares_need_both_supplies_and_a_verified_boost(self):
+        def table(points):
+            values = {self._unit(f"{v}_fast10us_tt_125_{s}"): {"ptat": p, "ab": -5e-4}
+                      for v, s, p in points}
+            return "\n".join(record.breakdown_table(
+                record.Grid(values), record.first_cut_tt(), {}))
+
+        text = table([("fc_buffer", 108, 0.80), ("fc_gain", 108, 0.80),
+                      ("fc_gain", 120, 0.80)])
+        self.assertIn("Single-supply observations", text)
+        self.assertIn("No variant has a share", text)
+        self.assertIn("No share is attributed to loop gain", text)
+
+    def test_budget_conclusion_follows_the_measurement(self):
+        say = record.budget_conclusion
+        self.assertIn("no conclusion", say(None, None, 7.35e-6))
+        self.assertIn("subtotal alone exceeds", say(None, 11e-6, 7.35e-6))
+        low = say(None, 6.49e-6, 7.35e-6)
+        self.assertNotIn("alone exceeds", low)
+        self.assertIn("estimate exceeds", low)
+        self.assertIn("25 C quoted point was measured", say(2e-6, None, 7.35e-6))
+        self.assertIn("does not demonstrate", say(2e-6, None, 7.35e-6))
 
 
 if __name__ == "__main__":

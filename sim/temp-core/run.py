@@ -349,23 +349,30 @@ def submit(out: Path, pattern: str, backend: str = "batch", attempt: int = 0,
 
 def retry(out: Path) -> int:
     """Rerun, here, every unit under ``out`` that ran but did not finish."""
-    from record import completed, find_stdout
-
-    def text(directory: Path, u: Unit) -> str:
-        return find_stdout(directory, u).decode("utf-8", errors="replace")
+    from record import completed, find_stdout, unverified
 
     pending = {}
     for u in units():
-        stdout = text(out, u)
-        if stdout and not completed(stdout, u):
+        data = find_stdout(out, u)
+        if not data:
+            continue
+        # A campaign of another design or generator has the same unit ids.
+        path = out / u.group / "decks" / f"{u.uid}.spice"
+        if not path.is_file() or path.read_text() != deck(u):
+            raise SystemExit(f"{u.uid}: {path} is not the current deck; "
+                             "not retrying this campaign")
+        if not completed(data.decode("utf-8", errors="replace"), u):
             pending[u.uid] = u
     for attempt in range(1, len(SOLVERS)):
         if not pending:
             break
         directory = out / f"retry{attempt}"
         submit(directory, "", "local", attempt, set(pending))
-        pending = {uid: u for uid, u in pending.items()
-                   if not completed(text(directory, u), u)}
+        for uid, u in list(pending.items()):
+            data = find_stdout(directory, u)
+            if (data and not unverified(directory, u, attempt, data)
+                    and completed(data.decode("utf-8", errors="replace"), u)):
+                del pending[uid]
     print(f"still not finished: {sorted(pending) or 'none'}")
     return 0
 

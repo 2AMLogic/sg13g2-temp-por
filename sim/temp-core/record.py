@@ -25,6 +25,7 @@ HEADROOM_V = 0.10
 SLOPE_MIN = 1.0e-3
 FIRST_RECORD = "2026-12-25-tt-local"   # the first cut's recorded tt values
 RATIO = 11.0                            # R2 / R1, the PTAT gain
+GAIN_RESIDUAL_MAX = 0.2   # |ab| with the boost over |ab| without it, to count
 IQ_BUDGET_A = 10e-6                     # proposed row 6 (whole macro)
 IQ_OTHER_A = (("reset path, released, ideal reference", 6.35e-6),
               ("oscillator and phase divider, budget only", 1.0e-6))
@@ -48,7 +49,7 @@ def first_cut_tt() -> dict:
 
 def aborted(text: str, out_dir: Path | None = None, u=None) -> str:
     """The solver's reason a transient stopped early, or "not run"."""
-    for source in (text, diagnostics(out_dir, u) if out_dir and u else ""):
+    for source in (text, reported(out_dir, u)[1] if out_dir and u else ""):
         match = re.search(r"(?:timestep too small|Timestep too small); time = (\S+), "
                           r"timestep = \S+: (trouble with [^\n]*)", source)
         if match:
@@ -59,20 +60,69 @@ def aborted(text: str, out_dir: Path | None = None, u=None) -> str:
     return "stopped without a message" if text else "not run"
 
 
-def diagnostics(out_dir: Path, u) -> str:
-    """The engine's stderr tail that `klt sim` recorded for one unit, from the
-    last solver attempt that has a result file for it."""
-    found = ""
-    for attempt in range(len(run.SOLVERS)):
-        directory = out_dir / f"retry{attempt}" if attempt else out_dir
-        path = directory / u.group / "artifacts" / u.uid / "unit.json"
-        if path.is_file():
-            try:
-                found = " ".join(d.get("message", "") for d in
-                                 json.loads(path.read_text())["result"].get("diagnostics", []))
-            except (KeyError, ValueError):
-                pass
+def attempt_dir(out_dir: Path, attempt: int) -> Path:
+    return out_dir / f"retry{attempt}" if attempt else out_dir
+
+
+def entries(directory: Path, u) -> list[dict]:
+    """What `klt sim` wrote about one unit under one attempt's directory: its
+    unit.json and its row in any group's report (none if neither exists)."""
+    found = []
+    path = directory / u.group / "artifacts" / u.uid / "unit.json"
+    if path.is_file():
+        try:
+            found.append(json.loads(path.read_text())["result"])
+        except (KeyError, ValueError):
+            pass
+    for path in sorted(directory.glob("*/report.json")):
+        try:
+            found += [e for e in json.loads(path.read_text()).get("units", [])
+                      if e.get("id") == u.uid]
+        except ValueError:
+            pass
     return found
+
+
+def unverified(directory: Path, u, attempt: int, data: bytes) -> str | None:
+    """Why ``data`` cannot be taken as the output of this unit's deck at this
+    solver attempt (None: it can). Unit ids are reused between designs, so the
+    id alone does not say which circuit was simulated."""
+    deck = hashlib.sha256(run.deck(u, attempt).encode()).hexdigest()
+    stdout = hashlib.sha256(data).hexdigest()
+    rows = entries(directory, u)
+    if any(e.get("deck_sha256") == deck and e.get("stdout_sha256") == stdout for e in rows):
+        return None
+    hashes = {e["deck_sha256"] for e in rows if e.get("deck_sha256")}
+    if not hashes:
+        return "no deck hash recorded"
+    if deck not in hashes:
+        return "simulated deck differs from the current one"
+    return "stdout differs from the reported hash"
+
+
+def reported(out_dir: Path, u) -> tuple[str, str]:
+    """(status, solver diagnostics) of the last attempt `klt sim` reported."""
+    status = message = ""
+    for attempt in range(len(run.SOLVERS)):
+        for e in entries(attempt_dir(out_dir, attempt), u):
+            status = e.get("status", status)
+            message = " ".join(d.get("message", "") for d in e.get("diagnostics", []))
+    return status, message
+
+
+def disposition(out_dir: Path, u, v: dict, streams: dict) -> str:
+    """Why one unit has no result."""
+    if u.uid in streams:
+        return aborted(streams[u.uid], out_dir, u)
+    status, message = reported(out_dir, u)
+    parts = []
+    if status:
+        solver = aborted("", out_dir, u)
+        parts.append(f"attempt status `{status}`" + (
+            f", {solver}" if solver != "not run" else f", {message}" if message else ""))
+    if v.get("rejected"):
+        parts.append(f"output not accepted ({v['rejected']})")
+    return "; ".join(parts) or "not run"
 
 
 def si(value: str) -> float:
@@ -112,20 +162,29 @@ def find_stdout(out_dir: Path, u: run.Unit) -> bytes:
 
 def collect(out_dir: Path) -> tuple[dict, dict]:
     """({unit: values}, {unit id: raw stdout}). Takes the first solver attempt
-    whose transient reached its stop time; a unit with none has no values. The
-    key "attempt" is the index into run.SOLVERS that produced them."""
+    whose output is verifiably this unit's deck and reached its stop time. The
+    key "attempt" is the index into run.SOLVERS that produced the values; a
+    unit with none has no values, only "rejected" if an output was refused."""
     values, streams = {}, {}
     for u in run.units():
         values[u] = {}
+        rejected = []
         for attempt in range(len(run.SOLVERS)):
-            directory = out_dir / f"retry{attempt}" if attempt else out_dir
-            text = find_stdout(directory, u).decode("utf-8", errors="replace")
-            if not text:
+            directory = attempt_dir(out_dir, attempt)
+            data = find_stdout(directory, u)
+            if not data:
                 continue
+            reason = unverified(directory, u, attempt, data)
+            if reason:
+                rejected.append(f"attempt {attempt}: {reason}")
+                continue
+            text = data.decode("utf-8", errors="replace")
             streams[u.uid] = text
             if completed(text, u):
                 values[u] = {**parse(text), "attempt": attempt}
                 break
+        if not values[u] and rejected:
+            values[u] = {"rejected": ", ".join(rejected)}
     return values, streams
 
 
@@ -182,20 +241,21 @@ def markdown(out_dir: Path, values: dict, record_id: str, streams: dict | None =
     full = {u: v for u, v in values.items() if u.variant == "full"}
     # the first cut: its recorded tt units, and this campaign's reruns (ss, ff)
     recorded = first_cut_tt()
-    fc = {**recorded, **{u: v for u, v in values.items() if u.variant == "fc"}}
-    base = {(u.corner, u.temp, u.vdd): v for u, v in fc.items()
-            if u.corner in ("tt", "ss", "ff") and u.wave == "fast10us"
-            and not u.uid.startswith("fc_")}
+    reruns = {u: v for u, v in values.items()
+              if u.variant == "fc" and v.get("ptat") is not None}
+    fc = {**reruns, **recorded}
+    # Unmodified first cut only; a recorded tt value wins over a rerun.
+    base = {(u.corner, u.temp, u.vdd): v
+            for source in (reruns, recorded) for u, v in source.items()
+            if u.variant in ("fc", "full") and u.wave == "fast10us"}
     fc_trim = {c: base.get((c, 27, 1.2), {}).get("ptat") for c in ("tt", "ss", "ff")}
     done = sum(v.get("ptat") is not None for v in values.values())
     out = [f"# Record {record_id}: ptat_ctat_core characterization", ""]
     if done < len(values):
-        missing = [u.uid for u, v in values.items() if v.get("ptat") is None]
         out += [f"> **PARTIAL RECORD: {done} of {len(values)} units have results.** "
                 "`n/a` means no result (not run, or the run did not finish), not a "
-                "measured failure. Units without a result: "
-                + ", ".join(f"`{m}`" for m in missing[:40])
-                + (f" and {len(missing) - 40} more" if len(missing) > 40 else "") + ".", ""]
+                "measured failure. All of them are listed under \"Units that did "
+                "not finish\".", ""]
     note = out_dir / "NOTE.md"
     if note.is_file():
         out += [note.read_text().rstrip(), ""]
@@ -437,18 +497,18 @@ def markdown(out_dir: Path, values: dict, record_id: str, streams: dict | None =
 
 def unfinished(out_dir: Path, values: dict, streams: dict) -> list[str]:
     """Every unit without a result, with the solver's message."""
-    rows = [(u, aborted(streams.get(u.uid, ""), out_dir, u))
+    rows = [(u, disposition(out_dir, u, v, streams))
             for u, v in values.items() if v.get("ptat") is None]
     out = ["", "## Units that did not finish", "",
            f"{len(rows)} of {len(values)} units have no result. A unit that stopped is "
-           "not a measured failure and is not a pass; its message is the last solver "
-           "diagnostic in its output.", ""]
+           "not a measured failure and is not a pass. Each is listed with the attempt "
+           "status and solver diagnostic where one was recorded. An output is used "
+           "only if its recorded deck and stdout hashes match.", ""]
     by_msg: dict[str, list[str]] = {}
     for u, msg in rows:
         by_msg.setdefault(msg, []).append(u.uid)
     for msg, uids in sorted(by_msg.items(), key=lambda kv: -len(kv[1])):
-        out.append(f"- **{msg}** ({len(uids)}): " + ", ".join(f"`{x}`" for x in sorted(uids)[:60])
-                   + (f" and {len(uids) - 60} more" if len(uids) > 60 else ""))
+        out.append(f"- **{msg}** ({len(uids)}): " + ", ".join(f"`{x}`" for x in sorted(uids)))
     return out
 
 
@@ -458,7 +518,6 @@ def current_table(g: Grid, fc: dict) -> list[str]:
     for t in (25, 27, 125):
         v = g.get("full", "fast10us", "tt", t, 1.2)
         rows.append((t, v.get("idd"), v.get("vref")))
-    i27 = next((i for t, i, _ in rows if t == 27), None)
     out = ["", "## Supply current against the budget", "",
            "`IDD` is the total into the VDD pin of the reference (`por_vref`) and the "
            "core with both buffers, startup and the section 1 analog loads, averaged over "
@@ -470,13 +529,35 @@ def current_table(g: Grid, fc: dict) -> list[str]:
            "|---|---|---|---|"]
     for t, i, vref in rows:
         out.append(f"| {t} | {fmt(i, 1e6, 2)} | {fmt(vref, 1, 3)} | {IQ_BUDGET_A * 1e6:g} |")
-    out += ["", "Beside it, the other consumers of the proposed 10 uA (recorded or budgeted, "
+    measured = {t: i for t, i, _ in rows}
+    others = sum(i for _, i in IQ_OTHER_A)
+    out += ["", "Other consumers of the proposed row 6 (recorded or budgeted elsewhere, "
             "not simulated here): " + "; ".join(f"{name} {i * 1e6:.2f} uA" for name, i in IQ_OTHER_A)
-            + f". With the reference and core at 27 C ({"n/a" if i27 is None else f"{i27 * 1e6:.2f}"} uA) "
-            "the macro exceeds row 6 before the reset path and oscillator are counted: "
-            "**row 6 is not met by this design**, and no change inside this issue's "
-            "scope (the core) can make the whole macro fit.", ""]
+            + ".", "", budget_conclusion(measured.get(25), measured.get(27), others), ""]
     return out
+
+
+def budget_conclusion(i25: float | None, i27: float | None, others: float) -> str:
+    """What the measured reference + core current says about row 6."""
+    limit = f"{IQ_BUDGET_A * 1e6:g} uA"
+    quoted = ("The 25 C quoted point was measured." if i25 is not None else
+              "The 25 C quoted point is not available.")
+    t, i = (25, i25) if i25 is not None else (27, i27)
+    if i is None:
+        return (f"{quoted} Reference + core was not measured at 25 or 27 C, so this "
+                "record draws no conclusion about row 6.")
+    total = i + others
+    text = (f"{quoted} Measured subtotal (reference + core, {t} C): {i * 1e6:.2f} uA. "
+            f"Macro estimate (that subtotal plus the figures above, not a measurement): "
+            f"{total * 1e6:.2f} uA. ")
+    if i > IQ_BUDGET_A:
+        return text + (f"**The measured subtotal alone exceeds {limit}: row 6 is not met "
+                       "by this design.**")
+    if total > IQ_BUDGET_A:
+        return text + (f"The subtotal is within {limit}; the estimate exceeds it, so row 6 "
+                       "is not expected to be met.")
+    return text + (f"Subtotal and estimate are within {limit}; the estimate does not "
+                   "demonstrate that row 6 is met.")
 
 
 def breakdown_table(g: Grid, fc: dict, streams: dict) -> list[str]:
@@ -502,24 +583,37 @@ def breakdown_table(g: Grid, fc: dict, streams: dict) -> list[str]:
            "V(a) - V(b) (`ab`), which enters the PTAT as -R2/R1 * d(ab).", "",
            "| variant | idealised | E 125 C, 1.08 V (K) | E 125 C, 1.20 V (K) | supply-induced (K) | share (K) |",
            "|---|---|---|---|---|---|"]
-    shares, partial = {}, False
+    ab = {(v, vdd): g.get(v, "fast10us", "tt", 125, vdd).get("ab")
+          for v in ("fc", "fc_gain") for vdd in (1.08, 1.2)}
+    # The boost has to shrink the residual before a share is put on loop gain.
+    gain_verified = None not in ab.values() and all(
+        abs(ab["fc_gain", vdd]) <= GAIN_RESIDUAL_MAX * abs(ab["fc", vdd])
+        for vdd in (1.08, 1.2))
+    shares, single, no_share = {}, [], []
     for v in breakdown.VARIANTS:
         e1, e2 = e(v, 1.08, trim), e(v, 1.2, trim)
-        share = mark = None
-        if None not in (e1, e2, first[1.08], first[1.2]):
+        share = None
+        if None not in (e1, e2, first[1.08], first[1.2]) and (v != "fc_gain" or gain_verified):
             share = (first[1.08] - first[1.2]) - (e1 - e2)
-        elif None not in (e1, first[1.08], first[1.2]) and v != "fc":
-            # without the variant's 1.20 V run, assume it leaves E(1.20 V) alone
-            share, mark, partial = first[1.08] - e1, " *", True
-        shares[v] = share
+        if v != "fc":
+            if share is None:
+                no_share.append(v)
+            else:
+                shares[v] = share
+            for vdd, mine, other in ((1.08, e1, e2), (1.2, e2, e1)):
+                if other is None and None not in (mine, first[vdd]):
+                    single.append(f"`{v}` changes E at {vdd:.2f} V by {mine - first[vdd]:+.2f} K")
         out.append(f"| `{v}` | {breakdown.idealisation(v)} | {fmt(e1, 1, 2)} | {fmt(e2, 1, 2)} "
                    f"| {fmt(None if None in (e1, e2) else e1 - e2, 1, 2)} "
-                   f"| {fmt(share, 1, 2)}{mark or ''} |")
-    if partial:
-        out.append("")
-        out[-1] = ("")
-        out.append("`*` only the 1.08 V unit ran; the share assumes the variant "
-                   "leaves the 1.20 V error unchanged.")
+                   f"| {fmt(share, 1, 2)} |")
+    if single:
+        out += ["", "Single-supply observations (not supply-induced shares, and not in "
+                "the sum below): " + "; ".join(single) + "."]
+    if not gain_verified:
+        out += ["", "No share is attributed to loop gain: `fc_gain` adds "
+                f"{breakdown.GAIN_BOOST} V/V to the amplifier's transfer, and no run shows "
+                f"it cutting |V(a) - V(b)| to {GAIN_RESIDUAL_MAX:g} of the unmodified value "
+                "at both supplies."]
     ab = {vdd: g.get("fc", "fast10us", "tt", 125, vdd).get("ab") for vdd in (1.08, 1.2)}
     if None not in ab.values():
         out += ["", f"Residual V(a) - V(b) of the first cut at 125 C: {ab[1.08] * 1e3:.3f} mV at "
@@ -527,17 +621,18 @@ def breakdown_table(g: Grid, fc: dict, streams: dict) -> list[str]:
                 f"{-RATIO * (ab[1.08] - ab[1.2]) * 1e3:+.3f} mV of PTAT, or "
                 f"{run.T0 * -RATIO * (ab[1.08] - ab[1.2]) / (trim or 1) * 1e0:+.2f} K"
                 " of supply-induced error (a positive value opposes the cascode term)."]
-    known = [s for k, s in shares.items() if k != "fc" and s is not None]
-    total = first[1.08] - first[1.2]
-    if None not in (first[1.08], first[1.2]):
-        out += ["", f"Total supply-induced error of the first cut at 125 C: {total:+.2f} K "
-                f"(recorded: {recorded[1.08] - recorded[1.2]:+.2f} K); explained by the "
-                f"variants that ran: {sum(known):+.2f} K over {len(known)} variants; "
-                f"remainder against the total: **{total - sum(known):+.2f} K**. The shares "
-                "are each measured against the unmodified first cut and need not add to "
-                "the total where two limits act on the same node; the loop-gain variant "
-                "did not finish." if known else
-                "No variant has a result: no share is measured."]
+    if None not in first.values():
+        total = first[1.08] - first[1.2]
+        known = list(shares.values())
+        head = (f"Total supply-induced error of the first cut at 125 C: {total:+.2f} K "
+                f"(recorded: {recorded[1.08] - recorded[1.2]:+.2f} K). ")
+        out += ["", head + (
+            f"Sum of the shares measured at both supplies ({len(known)}): {sum(known):+.2f} K; "
+            f"remainder against the total: **{total - sum(known):+.2f} K**. The shares are "
+            "each measured against the unmodified first cut and need not add to the total "
+            "where two limits act on the same node." if known else
+            "No variant has a share measured at both supplies.")
+            + (" No share: " + ", ".join(f"`{v}`" for v in no_share) + "." if no_share else "")]
     return out
 
 

@@ -100,8 +100,10 @@ full cancellation sequence is 15 us.
 The combined row 6 proposal is 10 uA for the whole macro. Reference plus core
 alone draw 11.0 uA at 27 C (record), before the reset path (6.35 uA released,
 `por_reset-sizing.md`) and the oscillator. **The macro does not fit
-row 6, and no change confined to this core can make it fit**; the record says
-so against the proposed bound. Where the core's current went: the first cut
+row 6**; the record says so against the proposed bound. No change confined to
+this core is expected to make it fit, since the reference (5.8 uA at least,
+recorded), the reset path and the oscillator budget already add to more than
+10 uA. Where the core's current went: the first cut
 spent 3 uA on five bias consumers at the full PTAT current and 0.6 to 0.9 uA
 on the RC branch; the second cut runs the buffers at a quarter and a half of
 the reference bias, the cascode sink at a quarter, the startup copy at a half,
@@ -118,7 +120,8 @@ First cut, `sim/temp-core/records/2026-12-25-tt-local.md` (31 of 267 units):
 - Startup at -40 C and 1.08 V did not finish in the simulator and is **not
   demonstrated**.
 
-Second cut, `sim/temp-core/records/2026-12-28-second-cut-local.md` (partial;
+Second cut, `sim/temp-core/records/2026-12-28-second-cut-reread-local.md`
+(supersedes `2026-12-28-second-cut-local`, same simulator outputs; partial;
 the fleet refused every job, `batch_no_capacity`, and the rest ran here two
 units at a time):
 
@@ -138,10 +141,14 @@ units at a time):
   second is the loop residual V(a) - V(b), about -1 mV against the first cut's
   -0.25 mV, whose temperature change adds error at both ends.
 - The first cut's 1.08 V error, by term (its frozen netlist, idealised one
-  limit at a time at `tt`, +125 C): of the -1.65 K the supply induces, the
-  cascode headroom accounts for -1.03 K, the PTAT buffer for -1.06 K, the
-  switch resistance for -0.09 K, and the loop residual opposes with +0.26 K;
-  the loop-gain idealisation did not finish.
+  limit at a time at `tt`, +125 C): of the -1.65 K the supply induces, only the
+  cascode headroom is measured at both supplies, -1.03 K, which leaves -0.61 K
+  without a share. The ideal PTAT buffer changes the 1.08 V error by +1.06 K
+  and the ideal switches by +0.10 K; neither has a usable 1.20 V run, so these
+  are single-supply observations, not supply-induced shares. The loop residual
+  read from `ab` opposes with +0.26 K. No share is put on loop gain: the
+  `fc_gain` idealisation did not finish, and it adds 10 V/V to the amplifier
+  rather than multiplying its gain.
 - Startup at -40 C and 1.08 V finishes on the `fast10us` ramp with the
   reference in the deck; the 100 ms ramp and the brown-out are in the record
   where they finished.
