@@ -89,6 +89,9 @@ FAMILY_LIBS = {"mos_lv": "cornerMOSlv.lib", "hbt": "cornerHBT.lib",
                "res": "cornerRES.lib", "cap": "cornerCAP.lib"}
 #: `klt sim` error codes that mean no job was launched.
 NOT_LAUNCHED = ("batch_no_capacity", "batch_concurrency_cap", "batch_capacity_invalid")
+#: One simulator thread per deck worker. In the request, not in a deck, so
+#: deck hashes do not depend on it (the brown-out bench pins the same line).
+NGSPICE_INIT = ["set num_threads=1"]
 Q1 = "@q.xdut.xq1.qnpn13g2[ic]"
 Q2 = "@q.xdut.xq2.qnpn13g2[ic]"
 
@@ -245,7 +248,8 @@ def write_campaign(out: Path, capacity: str = "spot", attempt: int = 0,
     Every deck is rendered from one read of the exported netlist, so a request
     holds one revision of the design. ``capacity`` is the purchase model the
     fleet is asked for. The default writes no ``batch`` key, which the fleet
-    reads as Spot. ``only`` limits the request to those unit ids.
+    reads as Spot. ``only`` limits the request to those unit ids. The request
+    pins one simulator thread per deck worker (``options.ngspice_init``).
     """
     (out / "decks").mkdir(parents=True, exist_ok=True)
     if netlist is None:
@@ -257,7 +261,8 @@ def write_campaign(out: Path, capacity: str = "spot", attempt: int = 0,
         (out / "decks" / f"{uid}.spice").write_text(
             deck(variant, kind, corner, temp, vdd, attempt, netlist))
         entries.append({"id": uid, "deck": f"decks/{uid}.spice", "timeout_s": 300})
-    spec = {"models": {"pdk": "ihp-sg13g2"}, "decks": entries}
+    spec = {"models": {"pdk": "ihp-sg13g2"}, "decks": entries,
+            "options": {"ngspice_init": NGSPICE_INIT}}
     if capacity != "spot":
         spec["batch"] = {"capacity": capacity}
     request = out / "request.json"

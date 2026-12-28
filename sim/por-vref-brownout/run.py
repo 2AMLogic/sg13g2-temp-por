@@ -22,9 +22,12 @@ Three kinds of unit, each one ngspice deck that prints scalars only:
   same deck under the plain sections.
 
 The fine time step of section 3 is kept through each fast edge and bottom
-hold and for the first ``FINE_RETURN_S`` of a slow return; beyond that the
-deck's ordinary step applies. The reference has no comparator edge to resolve
-on a 12 V/s return, and the step the run took in each region is printed.
+hold and for the first ``FINE_RETURN_S`` of a slow return; a bottom hold
+longer than ``LONG_HOLD_S`` keeps it only for its first ``BOTTOM_FINE_S`` and
+again around the return, because nothing fast happens in the middle. Beyond
+the windows the deck's ordinary step applies. The reference has no comparator
+edge to resolve on a 12 V/s return, and the step the run took in each region
+is printed.
 Standard library only; waveforms and PVT sections come from sim/harness.
 """
 
@@ -69,6 +72,8 @@ SLOW_STEP = 5e-6                # ordinary step on a deck with a 12 V/s segment
 ORDINARY_STEP = 1e-6            # ordinary step everywhere else
 HOLD_FINE_S = 50e-6             # a fast ramp keeps its step this far into the hold
 MM_HOLD_FINE_S = 30e-6          # the mismatch fast ramp keeps 50 ns this far
+BOTTOM_FINE_S = 100e-6          # a long bottom hold keeps its step this far in
+LONG_HOLD_S = 1e-3              # a longer bottom hold runs at the ordinary step between the windows
 
 #: Instances that make up the startup circuit (removed in the negative control).
 STARTUP = ("XQ3", "XMSP1", "XMSP2", "XMSPD1", "XMSPD2", "XMSPD3", "XMSPD4",
@@ -79,9 +84,13 @@ PORT_NODES = ("nbias",)
 STARTUP_NODES = ("su_c", "su_s", "su_m1", "su_m2", "su_m3", "su_m4", "su_m5", "su_on")
 
 #: attempt -> (.options line or None, largest step factor, Q3 simulated without self-heating).
-#: The last rung is a Q3 model variant and is reported apart from the grid.
+#: Rungs 0 to 3 keep the schematic Q3 model; the last is a Q3 model variant and
+#: is reported apart from the grid. Rung 3 (a twentieth of the deck's step) is the
+#: start-up bench's setting for the units that abort where a slow ramp starts
+#: the reference (`por-vref-startup/run.py` SOLVERS[3]).
 SOLVERS = (("cshunt=1e-14", 1.0, False), ("cshunt=1e-14 maxord=1", 1.0, False),
-           ("cshunt=1e-14 maxord=1", 0.2, False), ("cshunt=1e-14 maxord=1", 0.2, True))
+           ("cshunt=1e-14 maxord=1", 0.2, False), ("cshunt=1e-14 maxord=1", 0.05, False),
+           ("cshunt=1e-14 maxord=1", 0.2, True))
 
 FAMILY_LIBS = {"mos_lv": "cornerMOSlv.lib", "hbt": "cornerHBT.lib",
                "res": "cornerRES.lib", "cap": "cornerCAP.lib"}
@@ -112,9 +121,10 @@ def us(seconds: float) -> str:
 
 
 class Wave:
-    """One supply waveform with the fine-step window and ordinary step this bench uses."""
+    """One supply waveform with the fine-step windows and ordinary step this bench uses."""
 
-    def __init__(self, stim: supply.Stimulus, fine, tmax: float, t_recover: float | None):
+    def __init__(self, stim: supply.Stimulus, fine: tuple[tuple[float, float, float], ...] | None,
+                 tmax: float, t_recover: float | None):
         self.stim, self.fine, self.tmax, self.t_recover = stim, fine, tmax, t_recover
 
     def __getattr__(self, name):
@@ -161,11 +171,13 @@ def added_waveforms() -> list[supply.Stimulus]:
 def catalogue() -> list[Wave]:
     """Every waveform of this bench at VC, in a stable order.
 
-    Each carries the fine-step window ``(start, end, step)`` or ``None`` and
-    the ordinary step ``tmax``:
-    a dip keeps its section 3 fine step from 100 ns before the fall through
-    the bottom hold and the first ``FINE_RETURN_S`` of the return; a ramp
-    faster than 1 ms keeps its section 3 step over the ramp and the first
+    Each carries its fine-step windows ``(start, end, step)`` or ``None`` and
+    the ordinary step ``tmax``: a dip keeps its section 3 fine step from 100 ns
+    before the fall through the bottom hold and the first ``FINE_RETURN_S`` of
+    the return, unless the hold is longer than ``LONG_HOLD_S``; then the step
+    is kept only for the first ``BOTTOM_FINE_S`` of the hold and again around
+    the return, and the middle of the hold runs at ``tmax``. A ramp faster
+    than 1 ms keeps its section 3 step over the ramp and the first
     ``HOLD_FINE_S`` of the hold; a 12 V/s segment sets ``tmax`` to
     ``SLOW_STEP`` and everything else to 1 us.
     """
@@ -177,14 +189,19 @@ def catalogue() -> list[Wave]:
         fine, t_rec = None, None
         if s.window:
             fall, back = segs["fall"], segs["return"]
-            fine = (s.window[0], min(s.window[1], back.t0 + FINE_RETURN_S + supply.WINDOW_PAD_S),
-                    s.window[2])
+            pad, step = supply.WINDOW_PAD_S, s.window[2]
+            start = fall.t0 - pad
+            end = min(s.window[1], back.t0 + FINE_RETURN_S + pad)
+            if s.bottom_hold > LONG_HOLD_S:
+                fine = ((start, fall.t1 + BOTTOM_FINE_S, step), (back.t0 - pad, end, step))
+            else:
+                fine = ((start, end, step),)
             t_rec = back.t1
         elif s.kind != "sweep":  # the quasi-static sweep never returns: no recovery to time
             end = segs["resume"].t1 if "resume" in segs else segs["ramp"].t1
             t_rec = end
             if s.max_step < ORDINARY_STEP and not slow:
-                fine = (0.0, end + HOLD_FINE_S, s.max_step)
+                fine = ((0.0, end + HOLD_FINE_S, s.max_step),)
         out.append(Wave(s, fine, tmax, t_rec))
     return out
 
@@ -299,14 +316,14 @@ def tail(variant: str, at: float) -> list[str]:
             *end_values(variant, at)]
 
 
-def steps(window) -> list[str]:
-    """The largest time step that starts inside and outside the fine window
+def steps(windows) -> list[str]:
+    """The largest time step that starts inside and outside the fine windows
     (``diff`` and ``sum`` do not exist in this ngspice's control language)."""
     lines = ["let dt = time[1, length(time) - 1] - time[0, length(time) - 2]",
              "let tm = time[0, length(time) - 2]"]
-    if window:
-        a, b, _ = window
-        inside = f"(tm ge {_f(a)}) * (tm le {_f(b)})"
+    if windows:
+        masks = [f"(tm ge {_f(a)}) * (tm le {_f(b)})" for a, b, _ in windows]
+        inside = masks[0] if len(masks) == 1 else f"(({' + '.join(masks)}) gt 0)"
         lines += [f"let dtw = dt * {inside}", f"let dto = dt * (1 - {inside})",
                   "let step_window = vecmax(dtw)", "let step_out = vecmax(dto)"]
     else:
@@ -434,7 +451,9 @@ def deck(u: Unit, attempt: int = 0, netlist: str | None = None, *, legacy: bool 
         lines.append(dut_netlist(u.variant, NETLIST.read_text() if netlist is None else netlist,
                                  cold_q3, dc_first=dc_first).rstrip("\n"))
         if w.fine:
-            lines += supply.tick_source(w.fine)
+            lines += supply.tick_source(w.fine[0])
+            if len(w.fine) > 1:
+                lines += supply.tick_source(w.fine[1], "tick2")
         control = wave_control(u, attempt, legacy=legacy)
     elif u.kind == "dc":
         lines.append(f"Vdd vdd 0 {DC_TOP}")
@@ -536,8 +555,9 @@ def write_job(directory: Path, members: list[Unit], attempt: int) -> Path:
     return request
 
 
-def jobs_for(members: list[Unit], out: Path) -> list[tuple[Path, list[Unit]]]:
-    """(directory, units) of every batch job: grouped, then sliced to fit the job ceiling."""
+def jobs_for(members: list[Unit], out: Path, tag: str = "") -> list[tuple[Path, list[Unit]]]:
+    """(directory, units) of every batch job: grouped, then sliced to fit the job
+    ceiling. ``tag`` tells a later partial submission's directories apart."""
     groups: dict[str, list[Unit]] = {}
     for u in members:
         groups.setdefault(u.group, []).append(u)
@@ -546,7 +566,8 @@ def jobs_for(members: list[Unit], out: Path) -> list[tuple[Path, list[Unit]]]:
         size, _ = job_size(group)
         parts = [units_[i:i + size] for i in range(0, len(units_), size)]
         for i, part in enumerate(parts):
-            directory = out / group if len(parts) == 1 else out / group / f"{i:02d}"
+            base = out / f"{group}{tag}"
+            directory = base if len(parts) == 1 else base / f"{i:02d}"
             jobs.append((directory, part))
     return jobs
 
@@ -562,7 +583,7 @@ def launch(directory: Path, request: Path) -> tuple[subprocess.Popen, list[str]]
 
 
 def submit(out: Path, pattern: str, attempt: int = 0, in_flight: int = 6,
-           only: set[str] | None = None, dry: bool = False) -> int:
+           only: set[str] | None = None, dry: bool = False, tag: str = "") -> int:
     """Write every job's decks and request, launch them on the fleet and wait."""
     members = [u for u in select(pattern) if only is None or u.uid in only]
     if not members:
@@ -570,7 +591,7 @@ def submit(out: Path, pattern: str, attempt: int = 0, in_flight: int = 6,
         return 2
     if dry:
         out = out / "preview"
-    jobs = jobs_for(members, out)
+    jobs = jobs_for(members, out, tag)
     for directory, _ in jobs:
         directory.mkdir(parents=True, exist_ok=False)
     running, status = [], 0
@@ -607,7 +628,7 @@ def failed(directory: Path) -> bool:
 
 
 def retry(out: Path, pattern: str, attempt: int, in_flight: int, dry: bool = False,
-          missing_timing: bool = False) -> int:
+          missing_timing: bool = False, tag: str = "") -> int:
     """Retry reported units without usable schematic results and, with
     ``missing_timing``, units whose endpoint has no complete recovery
     measurement. An uncollected request may be live; leave recovery of that
@@ -637,7 +658,7 @@ def retry(out: Path, pattern: str, attempt: int, in_flight: int, dry: bool = Fal
     if not members:
         print("No reported units to retry.")
         return int(bool(uncollected))
-    status = submit(out / f"retry{attempt}", "", attempt, in_flight, members, dry=dry)
+    status = submit(out / f"retry{attempt}", "", attempt, in_flight, members, dry=dry, tag=tag)
     return status or int(bool(uncollected))
 
 
@@ -679,10 +700,15 @@ def main(argv: list[str]) -> int:
         p.add_argument("--dry-run", action="store_true")
         p.add_argument("--capacity", choices=("spot", "on-demand"), default="spot",
                        help="on-demand runs outside the Spot vCPU budget, at on-demand rates")
-        if name == "retry":
+        if name == "submit":
+            p.add_argument("--tag", default="", help="appended to each job directory, for a partial "
+                           "submission that must not collide with an earlier one")
+        else:
             p.add_argument("--attempt", type=int, required=True)
             p.add_argument("--missing-timing", action="store_true",
                            help="also rerun units with an endpoint but no recovery timing or extrema")
+            p.add_argument("--tag", default="", help="appended to each job directory, to rerun an "
+                           "attempt whose earlier job directory is kept")
     p = sub.add_parser("record"); p.add_argument("out", type=Path); p.add_argument("id")
     p.add_argument("--part", choices=("waves", "mm"), default="waves")
     p.add_argument("--bisect", type=Path, help="the fleet-speed report the record cites")
@@ -694,10 +720,10 @@ def main(argv: list[str]) -> int:
         return local(out, args.unit, args.attempt)
     globals()["capacity"] = getattr(args, "capacity", "spot")
     if args.command == "submit":
-        return submit(out, args.pattern, 0, args.in_flight, dry=args.dry_run)
+        return submit(out, args.pattern, 0, args.in_flight, dry=args.dry_run, tag=args.tag)
     if args.command == "retry":
         return retry(out, args.pattern, args.attempt, args.in_flight, dry=args.dry_run,
-                     missing_timing=args.missing_timing)
+                     missing_timing=args.missing_timing, tag=args.tag)
     from record import write_record
     write_record(out, args.id, args.part, args.bisect)
     return 0

@@ -188,13 +188,13 @@ def catalogue(vc: float, vfall: float) -> list[Stimulus]:
     return out
 
 
-def tick_source(window: tuple[float, float, float]) -> list[str]:
+def tick_source(window: tuple[float, float, float], name: str = "tick") -> list[str]:
     """The source whose corners cap the time step inside ``window``."""
     start, end, max_step = window
     g = 0.99 * max_step            # rise, width, fall and idle are each g
     periods = int((end - start) / (4 * g)) + 1
-    return [f"Vtick tick 0 pulse(0 1 {start:.12g} {g:.6g} {g:.6g} {g:.6g} {4 * g:.6g} {periods})",
-            "Rtick tick 0 1k"]
+    return [f"V{name} {name} 0 pulse(0 1 {start:.12g} {g:.6g} {g:.6g} {g:.6g} {4 * g:.6g} {periods})",
+            f"R{name} {name} 0 1k"]
 
 
 def render_deck(stim: Stimulus, circuit: list[str], signals: dict[str, str],

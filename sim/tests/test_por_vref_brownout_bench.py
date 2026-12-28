@@ -77,18 +77,43 @@ class BenchTests(unittest.TestCase):
             if back is None or w.kind == "sweep":  # the sweep's "return" is its descent
                 continue
             self.assertIsNotNone(w.fine, wid)
-            start, end, step = w.fine
+            start, end, step = w.fine[-1]
             fall = next(s for s in w.segments if s.name == "fall")
-            self.assertAlmostEqual(start, fall.t0 - run.supply.WINDOW_PAD_S)
+            self.assertEqual(w.fine[0][0], fall.t0 - run.supply.WINDOW_PAD_S, wid)
             self.assertLessEqual(end, back.t0 + run.FINE_RETURN_S + run.supply.WINDOW_PAD_S + 1e-15)
             self.assertLessEqual(end, back.t1 + run.supply.WINDOW_PAD_S)
-            self.assertEqual(step, w.stim.window[2])  # a tenth of that waveform's edge
+            self.assertEqual({s for _, _, s in w.fine}, {w.stim.window[2]})  # a tenth of that edge
             self.assertEqual(w.t_recover, back.t1)
+
+    def test_a_long_bottom_hold_runs_at_the_ordinary_step_between_two_fine_windows(self):
+        w = run.WAVES["z-10ms-12Vps"]
+        fall, back = (s for s in w.segments if s.name in ("fall", "return"))
+        pad = run.supply.WINDOW_PAD_S
+        self.assertEqual(w.fine, ((fall.t0 - pad, fall.t1 + run.BOTTOM_FINE_S, 1e-8),
+                                  (back.t0 - pad, back.t0 + run.FINE_RETURN_S + pad, 1e-8)))
+        for other, w2 in run.WAVES.items():
+            if w2.fine and w2.stim.bottom_hold is not None and other != "z-10ms-12Vps":
+                self.assertEqual(len(w2.fine), 1, other)
+                self.assertLessEqual(w2.stim.bottom_hold, run.LONG_HOLD_S, other)
+        text = run.deck(unit("full_z-10ms-12Vps_tt_27"))
+        self.assertIn(f"Vtick tick 0 pulse(0 1 {fall.t0 - pad:.12g} ", text)
+        self.assertIn(f"Vtick2 tick2 0 pulse(0 1 {back.t0 - pad:.12g} ", text)
+        self.assertIn("Rtick2 tick2 0 1k", text)
+        self.assertIn("let dtw = dt * (((tm ge ", text)
+        self.assertNotIn("tick2", run.deck(unit("full_z-100us-100ns_tt_27")))
+        self.assertNotIn(" gt 0)", run.deck(unit("full_z-100us-100ns_tt_27")))
+
+    def test_a_partial_submission_can_tag_its_job_directories(self):
+        members = [u for u in run.units() if "z-10ms" in u.uid and u.group == "full"]
+        jobs = run.jobs_for(members, Path("/out"))
+        self.assertEqual(jobs, [(Path("/out/full"), members)])
+        self.assertEqual(run.jobs_for(members, Path("/out"), "-longhold"), [(Path("/out/full-longhold"), members)])
 
     def test_a_fast_ramp_keeps_its_step_over_the_ramp_and_50us_of_hold(self):
         for wid in ("W-fast", "W-100us", "4c-cold-W-fast", "4c-cold-W-100us"):
             w = run.WAVES[wid]
-            start, end, step = w.fine
+            self.assertEqual(len(w.fine), 1)
+            start, end, step = w.fine[0]
             self.assertEqual(start, 0.0)
             self.assertEqual(step, w.max_step)
             self.assertAlmostEqual(end, w.t_recover + run.HOLD_FINE_S)
@@ -386,7 +411,7 @@ class CampaignTests(unittest.TestCase):
         runs = [(0, Path("/a"), {"units": entries},
                  {dc: "vref_120 = 0.5", dip: "", twin: "reached = 1\nvref_end = 0.1\nic1_end = 0"}.get,
                  lambda uid: ""),
-                (3, Path("/b"), {"units": [{"id": uid, "status": "pass"} for uid in (dip, mm, twin)]},
+                (4, Path("/b"), {"units": [{"id": uid, "status": "pass"} for uid in (dip, mm, twin)]},
                  lambda uid: values, lambda uid: "")]
         campaign = record.Campaign(runs)
         self.assertEqual(set(campaign.measured), {dc, twin})
@@ -396,7 +421,15 @@ class CampaignTests(unittest.TestCase):
         self.assertIn(dip, "\n".join(record.model_variant_lines(campaign)))
         refs = {("tt", 27): {"vref_120": 0.5}}
         self.assertIn("full**: 0 reported dip units", "\n".join(record.restart_summary(campaign, refs)))
-        self.assertIn("miss, not a restart): 0; undetermined: 1", "\n".join(record.restart_summary(campaign, refs)))
+        self.assertIn("so no restart was asked of it): 0, of which 0 never started (no Q1 current 1 us "
+                      "before the fall) and 0 were active but outside the band; undetermined: 1",
+                      "\n".join(record.restart_summary(campaign, refs)))
+        # A copy active but out of band before the dip is not a start-up miss.
+        off_band = {**campaign.measured[twin], "vref_predip": 0.515, "ic1_predip": 4e-7}
+        campaign.measured[twin] = off_band
+        self.assertIn("of it): 1, of which 0 never started", "\n".join(record.restart_summary(campaign, refs)))
+        campaign.measured[twin] = {**off_band, "ic1_predip": 1e-12}
+        self.assertIn("of it): 1, of which 1 never started", "\n".join(record.restart_summary(campaign, refs)))
         self.assertIn("no result", record.repair_of(campaign, unit(twin), refs)[1])
         self.assertIn("No schematic mismatch draw", "\n".join(record.mm_tables(campaign)))
         self.assertIn("| full | 405 | 0 |", record.coverage_lines(campaign, "waves"))
@@ -470,6 +503,28 @@ class CampaignTests(unittest.TestCase):
                 with self.assertRaisesRegex(SystemExit, "does not match this generator"):
                     campaign.verify_decks(netlist.replace(".ends", "R x y 1\n.ends"))
 
+    def test_an_interrupted_collection_binds_the_submitted_deck_and_says_why(self):
+        u = unit("full_W-1ms_tt_27")
+        netlist = run.netlist_text(run.NETLIST.read_bytes())
+        entry = {"id": u.uid, "status": "error", "deck": "a.spice", "deck_sha256": None,
+                 "diagnostics": [{"code": "batch_job_interrupted", "message": "job stayed interrupted"}]}
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            (directory / "decks").mkdir()
+            (directory / "decks" / "a.spice").write_text(run.deck(u, 2, netlist))
+            campaign = record.Campaign([(2, directory, {"units": [entry]}, lambda uid: "", lambda uid: "")])
+            campaign.verify_decks(netlist)
+            with self.assertRaisesRegex(SystemExit, "does not match this generator"):
+                campaign.verify_decks(netlist.replace(".ends", "R x y 1\n.ends"))
+            (directory / "decks" / "a.spice").unlink()
+            with self.assertRaisesRegex(SystemExit, "does not match this generator"):
+                campaign.verify_decks(netlist)
+        self.assertIn("batch job interrupted (Spot reclaimed) before this unit's completion was "
+                      "verified; its partial output is not a result",
+                      record.failure_text(2, entry, "", u.uid))
+        self.assertNotIn("batch job interrupted", record.failure_text(
+            2, entry, "doAnalyses: TRAN: Timestep too small; time = 1e-3", u.uid))
+
 
 class A2CorrectionTests(unittest.TestCase):
     records = Path(__file__).resolve().parents[1] / "por-vref-brownout" / "records"
@@ -516,9 +571,13 @@ class LabelTests(unittest.TestCase):
         recorded = re.search(r"DUT netlist: `design/por_vref\.spice`, sha256 `([0-9a-f]{64})`",
                              start_up.read_text())[1]
         self.assertIn("the same netlist as", record.startup_identity(recorded))
-        # The `nbias` port (issue #85) changed the export after those records.
+        # The `nbias` port (issue #85) changed the export after those records; the
+        # rerun on the exported schematic is the record that carries the current hash.
         current = hashlib.sha256(run.NETLIST.read_bytes()).hexdigest()
-        self.assertIn("**differs**", record.startup_identity(current))
+        self.assertNotEqual(current, recorded)
+        self.assertIn(f"the same netlist as start-up record(s) `2026-12-28-pvt-spec-cshunt-4port`",
+                      record.startup_identity(current))
+        self.assertIn("**differs**", record.startup_identity("0" * 64))
         self.assertIn("do not describe this circuit", record.startup_identity("0" * 64))
 
 
