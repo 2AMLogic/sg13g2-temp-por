@@ -282,6 +282,25 @@ class CheckTests(unittest.TestCase):
         grades = grade(stim, *([s[i] for i in keep] for s in (t, vdd, held)))
         self.assertEqual(grades["P3"].verdict, "FAIL", grades["P3"].codes)
 
+    def test_one_sample_short_of_a_window_boundary_is_unresolved(self):
+        stim = stimulus("rr-od-1us-0p12Vpus")
+        t, vdd = sample(stim)
+        rst = pin(t, vdd, deglitch=1.0)
+        start, end, _ = stim.window
+        # sample() may hold a boundary only to within roundoff.
+        first, last = (min(range(len(t)), key=lambda k: abs(t[k] - x)) for x in (start, end))
+        # Ending on the boundary is covered; so is starting on it (that trace
+        # skips the power-up, so only its coverage is judged).
+        self.assert_passes(grade(stim, t[:last + 1], vdd[:last + 1], rst[:last + 1]))
+        for g in grade(stim, t[first:], vdd[first:], rst[first:]).values():
+            self.assertNotIn("dip_window_not_covered", g.codes)
+        for cut, i, j in (("starts inside", first + 1, len(t)), ("ends inside", 0, last)):
+            with self.subTest(cut=cut):
+                grades = grade(stim, t[i:j], vdd[i:j], rst[i:j])
+                for g in grades.values():
+                    self.assertIn("dip_window_not_covered", g.codes, g.grader)
+                    self.assertNotEqual(g.verdict, "PASS", g.grader)
+
     def test_malformed_samples_and_time_are_errors(self):
         stim = stimulus("W-100us")
         t, vdd = sample(stim)

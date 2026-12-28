@@ -40,6 +40,7 @@ LIMITS_PATH = SIM_DIR / "por-supply" / "limits.json"
 LABEL = "against proposed target"
 _EPS_V = 1e-6
 _EPS_S = 1e-10
+_EPS_WINDOW_S = 1e-12     # roundoff only: below the finest window step (0.1 ns)
 
 
 @dataclass(frozen=True)
@@ -206,9 +207,10 @@ def check_supply(t: Sequence[float], vdd: Sequence[float], rst: Sequence[float],
     if window is not None:
         start, end, step = window
         step *= 1 + 1e-6
-        # Each boundary is reached to within one window step; so is every step
-        # inside, counting only the part of a straddling interval in the window.
-        if t[0] > start + step or t[-1] < end - step:
+        # The trace spans both boundaries, to floating-point roundoff only. The
+        # window step bounds sampling density alone, counting only the part of a
+        # straddling interval that is in the window.
+        if t[0] > start + _EPS_WINDOW_S or t[-1] < end - _EPS_WINDOW_S:
             unsure("dip_window_not_covered")
         i, j = bisect_right(t, start), bisect_left(t, end)
         if any(min(t[k], end) - max(t[k - 1], start) > step
