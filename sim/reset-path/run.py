@@ -29,6 +29,7 @@ import re
 import subprocess
 import sys
 import time
+from enum import Enum
 from pathlib import Path
 from textwrap import dedent
 from typing import NamedTuple
@@ -92,6 +93,9 @@ VALID_V = 0.40              # 4c supply
 VALID_LOW_V = 0.20          # 4c: RST_N <= 0.20 V
 OVERDRIVE_V = 0.05          # 4b: bottom at the falling trip - 50 mV
 FAULT_QUANTUM_V = 1e-6      # the deck floors that bottom to the microvolt
+#: Covers the residual measurement's rounding before flooring to a microvolt.
+FAULT_FLOOR_GUARD_V = 1e-8
+FAULT_BOTTOM = f"floor((const.fault_bottom - {FAULT_FLOOR_GUARD_V:g}) * 1e6) / 1e6"
 DEADLINE_S = 3e-6           # 4b
 AFTER_REJECT_S = 10e-6      # 4a: stay high for 10 us after recovery
 FINE_S = 10e-9              # time step for 100 ns edges, adjacent holds and the 12 V/s return
@@ -108,6 +112,14 @@ VARIANTS = {"full": ("trips", "dips", "cold", "npu"),
             "nocap": ("dips",),      # every deglitch capacitor and its switch removed
             "nohys": ("trips",)}     # switched divider resistor removed
 CONTROL_VARIANTS = ("nocap", "nohys")
+
+
+class FaultFloor(Enum):
+    """Deck variants for fresh runs and byte-for-byte archive verification."""
+
+    CURRENT = "current"
+    FIXED_OFFSET = "fixed-offset"  # 2026-12-28-fault-floor campaign
+    LEGACY = "legacy"              # earlier campaigns and candidate comparisons
 
 
 def corners() -> list[str]:
@@ -419,7 +431,7 @@ def rising_search(key: str, rate: float, step: str, pause: float = 0., start: fl
     """).strip().splitlines()
 
 
-def trips_script(vc: float) -> list[str]:
+def trips_script(vc: float, *, floor: FaultFloor = FaultFloor.CURRENT) -> list[str]:
     """Bracket the quasi-static rising trip and sweep down for its paired trip."""
     w = trips_wave(vc)
     a, b = w.marks["sweep"]
@@ -455,7 +467,7 @@ def trips_script(vc: float) -> list[str]:
     return lines + [
         "if m_cmp_cycle and m_pin_cycle",
         f"  meas tran m_vfall FIND v(vdd) WHEN cmp_margin=0 FALL=1 {sweep}",
-        f"  let const.fault_bottom = m_vfall - {OVERDRIVE_V}", "end",
+        *fault_bottom_lines(sweep, floor), "end",
         f"meas tran m_vpin FIND v(vdd) WHEN v(rst_n)=0.2 FALL=1 FROM={_f(a)} TO={_f(w.t)}",
         f"meas tran m_vrise_sweep FIND v(vdd) WHEN cmp_margin=0 RISE=1 FROM={_f(VALID_V/QS_RATE)} TO={_f(a)}",
         *release_measures("ramp", VALID_V/QS_RATE, a),
@@ -464,6 +476,22 @@ def trips_script(vc: float) -> list[str]:
         f"meas tran m_tail FIND v(xdut.tail) AT={_f(a)}",
         f"meas tran m_vsense FIND v(xdut.vsense) AT={_f(a)}",
     ]
+
+
+def fault_bottom_lines(sweep: str, floor: FaultFloor) -> list[str]:
+    """Recover the low digits of the falling trip before setting the fault level."""
+    if floor is FaultFloor.LEGACY:
+        return [f"  let const.fault_bottom = m_vfall - {OVERDRIVE_V}"]
+    if floor is FaultFloor.FIXED_OFFSET:
+        return ["  let vfall_off = v(vdd) - 0.9",
+                f"  meas tran m_vfall_off FIND vfall_off WHEN cmp_margin=0 FALL=1 {sweep}",
+                f"  let const.fault_bottom = 0.9 + m_vfall_off - {OVERDRIVE_V}"]
+    # ngspice 47 returns seven significant digits from meas in the script.
+    # Measure the residual from that coarse result at the same crossing:
+    # for a trip below 1.32 V it is at most 0.5 µV, resolving sub-picovolt detail.
+    return ["  let vfall_residual = v(vdd) - m_vfall",
+            f"  meas tran m_vfall_residual FIND vfall_residual WHEN cmp_margin=0 FALL=1 {sweep}",
+            f"  let const.fault_bottom = (m_vfall - {OVERDRIVE_V}) + m_vfall_residual"]
 
 
 def release_measures(tag: str, start: float, stop: float) -> list[str]:
@@ -509,16 +537,26 @@ def max_step(key: str, start: float, stop: float) -> list[str]:
             f"let {key} = vecmax(steps)", f"print {key}"]
 
 
-def dips_script(vc: float, with_trips: bool, *, with_return: bool = True) -> list[str]:
+def dips_script(vc: float, with_trips: bool, *, with_return: bool = True,
+                floor: FaultFloor = FaultFloor.CURRENT) -> list[str]:
     """The dips transient and its measurements, followed by the 12 V/s
     return's bracket search unless `with_return` is false."""
     w = dips_wave(vc)
     m = w.marks
+    lower_limit = str(VALID_V)
+    bottom = FAULT_BOTTOM
+    if floor is FaultFloor.CURRENT and with_trips:
+        # Interpolation can place exact equality a few floating-point bits
+        # below 0.4 V. Admit that round-off and clamp the stimulus to the rail.
+        lower_limit = f"({VALID_V} - 1e-14)"
+        bottom = f"max({VALID_V}, {bottom})"
+    elif floor is FaultFloor.LEGACY:
+        bottom = "floor(const.fault_bottom * 1e6) / 1e6"
+    eligible = f"if const.fault_bottom ge {lower_limit} and const.fault_bottom lt {vc}"
     # With no eligible falling decision, make the third slot a flat rail.
     lines = ["alter vd = 1", "alter vl = 0", f"alter vb = {vc}"]
     if with_trips:
-        lines += [f"if const.fault_bottom ge {VALID_V} and const.fault_bottom lt {vc}",
-                  "  alter vb = floor(const.fault_bottom * 1e6) / 1e6", "end"]
+        lines += [eligible, f"  alter vb = {bottom}", "end"]
     lines += [*transient(_f(DIP_MAX_STEP_S), w.t),
               "let pin_margin = v(rst_n) - 0.5 * v(vdd)"]
     for key, (start, stop) in dip_windows(vc).items():
@@ -533,7 +571,7 @@ def dips_script(vc: float, with_trips: bool, *, with_return: bool = True) -> lis
     for i, tag in ((2, "4b60"), (3, "4bod"), (4, "4c")):
         a, b = m[f"fall{i}"][0], m[f"rise{i}"][0]
         if i == 3:
-            lines.append(f"if const.fault_bottom ge {VALID_V} and const.fault_bottom lt {vc}")
+            lines.append(eligible)
         lines.append(f"let m_{tag}_t = -1")
         lines += [f"meas tran m_{tag}_start FIND pin_margin AT={_f(a)}",
                   f"meas tran m_{tag}_t WHEN v(rst_n)={VALID_LOW_V} FALL=1 FROM={_f(a)} TO={_f(b)}",
@@ -545,7 +583,7 @@ def dips_script(vc: float, with_trips: bool, *, with_return: bool = True) -> lis
         lines.append(f"meas tran m_{tag}_relapse WHEN v(rst_n)={VALID_LOW_V} RISE=1 "
                      f"FROM={_f(a)} TO={_f(b)}")
         if i == 4:
-            lines += [f"if const.fault_bottom ge {VALID_V} and const.fault_bottom lt {vc}",
+            lines += [eligible,
                       f"  let deadline = {_f(a)} + {_f(EDGE_S/0.8)} * ({vc} - const.fault_bottom) / ({vc} - {VALID_V}) + {_f(DEADLINE_S)}",
                       "  let elapsed = time - deadline",
                       "  meas tran pin_at_deadline FIND v(rst_n) WHEN elapsed=0 RISE=1",
@@ -599,7 +637,7 @@ def npu_script(vc: float) -> list[str]:
     return lines
 
 
-def control(variant: str, vc: float) -> list[str]:
+def control(variant: str, vc: float, *, floor: FaultFloor = FaultFloor.CURRENT) -> list[str]:
     # The OSDI modules load at the top of the control block: on ngspice 47 a
     # top-level `pre_osdi` card fails and inside `.control` they must precede
     # the first analysis (sim/harness/README.md, SG13G2 layer).
@@ -609,9 +647,9 @@ def control(variant: str, vc: float) -> list[str]:
     lines += [f"pre_osdi {pdk}/osdi/{n}.osdi" for n in OSDI]
     benches = VARIANTS[variant]
     if "trips" in benches:
-        lines += trips_script(vc)
+        lines += trips_script(vc, floor=floor)
     if "dips" in benches:
-        lines += dips_script(vc, "trips" in benches)
+        lines += dips_script(vc, "trips" in benches, floor=floor)
     if "cold" in benches:
         lines += cold_script(vc)
     if "npu" in benches:
@@ -619,8 +657,9 @@ def control(variant: str, vc: float) -> list[str]:
     return lines
 
 
-def deck(u: Unit, *, netlist: str | None = None) -> str:
-    """One complete ngspice deck; PDK paths resolve on the executing host."""
+def deck(u: Unit, *, netlist: str | None = None, floor: FaultFloor = FaultFloor.CURRENT) -> str:
+    """One complete ngspice deck; PDK paths resolve on the executing host.
+    Historical floor variants reproduce the originally recorded deck."""
     pdk = "$PDK_ROOT/ihp-sg13g2/libs.tech/ngspice"
     corner = resolve_corners([u.corner])[0]
     sections = dict(zip(FAMILIES, corner.sections))
@@ -635,7 +674,7 @@ def deck(u: Unit, *, netlist: str | None = None) -> str:
         lines += dip_clock(u.vdd)
         lines += [f"Vhold hold 0 PULSE(0 1 1000 {_f(FINE_S)} {_f(FINE_S)} {_f(FINE_S)} "
                   f"{_f(4 * FINE_S)} 1)", "Rhold hold 0 1k"]
-    lines += [".control", *control(u.variant, u.vdd)]
+    lines += [".control", *control(u.variant, u.vdd, floor=floor)]
     lines += [f"let recoveries_{i} = const.rec{i}" for i in range(len(RECOVERY))]
     lines += [f"print {' '.join(f'recoveries_{i}' for i in range(len(RECOVERY)))}"]
     # klt reports can omit the stdout digest. Bind the final output marker to
