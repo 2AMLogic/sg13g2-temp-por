@@ -1,0 +1,2470 @@
+# Record 2026-12-28-mismatch-tt-ss-ff-a1: por_vref under device mismatch
+
+Characterization against **proposed** spec rows; no pass/fail verdict, no spec row or bound is claimed or changed, and the section 4 coverage ladder is not claimed. Schematic level, no layout parasitics.
+
+- DUT netlist: `design/por_vref.spice`, sha256 `07bd87b0d88156d916cfb4cd5845b80a5695ec38739330d02a0094300b492071`.
+- Corners: `tt_mm`, `ss_mm`, `ff_mm` (the three MOS corners with every passive and junction family at its `_mismatch` twin), -40, 27, 125 C, 1.2 V; 200 draws per point and ramp; controls at 10 draws.
+- Ramps: `slow100ms` (0 V to 1.2 V in 100 ms, held to 200 ms) and `fast10us` (10 us, held to 300 us), both from `uic` with every node at 0 V.
+- Seed: `.options seed=<k>`, k = 1..200, written on line 2 of the deck after the title (line 1 is the title, so a seed there is silently ignored: measured on this worker's ngspice 47 before the campaign). The same k is the same die at every point.
+- Simulator: ngspice, `klt sim` deck-list requests, backend `batch`, one deck per unit, scalar output only.
+- Initial transient solver setting: `.options cshunt=1e-14`.
+- Fleet: 6 `klt sim` deck-list job(s) on `c6i.4xlarge` (on-demand), worker pool 8; job states failed 6
+- **Fleet condition during this campaign (measured, `fleet-bisect.json.gz` in this bundle)**: the start-up record's DC deck (deck sha `c8c3865cdae324e0...`), which ran in 0.209 s on 2026-12-26 on `c6i.4xlarge` on-demand, took 42.3 s on 2026-12-28 on the same instance type and capacity, and a 3 ms transient took 109 s whatever its save list or step. Every deck timeout below has to be read against that: a unit listed as killed at its deck timeout or still running is **not a measured failure of the circuit**.
+- Why these corners: `ss` is the slowest corner to activate in the deterministic start-up record (57.2 ms on the 100 ms ramp against 53.3 ms for `ff`) and the slow MOS pair has the lowest amplifier transconductance, so a given input offset moves `vref` most there; `ff` activates earliest and overshoots most; `tt` is the nominal. The per-point spreads below are what the draws gave, and the worst points are named from them, not from the corners' reputations.
+
+## Criteria
+
+- **Started**: Q1 collector current >= 0.2 uA at the end of the hold. No `vref` band applies to a mismatch draw: its spread is the measurement.
+- **Not started**: anything else at the end of the hold, named with its node voltages under 'Wrong states and repairs'.
+- **Settled voltage**: `v(vref)` at the end of the hold.
+
+
+## Mismatch: 200 draws at tt, ss and ff, -40 / 27 / 125 C
+
+Each deck carries `.options seed=<k>` after the title line, the PDK `*_mismatch` sections and `mm_ok` at its default of 1 on every instance, so the same die `k` is drawn at every point. Statistics are over the draws that started; `not started` counts the rest and `min` / `max` run over all draws with a result. `vref` is the end of the hold (200 ms after a 100 ms ramp, 300 us after a 10 us ramp).
+
+**No draw has a result in this campaign.** Every unit is listed under "Ran without finishing" with the engine line or deck timeout that stopped it; nothing here is a measured spread or a measured start-up failure.
+
+
+### Mismatch-off control and the resistor deviation
+
+`mm_off` is the mismatch deck with `mm_ok=0` on every instance, run at seeds 1 to 10; `plain` is the same transient under the plain sections. A spread of exactly 0 across the seeds is the control passing.
+
+| corner | T (C) | ramp | mm_off draws | mm_off vref spread (V) | mm_off mean vref (V) | plain vref (V) | mm_off - plain (mV) | mismatch mean (V) |
+|---|---|---|---|---|---|---|---|---|
+
+No control draw has a result in this campaign.
+
+
+**Model limitations carried by every number above** (spec section 5):
+
+- `npn13G2` mismatch is one term, `agauss(1, 0.1, s)` on the VBIC area: a 10 % 1-sigma spread of every current that does not scale with emitter count (not a Pelgrom model). Q1 (`Nx=1`) and Q2 (`Nx=8`) therefore draw the same absolute spread, and no matched-device data says whether that over- or understates silicon. Every spread in this section depends on it.
+- `rppd` mismatch is `gauss(1, 1, s)` on the sheet-resistance, width and length sigma counts: its mean is 1, not 0, so a `_mismatch` section raises every resistor slightly even with the spread off. The `mm_off - plain` column measures that shift; the plain sections are unaffected.
+- `cap_cmim` mismatch is `agauss(1, 0.01, s)` scaled by 1/sqrt(area in um^2).
+- The MOS mismatch is the PDK's Pelgrom model (per instance, 1/sqrt(m L W)).
+- A draw is judged started on its Q1 current alone; no `vref` band applies to a mismatch draw, whose spread is the measurement.
+
+
+## Wrong states and repairs
+
+Node voltages at the end of the hold (V). The repair for a `nostartup` unit is the startup circuit itself: the `full` unit of the same waveform, corner and temperature is the rerun. For a mismatch draw that did not start, the paired draw on the other ramp is tried, then the same seed under the `full` circuit's plain sections is not available (a plain section has no draw).
+
+No unit with a result ended in a wrong state.
+
+
+## Ran without finishing
+
+These units have a report entry whose status is not `pass` at every attempt. Their partial output is kept in the bundle and is **not** read as a result anywhere above. Each attempt is followed by the engine line that says why.
+
+- Units with timeout (timeout) (1200)
+  - `full_fast10us_tt_mm_125_s001`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s002`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s003`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s004`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s005`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s006`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s007`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s008`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s009`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s010`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s011`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s012`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s013`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s014`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s015`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s016`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s017`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s018`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s019`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s020`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s021`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s022`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s023`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s024`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s025`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s026`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s027`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s028`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s029`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s030`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s031`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s032`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s033`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s034`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s035`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s036`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s037`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s038`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s039`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s040`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s041`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s042`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s043`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s044`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s045`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s046`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s047`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s048`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s049`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s050`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s051`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s052`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s053`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s054`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s055`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s056`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s057`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s058`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s059`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s060`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s061`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s062`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s063`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s064`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s065`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s066`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s067`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s068`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s069`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s070`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s071`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s072`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s073`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s074`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s075`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s076`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s077`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s078`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s079`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s080`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s081`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s082`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s083`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s084`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s085`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s086`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s087`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s088`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s089`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s090`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s091`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s092`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s093`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s094`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s095`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s096`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s097`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s098`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s099`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s100`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s101`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s102`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s103`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s104`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s105`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s106`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s107`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s108`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s109`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s110`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s111`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s112`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s113`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s114`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s115`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s116`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s117`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s118`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s119`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s120`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s121`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s122`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s123`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s124`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s125`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s126`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s127`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s128`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s129`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s130`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s131`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s132`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s133`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s134`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s135`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s136`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s137`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s138`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s139`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s140`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s141`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s142`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s143`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s144`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s145`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s146`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s147`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s148`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s149`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s150`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s151`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s152`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s153`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s154`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s155`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s156`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s157`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s158`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s159`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s160`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s161`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s162`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s163`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s164`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s165`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s166`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s167`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s168`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s169`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s170`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s171`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s172`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s173`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s174`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s175`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s176`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s177`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s178`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s179`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s180`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s181`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s182`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s183`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s184`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s185`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s186`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s187`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s188`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s189`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s190`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s191`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s192`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s193`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s194`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s195`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s196`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s197`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s198`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s199`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_125_s200`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s001`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s002`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s003`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s004`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s005`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s006`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s007`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s008`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s009`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s010`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s011`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s012`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s013`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s014`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s015`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s016`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s017`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s018`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s019`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s020`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s021`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s022`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s023`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s024`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s025`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s026`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s027`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s028`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s029`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s030`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s031`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s032`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s033`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s034`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s035`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s036`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s037`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s038`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s039`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s040`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s041`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s042`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s043`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s044`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s045`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s046`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s047`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s048`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s049`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s050`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s051`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s052`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s053`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s054`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s055`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s056`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s057`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s058`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s059`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s060`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s061`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s062`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s063`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s064`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s065`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s066`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s067`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s068`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s069`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s070`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s071`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s072`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s073`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s074`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s075`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s076`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s077`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s078`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s079`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s080`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s081`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s082`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s083`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s084`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s085`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s086`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s087`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s088`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s089`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s090`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s091`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s092`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s093`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s094`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s095`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s096`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s097`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s098`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s099`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s100`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s101`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s102`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s103`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s104`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s105`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s106`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s107`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s108`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s109`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s110`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s111`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s112`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s113`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s114`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s115`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s116`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s117`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s118`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s119`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s120`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s121`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s122`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s123`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s124`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s125`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s126`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s127`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s128`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s129`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s130`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s131`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s132`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s133`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s134`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s135`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s136`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s137`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s138`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s139`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s140`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s141`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s142`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s143`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s144`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s145`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s146`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s147`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s148`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s149`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s150`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s151`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s152`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s153`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s154`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s155`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s156`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s157`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s158`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s159`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s160`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s161`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s162`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s163`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s164`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s165`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s166`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s167`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s168`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s169`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s170`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s171`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s172`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s173`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s174`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s175`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s176`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s177`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s178`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s179`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s180`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s181`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s182`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s183`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s184`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s185`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s186`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s187`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s188`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s189`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s190`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s191`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s192`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s193`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s194`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s195`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s196`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s197`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s198`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s199`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_27_s200`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s001`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s002`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s003`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s004`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s005`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s006`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s007`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s008`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s009`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s010`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s011`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s012`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s013`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s014`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s015`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s016`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s017`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s018`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s019`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s020`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s021`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s022`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s023`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s024`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s025`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s026`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s027`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s028`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s029`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s030`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s031`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s032`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s033`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s034`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s035`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s036`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s037`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s038`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s039`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s040`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s041`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s042`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s043`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s044`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s045`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s046`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s047`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s048`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s049`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s050`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s051`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s052`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s053`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s054`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s055`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s056`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s057`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s058`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s059`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s060`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s061`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s062`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s063`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s064`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s065`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s066`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s067`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s068`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s069`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s070`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s071`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s072`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s073`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s074`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s075`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s076`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s077`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s078`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s079`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s080`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s081`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s082`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s083`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s084`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s085`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s086`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s087`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s088`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s089`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s090`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s091`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s092`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s093`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s094`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s095`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s096`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s097`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s098`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s099`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s100`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s101`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s102`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s103`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s104`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s105`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s106`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s107`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s108`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s109`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s110`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s111`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s112`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s113`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s114`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s115`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s116`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s117`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s118`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s119`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s120`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s121`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s122`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s123`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s124`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s125`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s126`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s127`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s128`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s129`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s130`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s131`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s132`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s133`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s134`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s135`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s136`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s137`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s138`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s139`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s140`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s141`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s142`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s143`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s144`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s145`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s146`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s147`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s148`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s149`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s150`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s151`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s152`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s153`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s154`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s155`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s156`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s157`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s158`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s159`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s160`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s161`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s162`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s163`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s164`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s165`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s166`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s167`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s168`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s169`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s170`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s171`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s172`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s173`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s174`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s175`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s176`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s177`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s178`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s179`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s180`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s181`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s182`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s183`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s184`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s185`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s186`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s187`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s188`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s189`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s190`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s191`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s192`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s193`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s194`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s195`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s196`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s197`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s198`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s199`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_fast10us_tt_mm_m40_s200`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s001`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s002`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s003`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s004`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s005`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s006`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s007`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s008`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s009`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s010`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s011`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s012`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s013`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s014`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s015`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s016`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s017`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s018`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s019`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s020`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s021`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s022`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s023`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s024`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s025`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s026`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s027`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s028`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s029`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s030`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s031`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s032`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s033`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s034`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s035`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s036`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s037`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s038`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s039`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s040`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s041`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s042`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s043`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s044`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s045`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s046`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s047`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s048`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s049`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s050`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s051`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s052`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s053`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s054`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s055`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s056`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s057`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s058`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s059`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s060`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s061`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s062`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s063`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s064`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s065`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s066`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s067`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s068`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s069`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s070`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s071`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s072`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s073`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s074`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s075`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s076`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s077`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s078`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s079`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s080`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s081`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s082`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s083`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s084`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s085`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s086`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s087`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s088`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s089`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s090`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s091`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s092`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s093`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s094`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s095`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s096`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s097`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s098`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s099`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s100`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s101`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s102`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s103`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s104`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s105`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s106`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s107`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s108`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s109`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s110`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s111`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s112`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s113`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s114`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s115`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s116`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s117`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s118`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s119`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s120`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s121`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s122`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s123`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s124`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s125`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s126`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s127`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s128`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s129`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s130`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s131`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s132`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s133`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s134`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s135`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s136`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s137`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s138`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s139`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s140`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s141`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s142`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s143`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s144`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s145`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s146`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s147`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s148`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s149`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s150`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s151`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s152`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s153`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s154`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s155`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s156`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s157`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s158`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s159`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s160`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s161`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s162`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s163`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s164`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s165`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s166`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s167`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s168`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s169`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s170`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s171`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s172`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s173`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s174`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s175`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s176`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s177`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s178`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s179`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s180`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s181`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s182`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s183`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s184`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s185`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s186`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s187`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s188`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s189`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s190`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s191`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s192`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s193`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s194`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s195`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s196`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s197`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s198`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s199`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_125_s200`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s001`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s002`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s003`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s004`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s005`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s006`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s007`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s008`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s009`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s010`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s011`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s012`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s013`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s014`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s015`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s016`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s017`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s018`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s019`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s020`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s021`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s022`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s023`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s024`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s025`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s026`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s027`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s028`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s029`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s030`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s031`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s032`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s033`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s034`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s035`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s036`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s037`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s038`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s039`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s040`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s041`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s042`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s043`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s044`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s045`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s046`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s047`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s048`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s049`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s050`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s051`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s052`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s053`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s054`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s055`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s056`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s057`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s058`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s059`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s060`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s061`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s062`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s063`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s064`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s065`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s066`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s067`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s068`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s069`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s070`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s071`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s072`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s073`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s074`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s075`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s076`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s077`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s078`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s079`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s080`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s081`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s082`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s083`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s084`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s085`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s086`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s087`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s088`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s089`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s090`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s091`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s092`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s093`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s094`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s095`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s096`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s097`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s098`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s099`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s100`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s101`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s102`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s103`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s104`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s105`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s106`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s107`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s108`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s109`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s110`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s111`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s112`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s113`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s114`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s115`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s116`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s117`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s118`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s119`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s120`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s121`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s122`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s123`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s124`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s125`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s126`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s127`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s128`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s129`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s130`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s131`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s132`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s133`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s134`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s135`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s136`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s137`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s138`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s139`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s140`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s141`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s142`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s143`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s144`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s145`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s146`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s147`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s148`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s149`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s150`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s151`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s152`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s153`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s154`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s155`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s156`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s157`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s158`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s159`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s160`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s161`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s162`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s163`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s164`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s165`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s166`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s167`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s168`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s169`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s170`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s171`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s172`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s173`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s174`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s175`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s176`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s177`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s178`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s179`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s180`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s181`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s182`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s183`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s184`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s185`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s186`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s187`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s188`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s189`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s190`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s191`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s192`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s193`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s194`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s195`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s196`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s197`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s198`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s199`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_27_s200`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s001`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s002`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s003`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s004`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s005`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s006`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s007`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s008`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s009`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s010`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s011`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s012`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s013`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s014`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s015`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s016`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s017`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s018`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s019`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s020`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s021`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s022`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s023`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s024`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s025`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s026`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s027`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s028`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s029`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s030`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s031`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s032`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s033`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s034`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s035`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s036`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s037`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s038`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s039`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s040`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s041`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s042`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s043`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s044`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s045`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s046`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s047`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s048`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s049`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s050`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s051`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s052`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s053`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s054`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s055`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s056`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s057`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s058`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s059`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s060`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s061`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s062`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s063`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s064`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s065`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s066`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s067`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s068`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s069`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s070`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s071`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s072`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s073`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s074`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s075`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s076`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s077`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s078`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s079`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s080`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s081`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s082`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s083`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s084`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s085`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s086`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s087`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s088`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s089`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s090`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s091`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s092`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s093`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s094`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s095`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s096`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s097`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s098`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s099`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s100`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s101`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s102`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s103`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s104`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s105`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s106`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s107`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s108`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s109`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s110`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s111`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s112`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s113`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s114`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s115`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s116`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s117`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s118`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s119`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s120`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s121`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s122`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s123`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s124`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s125`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s126`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s127`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s128`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s129`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s130`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s131`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s132`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s133`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s134`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s135`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s136`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s137`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s138`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s139`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s140`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s141`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s142`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s143`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s144`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s145`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s146`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s147`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s148`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s149`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s150`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s151`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s152`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s153`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s154`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s155`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s156`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s157`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s158`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s159`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s160`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s161`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s162`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s163`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s164`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s165`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s166`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s167`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s168`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s169`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s170`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s171`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s172`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s173`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s174`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s175`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s176`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s177`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s178`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s179`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s180`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s181`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s182`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s183`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s184`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s185`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s186`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s187`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s188`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s189`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s190`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s191`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s192`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s193`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s194`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s195`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s196`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s197`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s198`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s199`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+  - `full_slow100ms_tt_mm_m40_s200`
+    - attempt 0, schematic Q3 model: killed at the 120 s deck timeout
+
+## Coverage
+
+| group | units | with a schematic-model result |
+|---|---|---|
+| mm-ctl | 198 | 0 |
+| mm-ff | 1200 | 0 |
+| mm-ss | 1200 | 0 |
+| mm-tt | 1200 | 0 |
+| **all** | 3798 | 0 |
+Raw per-unit ngspice output is in `2026-12-28-mismatch-tt-ss-ff-a1/stdout.json.gz`, stderr in `2026-12-28-mismatch-tt-ss-ff-a1/stderr.json.gz`, the stderr of failed attempts in `2026-12-28-mismatch-tt-ss-ff-a1/stderr-failed.json.gz`, and the `klt sim` reports (deck hashes, job ids) in `reports.json.gz`. Decks are regenerated from `run.py`.

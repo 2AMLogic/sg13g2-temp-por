@@ -13,6 +13,7 @@ generic sim-harness-core, extended in place for this block -- see
 | `limits.json` | Grader limits -- **placeholders** until issue #1's spec is ratified |
 | `decks/ideal_por_ptat.spice` | Ideal behavioral stand-in used by the smoke run only |
 | `por-vref-startup/` | Startup, negative-control and DC benches for `design/por_vref` (issue #24); run through `klt sim` on the batch fleet, see `run.py` |
+| `por-vref-brownout/` | Brown-out, restart and mismatch benches for `design/por_vref` (issue #86): the section 3 waveforms plus 0 V dips and partly discharged restarts on the reference alone, the `nostartup` copy, and 200 seeded `*_mismatch` draws at `tt` / `ss` / `ff`; run through `klt sim`, see `run.py` |
 | `temp-core/` | PTAT/CTAT temperature, startup and inserted-offset benches for `design/ptat_ctat_core` (issue #26); run through `klt sim`, see `run.py` |
 | `reset-path/` | Trip, dip, fault, 0.4 V and negative-control benches for `design/por_reset` (issue #25) with an ideal reference; run through `klt sim`, see `run.py` |
 | `smoke-*/` | The two smoke testbenches (slow ramp, PTAT transfer) |
@@ -25,8 +26,8 @@ python3 -m unittest discover -s sim/harness/tests  # from the repo root; hermeti
 
 Records (`<slug>/records/`), evidence bundles (`<slug>/corners/`) and
 netlist snapshots are append-only evidence; the only records against
-a design so far are `por-vref-startup/records/`, `temp-core/records/` and
-`reset-path/records/`. Scratch workspaces (`<slug>/_build/`,
+a design so far are `por-vref-startup/records/`, `por-vref-brownout/records/`,
+`temp-core/records/` and `reset-path/records/`. Scratch workspaces (`<slug>/_build/`,
 `<slug>/_selftest/`) are git-ignored and never evidence.
 
 Each reset-path batch job reserves 120 s for startup and allows 3300 s per
