@@ -71,17 +71,21 @@ label them in their tables.
 
 The [second brown-out and restart record](records/2026-12-28-brownout-restart-a2.md)
 and its [mismatch record](records/2026-12-28-mismatch-tt-ss-ff-a2.md) are the
-first run of the whole grid, on 2026-12-28, after the fleet's per-step cost
-returned to its 2026-12-26 value: the DC deck the first campaign timed at
-42.3 s ran in 0.41 to 0.45 s, and the probe table is in each record. Every
-unit ran at attempt 0 and every unit that aborted ran again at attempt 1;
-what still did not finish is listed with its engine line (Q1 or Q3 of the
-VBIC model refusing the step on the slow ramps and at -40 C). Spot capacity
-was exhausted for most of the session, so all but the first seven jobs ran
-on-demand, which the records' fleet lines state. The full circuit was in
-the correct state before and after every one of the 262 dips that finished;
-the `nostartup` copy never started below 125 C, which the record counts as
-a start-up miss, not a failed restart, so no failed restart was observed.
+first run of the whole grid, on 2026-12-28. The
+[correction to those two records](records/2026-12-28-a2-correction.md) lists
+which solver attempts are evidenced, the unfinished units, the `nostartup`
+counts and the mismatch draws finished at each point; read it with them.
+
+One DC deck (SHA-256 `8c8cfe8c...`) took 41.8 s in the first campaign on
+`c6i.4xlarge` on-demand and 0.45 s here on `m6i.4xlarge` Spot, so the two
+probes do not isolate the cause. Spot capacity was exhausted for most of the
+session, so all but the first seven jobs ran on-demand, which the records'
+fleet lines state. Units ran at attempt 0 and aborted ones again at attempt 1,
+except 15 brown-out waveforms with no attempt 1 report. The full circuit was
+in the correct state before and after every one of the 262 dips that
+finished. The `nostartup` copy never started below 125 C, and at FF/125 C it
+was already out of band before the fall; neither is a failed restart, and no
+failed restart was observed.
 
 Each batch request pins `set num_threads=1` through `options.ngspice_init`, so
 deck hashes do not change; the record states the setting. `retry
