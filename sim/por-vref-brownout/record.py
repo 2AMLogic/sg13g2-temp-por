@@ -576,10 +576,10 @@ def mm_tables(campaign: Campaign) -> list[str]:
            "sections and `mm_ok` at its default of 1 on every instance, so the same die `k` is "
            "drawn at every point. Means and sample sigmas use started draws with the indicated "
            "measurement. The end-voltage range includes both started and failed starts. "
-           "Undetermined draws lack the measurements to classify their state. `vref` is the "
+           "Unfinished or incomplete draws lack the measurements to classify their state. `vref` is the "
            "end of the hold (200 ms after a 100 ms ramp, 300 us after a 10 us ramp).", ""]
     points = defaultdict(list)
-    for uid in sorted(campaign.measured.keys() | campaign.incomplete.keys()):
+    for uid in sorted(campaign.entries):
         u = campaign.grid[uid]
         if u.kind == "mm" and u.variant == "full":
             points[(u.corner, u.temp, u.name)].append((u.seed, campaign.measured.get(uid)))
@@ -600,10 +600,11 @@ def mm_tables(campaign: Campaign) -> list[str]:
             worst_sigma = (s["sigma"], corner, temp, ramp)
         if classified and (worst_fail is None or len(bad) > worst_fail[0]):
             worst_fail = (len(bad), corner, temp, ramp, len(classified))
-        out += [f"**{corner}, {temp} C, `{ramp}`**: {len(draws)} draws, seeds "
-                f"{min(k for k, _ in draws)} to {max(k for k, _ in draws)}; started {len(ok)}, "
+        out += [f"**{corner}, {temp} C, `{ramp}`**: {len(draws)} draws attempted, seeds "
+                f"{min(k for k, _ in draws)} to {max(k for k, _ in draws)}; {len(classified)} "
+                f"classified, {len(draws) - len(classified)} unfinished or incomplete; started {len(ok)}, "
                 f"**not started {len(bad)}**" + (f" (seeds {', '.join(map(str, bad))})" if bad else "")
-                + f"; undetermined {len(draws) - len(classified)}; `vref` mean {fmt(s['mean'], 1, 4)} V, "
+                + f"; `vref` mean {fmt(s['mean'], 1, 4)} V, "
                 f"sigma {fmt(s['sigma'], 1e3, 2)} mV, "
                 f"min {fmt(endpoints['min'], 1, 4)} max {fmt(endpoints['max'], 1, 4)}; plain-section value "
                 f"{fmt(dc_ref, 1, 4)} V; `vref` peak mean {fmt(pk['mean'], 1, 3)} V sigma "
@@ -616,8 +617,8 @@ def mm_tables(campaign: Campaign) -> list[str]:
     if not points:
         out += ["No schematic mismatch draw has a collected endpoint in this campaign.", ""]
     if worst_sigma:
-        out += [f"Largest `vref` spread: **{worst_sigma[1]} / {worst_sigma[2]} C / `{worst_sigma[3]}`** "
-                f"at {worst_sigma[0] * 1e3:.2f} mV (1 sigma).", ""]
+        out += [f"Largest `vref` spread among the draws that finished: **{worst_sigma[1]} / "
+                f"{worst_sigma[2]} C / `{worst_sigma[3]}`** at {worst_sigma[0] * 1e3:.2f} mV (1 sigma).", ""]
     if worst_fail:
         out += [f"Most draws that did not start: **{worst_fail[1]} / {worst_fail[2]} C / "
                 f"`{worst_fail[3]}`** with {worst_fail[0]} of {worst_fail[4]} classified draws.", ""]
@@ -761,7 +762,9 @@ def attempt_lines(campaign: Campaign) -> list[str]:
                      if a > 0 or uid in campaign.superseded)
     if not retried:
         return []
-    passed = [(uid, a) for uid, a in retried if uid in campaign.measured]
+    passed = [(uid, a) for uid, a in retried if a > 0 and uid in campaign.measured]
+    repeated = [uid for uid, a in retried if a == 0 and uid in campaign.measured]
+    unclassified = sum(uid not in campaign.measured for uid, _ in retried)
     out = ["", "## Solver attempts", "",
            "A unit that did not finish, or lacked a recovery measurement, was rerun at a later "
            "setting. It is read whole from the first schematic-model attempt with complete "
@@ -771,7 +774,9 @@ def attempt_lines(campaign: Campaign) -> list[str]:
     out += ["", f"{len(passed)} of the {len(retried)} rerun units finished at a later attempt, "
             "so they ran with a different setting from the rest of the grid: "
             + (", ".join(f"`{uid}` (attempt {a})" for uid, a in passed) or "none")
-            + f". The other {len(retried) - len(passed)} have no classifiable result.", ""]
+            + f". {unclassified} have no classifiable result."
+            + (f" {len(repeated)} ran more than once and are read from attempt 0: "
+               + ", ".join(f"`{uid}`" for uid in repeated) + "." if repeated else ""), ""]
     for uid, others in sorted(campaign.superseded.items()):
         for attempt, c in sorted(others.items()):
             out.append(f"- `{uid}` is read from attempt {campaign.attempts[uid]}. Attempt {attempt} "
