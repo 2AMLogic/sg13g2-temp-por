@@ -104,7 +104,7 @@ FAMILY_LIBS = {"mos_lv": "cornerMOSlv.lib", "hbt": "cornerHBT.lib",
 OSDI = ("psp103", "psp103_nqs", "r3_cmc")
 #: variant -> benches it runs
 VARIANTS = {"full": ("trips", "dips", "cold", "npu"),
-            "nocap": ("dips",),      # deglitch capacitor removed
+            "nocap": ("dips",),      # both deglitch capacitors removed
             "nohys": ("trips",)}     # switched divider resistor removed
 CONTROL_VARIANTS = ("nocap", "nohys")
 
@@ -255,7 +255,9 @@ def dut_netlist(variant: str, text: str) -> list[str]:
     """The exported netlist with the variant's one change."""
     lines = [ln for ln in text.splitlines() if not ln.startswith(("**", "*."))]
     if variant == "nocap":
-        lines = [ln for ln in lines if not ln.startswith("XCF ")]
+        # Both deglitch capacitors go: with only CF2 left, a fast supply step
+        # would still couple into the filter node.
+        lines = [ln for ln in lines if not ln.startswith(("XCF ", "XCF2 "))]
     elif variant == "nohys":
         # RB2 and the switch go; RB then reaches vss directly in both states.
         lines = [ln for ln in lines if not ln.startswith(("XRB2 ", "XNSW "))]
@@ -798,6 +800,18 @@ def submit(out: Path, pattern: str, backend: str = "batch", units_per_job: int |
     return status
 
 
+def add_coverage(record_id: str) -> None:
+    """Put the record's campaign coverage and per-unit differences (differences.py,
+    against the three fleet baselines, every later record counted for coverage)
+    into the record just written, before its measurement criteria."""
+    from budget import RECORDS
+    from differences import EARLIER, section
+    lines = section(record_id, EARLIER, prior_coverage=tuple(r for r in RECORDS if r not in EARLIER))
+    md = HERE / "records" / f"{record_id}.md"
+    md.write_text(md.read_text().replace("## Measurement criteria", "\n".join(lines)
+                                          + "\n\n## Measurement criteria", 1))
+
+
 def main(argv: list[str]) -> int:
     if argv[:1] == ["generate"]:
         BENCH.mkdir(exist_ok=True)
@@ -820,7 +834,9 @@ def main(argv: list[str]) -> int:
     if argv[:1] == ["record"] and (len(argv) == 3 or
                                   (len(argv) == 5 and argv[3] == "--subset-reason")):
         from record import write_record
-        write_record(Path(argv[1]).resolve(), argv[2], argv[4] if len(argv) == 5 else None)
+        record_id = argv[2]
+        write_record(Path(argv[1]).resolve(), record_id, argv[4] if len(argv) == 5 else None)
+        add_coverage(record_id)
         return 0
     print(__doc__, file=sys.stderr)
     return 2

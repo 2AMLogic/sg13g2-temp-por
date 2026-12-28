@@ -8,7 +8,7 @@ C {devices/iopin.sym} -300 -400 0 0 {name=pin0 lab=vdd}
 C {devices/iopin.sym} -300 -360 0 0 {name=pin1 lab=vss}
 C {devices/ipin.sym} -300 -320 0 0 {name=pin2 lab=vref}
 C {devices/opin.sym} -300 -280 0 0 {name=pin3 lab=rst_n}
-T {Reset path: divider RTP/RB with switched RB2 (hysteresis), NMOS-pair comparator NL/NR with PMOS mirror P1/P2, bias NB/NT/RBIAS, buffer IANA/IAPA and IANB/IAPB, deglitch RF/CF with pull-down RPD, output IBN/IBP and ON/OP} 0 -480 0 0 0.4 0.4 {}
+T {Reset path: divider RTP/RB with switched RB2 (hysteresis), NMOS-pair comparator NL/NR with PMOS mirror P1/P2, bias NB/NT/RBIAS, buffer IANA/IAPA and IANB/IAPB, deglitch RF with CF to VSS and CF2 to VDD and pull-down RPD, output IBN/IBP and ON/OP} 0 -480 0 0 0.4 0.4 {}
 C {sg13g2_pr/rppd.sym} 0 0 0 0 {name=RTP
 model=rppd
 w=1u
@@ -173,7 +173,7 @@ C {devices/lab_pin.sym} 1820 400 0 0 {name=l52 lab=vdd}
 C {sg13g2_pr/rppd.sym} 2100 400 0 0 {name=RF
 model=rppd
 w=1u
-l=1276.6u
+l=1044u
 body=vss
 b=0
 m=1
@@ -192,15 +192,23 @@ C {devices/lab_pin.sym} 0 770 0 0 {name=l55 lab=flt}
 C {devices/lab_pin.sym} 0 830 0 0 {name=l56 lab=vss}
 C {sg13g2_pr/cap_cmim.sym} 300 800 0 0 {name=CF
 model=cap_cmim
-w=58u
-l=58u
+w=45u
+l=45u
 m=1
 spiceprefix=X}
 C {devices/lab_pin.sym} 300 770 0 0 {name=l57 lab=flt}
 C {devices/lab_pin.sym} 300 830 0 0 {name=l58 lab=vss}
+C {sg13g2_pr/cap_cmim.sym} 300 1000 0 0 {name=CF2
+model=cap_cmim
+w=37u
+l=37u
+m=1
+spiceprefix=X}
+C {devices/lab_pin.sym} 300 970 0 0 {name=l75 lab=flt}
+C {devices/lab_pin.sym} 300 1030 0 0 {name=l76 lab=vdd}
 C {sg13g2_pr/sg13_lv_nmos.sym} 600 800 0 0 {name=IBN
 model=sg13_lv_nmos
-w=1u
+w=4u
 l=0.5u
 ng=1
 m=1
@@ -211,7 +219,7 @@ C {devices/lab_pin.sym} 620 830 0 0 {name=l61 lab=vss}
 C {devices/lab_pin.sym} 620 800 0 0 {name=l62 lab=vss}
 C {sg13g2_pr/sg13_lv_pmos.sym} 900 800 0 0 {name=IBP
 model=sg13_lv_pmos
-w=3u
+w=12u
 l=0.5u
 ng=1
 m=1

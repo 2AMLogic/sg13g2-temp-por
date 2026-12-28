@@ -37,6 +37,17 @@ can lower the time budget. Below 3420 s, batch submission refuses the job.
 The archived `klt` reports also give a conservative serial bound that adds
 all deck timeouts together.
 
+The first cut's filter budget is `python3 sim/reset-path/budget.py`
+(`--corner-summary` for one row per corner): per point, the comparator pulse
+the filter must outlast, read from the filter node's minimum in the 1 µs dip,
+the comparator and loaded output time from the `nocap` control, and the
+single-pole time constant range that would satisfy rows 4a and 4b. Deglitch
+candidates are compared with `python3 sim/reset-path/compare.py submit OUT ID`
+and `record OUT ID` at TT and the four limiting points; each candidate is a
+complete `por_reset` subckt under `reset-path/candidates/` that changes only
+the filter and its output inverter, run on the `run.py` benches without the
+10 ns return.
+
 When recording a partial reset-path campaign, pass a nonblank
 `--subset-reason` to `sim/reset-path/run.py record`. This includes a campaign
 with a fleet refusal and no completed units. Use the output directory of the
