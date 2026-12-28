@@ -817,8 +817,8 @@ def write_record(out_dir: Path, record_id: str, subset_reason: str | None = None
         raise SystemExit(f"partial campaign ({ran} of {len(results)} units): provide --subset-reason")
     netlist_sha = hashlib.sha256(netlist).hexdigest()
     now = {u.uid: v for u, v in results.items() if v}
-    coverage = campaign_section(record_id, now, netlist_sha)
     with entry_tolerance(run.FAULT_QUANTUM_V):
+        coverage = campaign_section(record_id, now, netlist_sha)
         text = markdown(results, unfinished, backends, record_id, refusals, subset_reason,
                         jobs, aborted, netlist_sha=netlist_sha, coverage=(*coverage, ""))
     paths = [directory / "report.json" for group in backends
