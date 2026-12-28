@@ -534,6 +534,22 @@ class CampaignTests(unittest.TestCase):
                 with self.assertRaisesRegex(SystemExit, "does not match this generator"):
                     campaign.verify_decks(netlist.replace(".ends", "R x y 1\n.ends"))
 
+    def test_the_rungs_after_the_model_variant_keep_the_schematic_model(self):
+        self.assertEqual(run.MODEL_VARIANT, 4)
+        self.assertEqual([rung[2] for rung in run.SOLVERS], [False, False, False, False, True, False, False])
+        self.assertEqual([rung[1] for rung in run.SOLVERS[5:]], [1.0, 1.0])
+        self.assertEqual(run.SOLVERS[5][0], "cshunt=1e-14 maxord=1 trtol=1 itl4=100")
+        self.assertEqual(run.SOLVERS[6][0], "cshunt=1e-14 maxord=1 chgtol=1e-16 reltol=1e-5 abstol=1e-15")
+        u = unit("full_slow100ms_ff_mm_m40_s005")
+        text = run.deck(u, 5)
+        self.assertIn(".options cshunt=1e-14 maxord=1 trtol=1 itl4=100\n", text)
+        self.assertNotIn("selft=0", text)
+        self.assertIn("tran 2e-05 0.2 0 2e-05 uic", text)
+        self.assertIn("attempt 5", text.splitlines()[0])
+        self.assertIn("selft=0", run.deck(u, 4))
+        # the attempts the archived records name keep their decks
+        self.assertEqual(run.SOLVERS[3][0], "cshunt=1e-14 maxord=1")
+
     def test_an_interrupted_collection_binds_the_submitted_deck_and_says_why(self):
         u = unit("full_W-1ms_tt_27")
         netlist = run.netlist_text(run.NETLIST.read_bytes())
@@ -555,6 +571,239 @@ class CampaignTests(unittest.TestCase):
                       record.failure_text(2, entry, "", u.uid))
         self.assertNotIn("batch job interrupted", record.failure_text(
             2, entry, "doAnalyses: TRAN: Timestep too small; time = 1e-3", u.uid))
+
+
+class CompletedPointTests(unittest.TestCase):
+    """The one-point record over the committed bundles, and reading a bundle
+    as campaign runs."""
+    A3 = "2026-12-28-mismatch-tt-ss-ff-a3"
+    DONE = "2026-12-28-mismatch-ff-m40-slow100ms"
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+
+    def archived(self, record_id):
+        bundle = record.HERE / "records" / record_id
+        load = lambda name: json.loads(gzip.decompress((bundle / name).read_bytes()))
+        others = load("stdout-other-attempts.json.gz") if (bundle / "stdout-other-attempts.json.gz").is_file() else {}
+        return load("reports.json.gz"), load("stdout.json.gz"), others, load("stderr-failed.json.gz")
+
+    def live(self):
+        """The campaign the completed record was written from: the a3 bundle
+        as `--from` reads it, and this record's own two jobs under OUT."""
+        out = self.root / "out"
+        reports, stdout, others, failed = self.archived(self.DONE)
+        for job in reports:
+            if job["directory"].startswith("from/"):
+                continue
+            directory = out / job["directory"]
+            directory.mkdir(parents=True)
+            for e in job["report"]["units"]:
+                if e["status"] != "pass":
+                    dest = directory / "artifacts" / e["id"]
+                    dest.mkdir(parents=True)
+                    (dest / "stderr.bin").write_text(failed[str(job["attempt"])][e["id"]])
+            (directory / "request.json").write_text(json.dumps(
+                {"decks": [{"id": e["id"]} for e in job["report"]["units"]],
+                 "options": {"ngspice_init": job["ngspice_init"]}}))
+            (directory / "report.json").write_text(json.dumps(job["report"]))
+            for e in job["report"]["units"]:
+                stream = others.get(e["id"], {}).get(str(job["attempt"]), stdout.get(e["id"]))
+                if e["status"] == "pass":
+                    dest = directory / "artifacts" / e["id"]
+                    dest.mkdir(parents=True)
+                    (dest / "stdout.bin").write_text(stream)
+        return record.filter_campaign(record.Campaign.of_run(out, (self.A3,)), "mm-point")
+
+    def test_the_committed_bundles_complete_the_point_with_its_own_seeds(self):
+        campaign = self.live()
+        campaign.verify_decks(run.netlist_text(run.NETLIST.read_bytes()))
+        slow = record.point_summary(campaign, "ff_mm", -40, "slow100ms")
+        fast = record.point_summary(campaign, "ff_mm", -40, "fast10us")
+        self.assertEqual((len(slow["draws"]), len(slow["classified"]), slow["unfinished"]), (200, 200, []))
+        self.assertEqual([k for k, _ in slow["draws"]], list(range(1, 201)))
+        self.assertEqual((len(fast["classified"]), fast["bad"], slow["bad"]), (200, [], []))
+        self.assertEqual(slow["settled"]["n"], 200)
+        self.assertAlmostEqual(slow["settled"]["mean"], 0.4902, places=4)
+        self.assertAlmostEqual(slow["settled"]["sigma"] * 1e3, 18.25, places=2)
+        self.assertAlmostEqual(slow["plain"], fast["plain"], places=7)
+        retried = [k for k, _ in slow["draws"]
+                   if not campaign.origin(record.mm_uid("ff_mm", -40, "slow100ms", k))]
+        self.assertEqual(len(retried), 49)
+        self.assertEqual({campaign.attempts[record.mm_uid("ff_mm", -40, "slow100ms", k)]
+                          for k in retried}, {5, 6})
+        self.assertEqual(sum(campaign.attempts[record.mm_uid("ff_mm", -40, "slow100ms", k)] == 6
+                             for k in retried), 8)
+        self.assertEqual(campaign.origin("plain_slow100ms_ff_m40"), self.A3)
+        self.assertEqual(campaign.origin(record.mm_uid("ff_mm", -40, "fast10us", 5)), self.A3)
+
+    def test_the_committed_record_is_what_the_generator_writes_from_its_bundles(self):
+        campaign = self.live()
+        text = (record.HERE / "records" / f"{self.DONE}.md").read_text()
+        self.assertEqual(record.markdown(campaign, self.DONE, "mm-point"), text)
+        for needle in ("Distinct classified seeds on `slow100ms`: 200", "No seed above 200 is drawn",
+                       "the 49 seeds that aborted", "a difference between the two groups of +6.72 mV",
+                       "+1.65 mV on `fast10us` and +1.65 mV on `slow100ms`", "Report scope:",
+                       "`set num_threads=1`, 11 job(s).",
+                       "The largest gap is seed 22 at 1.14 mV", "141 of the point's seeds also finished",
+                       "| ff | -40 | `slow100ms` | 10 | 0.000000 | 0.4890 | 0.4890 | -0.0 | 0.4902 |",
+                       "`npn13G2` mismatch is one term", "The `mm_off - plain` column measures that shift",
+                       "Attempt 5: `.options cshunt=1e-14 maxord=1 trtol=1 itl4=100`"):
+            self.assertIn(needle, text)
+        rows = [ln for ln in text.splitlines() if re.match(r"\| \d+ \| ", ln)]
+        self.assertEqual(len(rows), 200)
+        self.assertTrue(all(ln.count(" | ") == 10 for ln in rows), rows[0])
+        self.assertIn(f"| 5 | this record | 5 | 61d063f548e9 | 0.470265 | 0.4071 | yes | record "
+                      f"`{self.A3}` | 0 | 0.470265 | +0.8 |", rows)
+        self.assertIn("| 7 | this record | 6 | 1ab18938a6ff | 0.497317 | 0.4612 | yes |", rows[6])
+        self.assertEqual(sum("attempt 5, schematic Q3 model: Timestep too small" in ln
+                             for ln in text.splitlines()), 8)
+
+    def test_a_point_with_unfinished_seeds_keeps_them_visible(self):
+        campaign = record.filter_campaign(record.Campaign.of_run(self.root / "none", (self.A3,)), "mm-point")
+        text = "\n".join(record.mm_point_lines(campaign))
+        self.assertIn("151 classified, 49 unfinished or incomplete", text)
+        self.assertIn("Distinct classified seeds on `slow100ms`: 151", text)
+        self.assertIn("No seed above 200 is drawn", text)
+        self.assertEqual(sum("| unfinished | unfinished | - |" in ln for ln in text.splitlines()), 49)
+        self.assertNotIn("Cross-check at a second setting", text)
+
+    def record_command(self, out, *bundles):
+        """`record --part mm-point` with the records directory read-only in effect:
+        the write is captured, not made."""
+        written = {}
+        args = ["record", str(out), "zz-not-a-record", "--part", "mm-point"]
+        for b in bundles:
+            args += ["--from", b]
+        with mock.patch.object(Path, "mkdir"), mock.patch.object(Path, "write_bytes"), \
+                mock.patch.object(Path, "write_text", lambda p, t, *a, **k: written.update(text=t)), \
+                contextlib.redirect_stdout(io.StringIO()), mock.patch.dict(sys.modules, record=record):
+            run.main(args)
+        return written["text"]
+
+    def test_the_record_command_calls_a_short_point_partial(self):
+        text = self.record_command(self.root / "none", self.A3)
+        title = text.splitlines()[0]
+        self.assertIn("partial (151 of 200 seeds classified)", title)
+        self.assertNotIn("completed", title)
+        self.assertNotIn("`slow100ms` completed", text)
+
+    def test_the_record_command_names_a_missing_ramp(self):
+        self.live()  # OUT now holds this record's own jobs, slow ramp only
+        with self.assertRaisesRegex(SystemExit, "none for `fast10us`: add --from"):
+            self.record_command(self.root / "out")
+
+    def test_a_standalone_out_needs_the_baseline_named(self):
+        self.live()
+        out = self.root / "out"
+        reports, stdout, others, failed = self.archived(self.DONE)
+        for job in reports:  # restore the archived jobs too: every job now sits under OUT
+            if not job["directory"].startswith("from/"):
+                continue
+            directory = out / job["directory"].split("/", 2)[2]
+            directory.mkdir(parents=True)
+            (directory / "report.json").write_text(json.dumps(job["report"]))
+            (directory / "request.json").write_text(json.dumps(
+                {"decks": [{"id": e["id"]} for e in job["report"]["units"]]}))
+            for e in job["report"]["units"]:
+                dest = directory / "artifacts" / e["id"]
+                dest.mkdir(parents=True)
+                if e["status"] == "pass":
+                    text = others.get(e["id"], {}).get(str(job["attempt"]), stdout.get(e["id"]))
+                    (dest / "stdout.bin").write_text(text)
+                else:
+                    (dest / "stderr.bin").write_text(failed[str(job["attempt"])][e["id"]])
+        with self.assertRaisesRegex(SystemExit, "name it with --from"):
+            self.record_command(out)
+
+    def test_a_failed_tagged_retry_leaves_the_archived_source_and_recovered_count(self):
+        uid = record.mm_uid("ff_mm", -40, "slow100ms", 7)
+        out = self.root / "out"
+        directory = out / "retry6" / "tagged"
+        directory.mkdir(parents=True)
+        (directory / "request.json").write_text(json.dumps({"decks": [{"id": uid}]}))
+        (directory / "report.json").write_text(json.dumps({"units": [{
+            "id": uid, "status": "error",
+            "deck_sha256": hashlib.sha256(run.deck(unit(uid), 6).encode()).hexdigest()}]}))
+        campaign = record.Campaign.of_run(out, (self.DONE,))
+        self.assertEqual((campaign.attempts[uid], campaign.origin(uid)), (6, self.DONE))
+        text = self.record_command(out, self.DONE)
+        self.assertIn("(0 unit(s) with a result)", text)
+        self.assertIn(f"| 7 | record `{self.DONE}` | 6 | 1ab18938a6ff | 0.497317 |", text)
+        self.assertNotIn("Selection the original aborts made", text)
+
+    def test_a_bundle_with_two_passing_runs_of_one_attempt_is_refused(self):
+        with self.assertRaisesRegex(SystemExit, "passed more than once"):
+            record.bundle_runs("2026-12-28-mismatch-tt-ss-ff-a2", self.root)
+
+    def test_a_job_archived_by_two_records_is_refused(self):
+        with self.assertRaisesRegex(SystemExit, "is read twice"):
+            self.record_command(self.root / "none", self.A3, self.DONE)
+
+    def test_the_cross_check_counts_distinct_full_draw_seeds(self):
+        campaign = self.live()
+        uid = record.mm_uid("ff_mm", -40, "slow100ms", 5)
+        chosen = campaign.attempts[uid]
+        values = campaign.measured[uid]
+        copy = record.Candidate(chosen, {}, "", "", values, [])
+        campaign.superseded.setdefault(uid, {})[chosen] = copy  # same setting: not independent
+        campaign.superseded["mm_off_is_not_a_draw"] = {0: copy}
+        text = "\n".join(record.mm_point_lines(campaign))
+        self.assertIn("141 of the point's seeds also finished", text)
+
+    def test_a_bundle_with_model_experiments_is_refused(self):
+        with self.assertRaisesRegex(SystemExit, "model experiments"):
+            record.bundle_runs("2026-12-28-brownout-restart-a3", self.root)
+
+    def test_a_bundle_is_read_with_each_attempts_own_stream(self):
+        s1, s2, s3 = (f"full_slow100ms_ff_mm_m40_s{k:03d}" for k in (1, 5, 7))
+        stream = lambda a, v: f"Circuit: * por_vref mm x attempt {a}\nreached = 1\nvref_end = {v}\nic1_end = 5e-7\n"
+        def entry(uid, status, attempt):
+            return {"id": uid, "status": status, "deck_sha256": hashlib.sha256(
+                run.deck(unit(uid), attempt).encode()).hexdigest()}
+        # s1 failed once then finished at 2, s2 never finished, s3 finished at 0 and again at 2
+        jobs = [{"attempt": 0, "directory": "mm-ff", "ngspice_init": ["set num_threads=1"],
+                 "report": {"units": [entry(s1, "error", 0), entry(s2, "error", 0), entry(s3, "pass", 0)]}},
+                {"attempt": 2, "directory": "retry2/mm-ff", "ngspice_init": ["set num_threads=1"],
+                 "report": {"units": [entry(s1, "pass", 2), entry(s2, "error", 2), entry(s3, "pass", 2)]}}]
+        with tempfile.TemporaryDirectory() as tmp:
+            bundle = Path(tmp) / "records" / "b"
+            bundle.mkdir(parents=True)
+            for name, obj in (("reports.json.gz", jobs),
+                              ("stdout.json.gz", {s1: stream(2, 0.5), s3: stream(0, 0.4)}),
+                              ("stdout-other-attempts.json.gz", {s3: {"2": stream(2, 0.52)}}),
+                              ("stderr-failed.json.gz", {"0": {s1: "Timestep too small; time = 0.0778",
+                                                                s2: "Timestep too small; time = 0.0779"},
+                                                         "2": {s2: "singular matrix"}})):
+                (bundle / name).write_bytes(gzip.compress(json.dumps(obj).encode(), mtime=0))
+            out = Path(tmp) / "out"
+            with mock.patch.object(record, "HERE", Path(tmp)):
+                campaign = record.Campaign.of_run(out, ("b",))
+                campaign.verify_decks(run.netlist_text(run.NETLIST.read_bytes()))
+                self.assertEqual(campaign.origin(s2), "b")
+                self.assertEqual(campaign.attempts, {s1: 2, s2: 2, s3: 0})  # an unfinished unit keeps its last run
+                self.assertNotIn(s2, campaign.measured)
+                self.assertEqual(campaign.measured[s1]["vref_end"], 0.5)
+                self.assertEqual(campaign.measured[s3]["vref_end"], 0.4)
+                self.assertEqual(campaign.superseded[s3][2].values["vref_end"], 0.52)
+                self.assertIn("0.0778", campaign.failures[s1][0][1])
+                self.assertIn("Timestep too small; time = 0.0779", campaign.failures[s2][0][1])
+                self.assertIn("singular matrix", campaign.failures[s2][2][1])
+                self.assertEqual(campaign.thread_settings[str(out / "from" / "b" / "mm-ff")], ["set num_threads=1"])
+                with mock.patch.object(run, "launch") as launch, contextlib.redirect_stdout(io.StringIO()), \
+                        mock.patch.dict(sys.modules, record=record):
+                    self.assertEqual(run.main(["retry", str(out), "_m40_s005", "--attempt", "5", "--dry-run",
+                                               "--from", "b"]), 0)
+                    launch.assert_not_called()
+                    self.assertEqual(run.main(["retry", str(out), "_m40_s00[157]", "--attempt", "6", "--dry-run",
+                                               "--from", "b", "--again"]), 0)
+                request = lambda n: json.loads(next((out / n / "preview").glob("*/request.json")).read_text())
+                self.assertEqual([d["id"] for d in request("retry5")["decks"]], [s2])
+                self.assertEqual([d["id"] for d in request("retry6")["decks"]], [s1, s2])
+                with self.assertRaisesRegex(SystemExit, "no archived reports"):
+                    record.bundle_runs("2026-12-28-a1-correction", out)
 
 
 class A2CorrectionTests(unittest.TestCase):

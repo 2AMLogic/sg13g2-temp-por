@@ -7,15 +7,27 @@ bench never edits it.
 
 ```
 python3 sim/por-vref-brownout/run.py submit sim/por-vref-brownout/_build/OUT [REGEX] [--capacity on-demand] [--tag NAME]
-python3 sim/por-vref-brownout/run.py retry   sim/por-vref-brownout/_build/OUT --attempt N [--tag NAME]
-python3 sim/por-vref-brownout/run.py record  sim/por-vref-brownout/_build/OUT ID --part waves|mm [--bisect REPORT]
+python3 sim/por-vref-brownout/run.py retry   sim/por-vref-brownout/_build/OUT [REGEX] --attempt N [--tag NAME] [--from RECORD] [--again]
+python3 sim/por-vref-brownout/run.py record  sim/por-vref-brownout/_build/OUT ID --part waves|mm|mm-point [--from RECORD] [--bisect REPORT]
 python3 sim/por-vref-brownout/run.py local   OUT UNIT         # one-unit probe only
 ```
 
 `--tag` appends `NAME` to each job directory: a second `submit` into the same
 OUT (a waveform held back from the first launch) or an attempt rerun whose
 earlier job directory is kept does not collide with it. `--bisect` attaches one
-`klt sim` report as the fleet-timing probe of the record.
+`klt sim` report as the fleet-timing probe of the record. `--from RECORD` reads
+a committed record's bundle (`records/RECORD/*.json.gz`) as part of the
+campaign, so `retry` can pick up the units that record left unfinished and
+`record --part mm-point` can complete one point over it; `--again` also reruns,
+as a cross-check at the given setting, every unit of the pattern that failed at
+a schematic attempt and has since been classified (that is every rerun unit of
+an earlier record too, not only the last retry). `--from` refuses a record with
+Q3 model experiments (their streams are not replayed) and a fleet job that would
+be read twice, and (as `record` does) two passing runs of one unit at one
+attempt, whose streams a bundle cannot tell apart. `mm-point` needs reports for
+both ramps and `--from` the record that drew the point, against whose unfinished
+seeds it counts the recovered ones; it is titled *partial* until all 200 seeds
+are classified.
 
 ## Units
 
@@ -120,6 +132,27 @@ temperatures), `tt` / 125 C and `ff` / 125 C, and 186, 199, 177 and 151 at
 draws are listed with their engine lines. One 39-unit retry job was reclaimed
 by Spot at attempt 2 (`batch_job_interrupted`); the record names it and reads
 those units from the rerun under `retry2/full-b`.
+
+The [`ff` / -40 C `slow100ms` record](records/2026-12-28-mismatch-ff-m40-slow100ms.md)
+completes the one point the a3 mismatch record left short (151 of 200 seeds
+classified). Its 49 unfinished draws aborted on Q3's self-heating limiter at
+every schematic rung 0 to 3, and at the default step control so did gear
+integration, 100 more Newton iterations, looser and tighter `reltol`, `gmin`
+and 100x `cshunt` (a fleet probe of 17 variants on two seeds; `gmin=1e-6`
+"finished" but left Q1 off, so it is not a setting). Two further schematic
+rungs finish them: attempt 5, `trtol=1 itl4=100` at the default tolerances,
+finished 41; attempt 6, the tolerances tightened 10- to 1000-fold, finished the
+other 8. Both agree on every seed they both finished within 12 nV. The point
+now has 200 distinct classified seeds, no seed above 200 drawn, `vref` mean
+0.4902 V and sigma 18.25 mV against 0.4902 V and 18.26 mV for the 200-seed
+`fast10us` result at the same point. The 49 aborted seeds were not a random
+subset (their `fast10us` end voltages average 6.72 mV above the other 151);
+including them raises the mean over the other 151 by 1.65 mV on either ramp. No
+replacement seeds were drawn. Attempt 6 also reran 100 draws a3 had classified
+at attempts 1 to 3 (8, 25 and 67), as a cross-check. The
+record is written with `record --part mm-point --from
+2026-12-28-mismatch-tt-ss-ff-a3`; the new rungs are numbered after the Q3 model
+variant so that the attempts the archived records name keep their meaning.
 
 `_build/` is git-ignored scratch. Run grids on the Spot fleet
 (`--wait-for-capacity` is set); `--capacity on-demand` runs outside the Spot
