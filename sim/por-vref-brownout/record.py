@@ -76,6 +76,7 @@ class Candidate(NamedTuple):
     stderr: str
     values: dict | None        # classifiable measurements, else None
     missing: list[str]         # what a passing run lacks to be classifiable
+    directory: Path | None = None  # the job it was read from
 
 
 class Campaign:
@@ -101,6 +102,10 @@ class Campaign:
         self.superseded: dict[str, dict[int, Candidate]] = {}
         self.thread_settings: dict[str, list[str] | None] = {}
         self.out_dir: Path | None = None
+        self.sources: dict[str, Path | None] = {}  # the job each unit's chosen run came from
+        self.bundles: tuple[str, ...] = ()         # the records read with --from: the baseline
+        self.baseline_drawn: set[str] = set()      # units they report
+        self.baseline_unfinished: set[str] = set()  # of those, the ones none of them classifies
         candidates: dict[str, list[Candidate]] = defaultdict(list)
         for attempt, directory, report, stdout, stderr in sorted(runs, key=lambda r: r[0]):
             units = report.get("units") if isinstance(report, dict) else None
@@ -125,7 +130,7 @@ class Campaign:
                     parsed = parse(stream, run.measurement_names(self.grid[uid]))
                     missing = missing_inputs(self.grid[uid], parsed)
                     values = None if missing else parsed
-                candidates[uid].append(Candidate(attempt, entry, stream, error, values, missing))
+                candidates[uid].append(Candidate(attempt, entry, stream, error, values, missing, directory))
         self._select(candidates)
         self.unfinished = {uid: e for uid, e in self.entries.items() if e.get("status") != "pass"}
 
@@ -145,6 +150,7 @@ class Campaign:
             passed = [c for c in runs if c.entry.get("status") == "pass"]
             chosen = (complete or usable or passed[-1:] or runs[-1:])[0 if usable else -1]
             self.entries[uid], self.attempts[uid] = chosen.entry, chosen.attempt
+            self.sources[uid] = chosen.directory
             self.streams[uid], self.errors[uid] = chosen.stdout, chosen.stderr
             if chosen.values is not None:
                 self.measured[uid] = chosen.values
@@ -162,6 +168,7 @@ class Campaign:
         named records archived, under ``out_dir/from/<record>/`` so that
         ``origin`` can tell a unit's run from this campaign's own."""
         runs = []
+        baseline_runs = []
         pending = []
         thread_settings = {}
         for directory in run.job_dirs(out_dir):
@@ -186,6 +193,7 @@ class Campaign:
         for record_id in bundles:
             archived, archived_init = bundle_runs(record_id, out_dir / "from" / record_id)
             runs += archived
+            baseline_runs += archived
             thread_settings.update(archived_init)
         if not runs and not pending:
             raise SystemExit(f"no requests or collected reports under {out_dir}")
@@ -194,16 +202,21 @@ class Campaign:
         campaign.pending = pending
         campaign.thread_settings = thread_settings
         campaign.out_dir = out_dir
+        if bundles:
+            baseline = cls(baseline_runs)
+            campaign.bundles = tuple(bundles)
+            campaign.baseline_drawn = set(baseline.entries)
+            campaign.baseline_unfinished = set(baseline.entries) - set(baseline.measured)
         return campaign
 
     def origin(self, uid: str) -> str:
         """The record whose bundle the attempt a unit is read from was archived
         in; empty for a job of this campaign."""
-        for attempt, directory, report in self.jobs:
-            if attempt == self.attempts.get(uid) and any(e["id"] == uid for e in report["units"]):
-                parts = directory.relative_to(self.out_dir).parts
-                return parts[1] if parts[0] == "from" else ""
-        return ""
+        source = self.sources.get(uid)
+        if source is None:
+            return ""
+        parts = source.relative_to(self.out_dir).parts
+        return parts[1] if parts[0] == "from" else ""
 
     def verify_decks(self, netlist: str) -> None:
         """Bind the reported deck hashes to this generator, regenerating every
@@ -246,6 +259,21 @@ def reject_repeated_jobs(out_dir: Path, runs: list[tuple]) -> None:
         seen[job] = where
 
 
+def reject_repeated_passes(jobs: list[tuple[int, dict]], where: str) -> None:
+    """A bundle names a unit's streams by unit and attempt alone, so two passing
+    runs of one unit at one attempt cannot both be archived and replayed."""
+    seen = set()
+    for attempt, report in jobs:
+        for entry in report["units"]:
+            if entry.get("status") != "pass":
+                continue
+            key = (entry["id"], attempt)
+            if key in seen:
+                raise SystemExit(f"{where}: {entry['id']} passed more than once at attempt {attempt}; "
+                                 "a bundle cannot tell those runs' output apart")
+            seen.add(key)
+
+
 def bundle_runs(record_id: str, base: Path) -> tuple[list[tuple], dict[str, list[str] | None]]:
     """The jobs a record's bundle archived, under ``base``, as the runs
     ``Campaign`` reads. The bundle keeps one stdout per unit (the attempt it was
@@ -276,14 +304,19 @@ def bundle_runs(record_id: str, base: Path) -> tuple[list[tuple], dict[str, list
         return kept if found and int(found[1]) == attempt else ""
 
     runs, inits = [], {}
-    for job in load("reports.json.gz"):
+    jobs = load("reports.json.gz")
+    reject_repeated_passes([(int(j["attempt"]), j["report"]) for j in jobs], f"record {record_id}")
+    for job in jobs:
         attempt = int(job["attempt"])
         directory = base / str(job["directory"])
         report = job["report"]
         inits[str(directory)] = job.get("ngspice_init")
+        passed = {e["id"] for e in report["units"] if e.get("status") == "pass"}
         runs.append((attempt, directory, report,
                      lambda uid, a=attempt: stream_of(uid, a),
-                     lambda uid, a=attempt: failed.get(str(a), {}).get(uid, stderr.get(uid, ""))))
+                     # A failed run of the same unit and attempt in another job is not this one's.
+                     lambda uid, a=attempt, ok=passed: stderr.get(uid, "") if uid in ok
+                     else failed.get(str(a), {}).get(uid, stderr.get(uid, ""))))
     if not runs:
         raise SystemExit(f"record {record_id} has no archived reports")
     return runs, inits
@@ -778,6 +811,10 @@ def mm_point_lines(campaign: Campaign) -> list[str]:
         if not p["draws"]:
             raise SystemExit(f"mm-point needs reports of {corner}, {temp} C on both ramps and has none "
                              f"for `{ramp}`: add --from RECORD for the record that drew it")
+    drawn = {mm_uid(corner, temp, "slow100ms", k) for k, _ in slow["draws"] if k <= run.MM_SAMPLES}
+    if not campaign.bundles or drawn - campaign.baseline_drawn:
+        raise SystemExit("mm-point compares against the record that drew the point: name it with "
+                         "--from RECORD (its bundle must report every `slow100ms` seed)")
     s, f = slow["settled"], fast["settled"]
     out = ["", f"## The point: {corner}, {temp} C, `slow100ms` {point_status(slow)}",
            "", point_text(slow), "",
@@ -815,20 +852,21 @@ def mm_point_lines(campaign: Campaign) -> list[str]:
                     + (f"; two solver settings agree on that value within "
                        f"{max(abs(v - campaign.measured[uid]['vref_end']) for v in others) * 1e9:.4g} nV."
                        if others else ".")]
-    retried = sorted(k for k, _ in slow["draws"]
-                     if mm_uid(corner, temp, "slow100ms", k) in campaign.measured
-                     and not campaign.origin(mm_uid(corner, temp, "slow100ms", k)))
-    if retried:
-        first = stats([fast_map[k]["vref_end"] for k in retried if k in fast_map])
-        rest = stats([v["vref_end"] for k, v in fast["classified"] if k not in retried])
+    # The seeds the baseline left unfinished, and those of them with a result now.
+    aborted = sorted(k for k, _ in slow["draws"]
+                     if mm_uid(corner, temp, "slow100ms", k) in campaign.baseline_unfinished)
+    recovered = [k for k in aborted if mm_uid(corner, temp, "slow100ms", k) in campaign.measured]
+    if recovered:
+        first = stats([fast_map[k]["vref_end"] for k in aborted if k in fast_map])
+        rest = stats([v["vref_end"] for k, v in fast["classified"] if k not in aborted])
         gap = first['mean'] - rest['mean'] if first['n'] and rest['n'] else None
 
         def left_out(p: dict) -> float | None:
             """The point's mean less its mean without the retried seeds."""
-            kept = stats([v["vref_end"] for k, v in p["ok"] if k not in retried])
+            kept = stats([v["vref_end"] for k, v in p["ok"] if k not in aborted])
             return p["settled"]["mean"] - kept["mean"] if kept["n"] else None
 
-        out += [f"- **Selection the original aborts made**: the {len(retried)} seeds that aborted on "
+        out += [f"- **Selection the original aborts made**: the {len(aborted)} seeds that aborted on "
                 f"`slow100ms` at every setting the earlier record tried are not a random subset of the "
                 f"{run.MM_SAMPLES}: on `fast10us` their `vref` mean is "
                 f"{fmt(first['mean'], 1, 4)} V (sigma {fmt(first['sigma'], 1e3, 2)} mV, n = {first['n']}) "
@@ -837,7 +875,9 @@ def mm_point_lines(campaign: Campaign) -> list[str]:
                 f"Including them moves the mean from that of the other seeds by "
                 f"{sgn(left_out(fast), 1e3, 2, ' mV')} on `fast10us` and "
                 f"{sgn(left_out(slow), 1e3, 2, ' mV')} on `slow100ms`. No replacement seeds were drawn, "
-                "so what drawing others in their place would have given is not known."]
+                "so what drawing others in their place would have given is not known."
+                + (f" {len(aborted) - len(recovered)} of the {len(aborted)} are still unfinished on "
+                   "`slow100ms`." if len(recovered) < len(aborted) else "")]
     cross = {}
     for k, v in slow["classified"]:
         uid = mm_uid(corner, temp, "slow100ms", k)
@@ -1214,9 +1254,10 @@ def point_markdown(campaign: Campaign, record_id: str) -> list[str]:
     raw = run.NETLIST.read_bytes()
     campaign.verify_decks(run.netlist_text(raw))
     corner, temp = MM_POINT
-    earlier = sorted({campaign.origin(uid) for uid in campaign.entries} - {""})
-    retried = [uid for uid in campaign.measured if not campaign.origin(uid)]
     body = mm_point_lines(campaign)
+    recovered = {uid for uid in campaign.baseline_unfinished & campaign.measured.keys()
+                 if campaign.grid[uid].kind == "mm" and uid.startswith(f"full_slow100ms_{corner}_")}
+    others = [uid for uid in campaign.measured if not campaign.origin(uid) and uid not in recovered]
     status = point_status(point_summary(campaign, corner, temp, "slow100ms"))
     out = [f"# Record {record_id}: por_vref under device mismatch at {corner}, {temp} C, `slow100ms` "
            f"{status}", "",
@@ -1230,10 +1271,13 @@ def point_markdown(campaign: Campaign, record_id: str) -> list[str]:
            f"- Seed: `.options seed=<k>`, k = 1..{run.MM_SAMPLES}, written on line 2 of the deck after "
            "the title (ngspice treats line 1 as the title). The same k is the same die at every point.",
            "- What this record adds: the draws of this point that "
-           + (", ".join(f"record `{e}`" for e in earlier) or "an earlier record")
-           + f" left unfinished on `slow100ms`, rerun here ({len(retried)} unit(s) with a result). Every "
-           "other number of the point is that record's own, read from its bundle and marked *read from* "
-           "it in the table. Both ramps' criteria and the model limitations are restated below.",
+           + ", ".join(f"record `{e}`" for e in campaign.bundles)
+           + f" left unfinished on `slow100ms`, rerun here ({len(recovered)} unit(s) with a result). "
+           + (f"{len(others)} other unit(s) of the point are also read from this record's jobs; every "
+              "remaining number is read from the baseline's bundle"
+              if others else "Every other number of the point is that record's own, read from its bundle")
+           + " and marked *read from* it in the table. Both ramps' criteria and the model limitations "
+           "are restated below.",
            "- Simulator: ngspice, `klt sim` deck-list requests, backend "
            f"`{campaign.report.get('backend', 'unknown')}`, one deck per unit, scalar output only.",
            f"- Initial transient solver setting: {attempt_text(0)}.",
@@ -1276,6 +1320,8 @@ def write_record(out_dir: Path, record_id: str, part: str = "waves",
     campaign = filter_campaign(Campaign.of_run(out_dir, bundles), part)
     if not campaign.jobs:
         raise SystemExit(f"no collected {part} reports under {out_dir}")
+    reject_repeated_passes([(a, {"units": [e for e in r["units"] if in_part(campaign.grid[e["id"]], part)]})
+                            for a, _, r in campaign.jobs], str(out_dir))
     text = markdown(campaign, record_id, part)
     bisect_bytes = bisect.read_bytes() if bisect is not None else None
     if bisect_bytes is not None:

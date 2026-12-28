@@ -23,8 +23,11 @@ as a cross-check at the given setting, every unit of the pattern that failed at
 a schematic attempt and has since been classified (that is every rerun unit of
 an earlier record too, not only the last retry). `--from` refuses a record with
 Q3 model experiments (their streams are not replayed) and a fleet job that would
-be read twice. `mm-point` needs reports for both ramps and is titled *partial*
-until all 200 seeds are classified.
+be read twice, and (as `record` does) two passing runs of one unit at one
+attempt, whose streams a bundle cannot tell apart. `mm-point` needs reports for
+both ramps and `--from` the record that drew the point, against whose unfinished
+seeds it counts the recovered ones; it is titled *partial* until all 200 seeds
+are classified.
 
 ## Units
 

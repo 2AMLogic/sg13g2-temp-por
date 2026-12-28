@@ -664,6 +664,49 @@ class CompletedPointTests(unittest.TestCase):
         with self.assertRaisesRegex(SystemExit, "none for `fast10us`: add --from"):
             self.record_command(self.root / "out")
 
+    def test_a_standalone_out_needs_the_baseline_named(self):
+        self.live()
+        out = self.root / "out"
+        reports, stdout, others, failed = self.archived(self.DONE)
+        for job in reports:  # restore the archived jobs too: every job now sits under OUT
+            if not job["directory"].startswith("from/"):
+                continue
+            directory = out / job["directory"].split("/", 2)[2]
+            directory.mkdir(parents=True)
+            (directory / "report.json").write_text(json.dumps(job["report"]))
+            (directory / "request.json").write_text(json.dumps(
+                {"decks": [{"id": e["id"]} for e in job["report"]["units"]]}))
+            for e in job["report"]["units"]:
+                dest = directory / "artifacts" / e["id"]
+                dest.mkdir(parents=True)
+                if e["status"] == "pass":
+                    text = others.get(e["id"], {}).get(str(job["attempt"]), stdout.get(e["id"]))
+                    (dest / "stdout.bin").write_text(text)
+                else:
+                    (dest / "stderr.bin").write_text(failed[str(job["attempt"])][e["id"]])
+        with self.assertRaisesRegex(SystemExit, "name it with --from"):
+            self.record_command(out)
+
+    def test_a_failed_tagged_retry_leaves_the_archived_source_and_recovered_count(self):
+        uid = record.mm_uid("ff_mm", -40, "slow100ms", 7)
+        out = self.root / "out"
+        directory = out / "retry6" / "tagged"
+        directory.mkdir(parents=True)
+        (directory / "request.json").write_text(json.dumps({"decks": [{"id": uid}]}))
+        (directory / "report.json").write_text(json.dumps({"units": [{
+            "id": uid, "status": "error",
+            "deck_sha256": hashlib.sha256(run.deck(unit(uid), 6).encode()).hexdigest()}]}))
+        campaign = record.Campaign.of_run(out, (self.DONE,))
+        self.assertEqual((campaign.attempts[uid], campaign.origin(uid)), (6, self.DONE))
+        text = self.record_command(out, self.DONE)
+        self.assertIn("(0 unit(s) with a result)", text)
+        self.assertIn(f"| 7 | record `{self.DONE}` | 6 | 1ab18938a6ff | 0.497317 |", text)
+        self.assertNotIn("Selection the original aborts made", text)
+
+    def test_a_bundle_with_two_passing_runs_of_one_attempt_is_refused(self):
+        with self.assertRaisesRegex(SystemExit, "passed more than once"):
+            record.bundle_runs("2026-12-28-mismatch-tt-ss-ff-a2", self.root)
+
     def test_a_job_archived_by_two_records_is_refused(self):
         with self.assertRaisesRegex(SystemExit, "is read twice"):
             self.record_command(self.root / "none", self.A3, self.DONE)
