@@ -7,6 +7,7 @@ E {}
 C {devices/iopin.sym} -200 -200 0 0 {name=l1 lab=vdd}
 C {devices/iopin.sym} -200 -160 0 0 {name=l2 lab=vss}
 C {devices/opin.sym} -200 -120 0 0 {name=l3 lab=vref}
+C {devices/opin.sym} -200 -80 0 0 {name=l3b lab=nbias}
 T {Core: M1-M3 mirrors, npn13G2 Q1 (1x) / Q2 (8x), rppd R1 R2A R2B R3} 0 -260 0 0 0.4 0.4 {}
 C {sg13g2_pr/sg13_lv_pmos.sym} 0 -100 0 0 {name=M1
 model=sg13_lv_pmos

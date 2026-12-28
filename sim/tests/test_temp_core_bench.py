@@ -1,8 +1,10 @@
 """The committed temp-core benches stay in step with the netlist and generator."""
 
 import contextlib
+import hashlib
 import importlib.util
 import io
+import re
 import sys
 import tempfile
 import unittest
@@ -26,6 +28,7 @@ run = _load("temp_core_run", "run.py")
 _saved = sys.modules.get("run")
 sys.modules["run"] = run
 record = _load("temp_core_record", "record.py")
+breakdown = sys.modules["breakdown"]
 if _saved is None:
     del sys.modules["run"]
 else:
@@ -183,6 +186,54 @@ class BenchTests(unittest.TestCase):
                 self.assertEqual(code, 0)
                 self.assertEqual([d for d in reads if d == out], [out])
                 self.assertEqual(set().union(*submitted), {"changing"} if rerun else set())
+
+    def test_first_cut_breakdown_edits_one_limit_each(self):
+        import breakdown
+        base = breakdown.netlist("fc")
+        self.assertEqual(hashlib.sha256(breakdown.NETLIST.read_bytes()).hexdigest(), breakdown.SHA256)
+        lifted = breakdown.netlist("fc_cascode")
+        # 16 mirror-domain devices, 18 stack gates and the lift source
+        self.assertEqual(sum("vddm" in ln for ln in lifted), 16 + 18 + 1)
+        self.assertIn(f"Vlift vddm vdd {breakdown.LIFT_V:g}", lifted)
+        gain = breakdown.netlist("fc_gain")
+        self.assertEqual(sum(ln.endswith(" vg_a vss sg13_lv_nmos w=2u l=0.3u ng=1 m=1") for ln in gain), 2)
+        self.assertTrue(any(ln.startswith(f"Eboost vg 0 VALUE={{v(vg_a)+{breakdown.GAIN_BOOST:g}*(v(b)-v(a))}}")
+                            for ln in gain))
+        buffer = [ln for ln in breakdown.netlist("fc_buffer") if ln not in base]
+        self.assertIn("Ebuf ptat 0 pt 0 1", buffer)
+        switch = breakdown.netlist("fc_switch")
+        dem = [ln for ln in base if re.match(r"XM[PN]D\d\d ", ln)]
+        self.assertEqual(len(dem), 18)
+        self.assertFalse(any(ln in switch for ln in dem))
+        self.assertIn("XMND nbias nbias vss vss sg13_lv_nmos w=4u l=2u ng=1 m=1", switch)
+        self.assertEqual(sum(ln.startswith("SSW") for ln in switch), 9)
+        self.assertEqual(switch[-1], ".model ideal_sw SW(Ron=1 Roff=1e12 Vt=0.5 Vh=0)")
+        for variant in breakdown.VARIANTS:
+            self.assertEqual(breakdown.netlist(variant)[0], base[0])
+
+    def test_first_cut_units_run_the_frozen_core_alone_and_the_rest_share_the_reference(self):
+        first = next(u for u in run.units() if u.variant == "fc_cascode")
+        self.assertIn("Xdut vdd 0 ptat ctat chop p1 p2 p3 ptat_ctat_core", run.deck(first))
+        self.assertNotIn("Xref", run.deck(first))
+        full = next(u for u in run.units() if u.uid == "full_fast10us_tt_27_120")
+        deck = run.deck(full)
+        self.assertIn("Xref vdd 0 vref nbias por_vref", deck)
+        self.assertIn("Xdut vdd 0 ptat ctat chop p1 p2 p3 nbias ptat_ctat_core", deck)
+        self.assertNotIn("selft", deck)
+        self.assertEqual(run.deck(full, 1).count("selft=0"), 3)
+        self.assertIn(".subckt por_vref vdd vss vref nbias", deck)
+        self.assertEqual(run.units()[0].variant, "full")
+
+    def test_si_suffix_and_aborted_message(self):
+        self.assertAlmostEqual(record.si("1530u"), 1530e-6)
+        self.assertAlmostEqual(record.si("0.5e-6"), 0.5e-6)
+        mim, res = record.passive_area(breakdown.NETLIST.read_text())
+        self.assertEqual(mim, 18352)
+        self.assertEqual(res, 1660)
+        text = "doAnalyses: TRAN:  Timestep too small; time = 0.00023, timestep = 6.25e-19: trouble with xdut.xq1\n"
+        self.assertEqual(record.aborted(text), "timestep too small at 0.00023 s, trouble with xdut.xq1")
+        self.assertEqual(record.aborted(""), "not run")
+        self.assertEqual(record.aborted("Error: incomplete or empty netlist"), "Error: incomplete or empty netlist")
 
 
 if __name__ == "__main__":

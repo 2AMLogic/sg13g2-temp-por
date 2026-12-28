@@ -120,7 +120,8 @@ def body(variant: str, kind: str, cold_q3: bool = False, netlist: str | None = N
     else:
         tramp = RAMPS[kind][0]
         source = f".param vddf=1.2\nVdd vdd 0 PWL(0 0 {tramp:g} {{vddf}})"
-    return (head + source + "\nXdut vdd 0 vref por_vref\n"
+    # `nbias` (issue #85) is the reference's bias output; this bench leaves it open.
+    return (head + source + "\nXdut vdd 0 vref nbias por_vref\n"
             + variant_netlist(variant, NETLIST.read_text() if netlist is None else netlist,
                               cold_q3))
 

@@ -669,8 +669,15 @@ class BenchTests(unittest.TestCase):
             self.assertEqual((out / "resumed-from").read_text(), archived_id + "\n")
         for name in ("results", "attempts", "measured", "unfinished", "failures", "streams", "errors"):
             self.assertEqual(getattr(resumed, name), getattr(archived, name), name)
-        md = record.markdown(resumed, "continued", (archived_id, archived))
-        self.assertIn(f"- Continued from record `{archived_id}`: its reports are this campaign's "
+        # `archived` was run on the 3-port `por_vref` (before issue #85 added the
+        # `nbias` output), so a record that continues it refuses this generator.
+        with self.assertRaisesRegex(SystemExit, "incompatible campaign: deck hash"):
+            record.markdown(resumed, "continued", (archived_id, archived))
+        earlier = fake_campaign({key: {} for key in run.plan()})
+        resumed_from = fake_campaign({key: {} for key in run.plan()})
+        resumed_from.resumed_from = "old"
+        md = record.markdown(resumed_from, "continued", ("old", earlier))
+        self.assertIn("- Continued from record `old`: its reports are this campaign's "
                       "earlier attempts (`run.py resume`)", md)
         self.assertIn("Both records share one set of runs at the units they both measured, "
                       "so the tables below show no difference there.", md)

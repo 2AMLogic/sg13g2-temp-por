@@ -8,7 +8,10 @@
     python3 sim/temp-core/run.py record OUT ID      # append records/ID*
 
 Every unit is one transient from a discharged rail (`uic`; no `.ic`,
-`.nodeset` or forced bias). Results are reported against proposed spec rows;
+`.nodeset` or forced bias). The core takes its bias from `design/por_vref`,
+so every unit simulates the reference and the core together (issue #85); the
+first-cut units (`fc*`, breakdown.py) simulate the frozen `a72ccdf` core
+alone, as its record did. Results are reported against proposed spec rows;
 nothing here applies a ratified pass or fail. Standard library only; PVT
 sections come from sim/harness/corners.py.
 """
@@ -26,14 +29,18 @@ from typing import NamedTuple
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 sys.path.insert(0, str(ROOT / "sim"))
+sys.path.insert(0, str(HERE))
+import breakdown  # noqa: E402
 from harness.corners import FAMILIES, resolve_corners  # noqa: E402
 
 NETLIST = ROOT / "design" / "ptat_ctat_core.spice"
+REF_NETLIST = ROOT / "design" / "por_vref.spice"
 BENCH = HERE / "testbench"
 CORNER_SET = "spec"
 TEMPS = (-40, 27, 125)
 SUPPLIES = (1.08, 1.2, 1.32)
 CURVE_TEMPS = (0, 50, 85)          # signed error at tt, 1.20 V (spec section 4)
+QUOTED_TEMP = 25                   # row 6 quoted point (tt, 25 C, 1.20 V)
 WAVES = ("slow100ms", "fast10us", "brownout")
 
 # Clocks (ideal, rail-referenced). One chop period; DEM advances once per chop
@@ -48,9 +55,12 @@ SETTLE_CYCLES = 40                 # sequences averaged after the ramp end
 
 # Inserted-offset control. Written down before the runs (see hand_error()).
 VOS_V = 2e-3                       # in series with the core amplifier input
+VOS5_V = 5e-3                      # same, the deliberate 5 mV of issue #85
 BUF_VOS_V = 2e-3                   # in series with the PTAT buffer input
 MIRROR_MISMATCH = 0.02             # M3 (output mirror) width, +2 %
 AGREE_K = 0.35                     # |measured - predicted| offset-induced error
+AGREE5_K = 0.5                     # same for VOS5_V: the loop's other
+                                   # residuals scale with the offset (2.5x)
 DVBE_PER_K = 181.9e-6              # nf (1.015) * k/q * ln 8
 T0 = 300.15
 ACTIVE_A = 0.2e-6                  # |I_E(Q1)| that counts as "active"
@@ -60,12 +70,23 @@ FAMILY_LIBS = {"mos_lv": "cornerMOSlv.lib", "mos_hv": "cornerMOShv.lib",
                "cap": "cornerCAP.lib"}
 IQ1 = "@q.xdut.xq1.qpnpmpa[ie]"
 # Solver options, tried in order: a unit whose transient aborts ("timestep too
-# small" on the pnpMPA model) is rerun with the next one by `retry`.
-SOLVERS = ("rshunt=1e12 cshunt=1e-15 itl4=100 method=gear",
-           "rshunt=1e12 cshunt=1e-15 itl4=100",
-           "rshunt=1e12 cshunt=1e-14 itl4=100 method=gear",
-           "rshunt=1e12 cshunt=1e-15 itl4=500 method=gear reltol=1e-4",
-           "rshunt=1e11 cshunt=2e-15 itl4=100 method=gear")
+# small") is rerun with the next one by `retry`. Each entry is (options, step
+# class, reference junctions without self-heating). Attempt 0 is the first
+# cut's setting. With the reference in the deck it aborts at some units on the
+# reference's `npn13G2` junctions ("The temperature limiting function received
+# NaN", the VBIC self-heating limiter), at any temperature and late in the
+# hold; sim/por-vref-startup met the same abort, and its `selft=0` variant on
+# Q3 alone only moved it to Q2. Attempt 1 keeps the options and simulates all
+# three reference junctions with `selft=0` (each carries under 1 uA, so
+# self-heating is below a millikelvin). Attempts 2 and 3 are the reference's
+# own setting (10 fF cshunt and a tenth of the step).
+SOLVERS = (("rshunt=1e12 cshunt=1e-15 itl4=100 method=gear", "coarse", False),
+           ("rshunt=1e12 cshunt=1e-15 itl4=100 method=gear", "coarse", True),
+           ("rshunt=1e12 cshunt=1e-14 itl4=100", "fine", False),
+           ("rshunt=1e12 cshunt=1e-14 itl4=100 method=gear", "fine", False),
+           ("rshunt=1e11 cshunt=2e-15 itl4=100 method=gear", "coarse", False))
+#: largest step by step class: (fast10us / ctrl / brownout, slow100ms)
+STEPS = {"coarse": ("500n", "50u"), "fine": ("50n", "5u")}
 
 #: variant -> (clocks running?, core offset V, buffer offset V, M3 width factor)
 VARIANTS = {
@@ -73,6 +94,8 @@ VARIANTS = {
     "off": (False, 0.0, 0.0, 1.0),
     "off_vos": (False, VOS_V, 0.0, 1.0),
     "on_vos": (True, VOS_V, 0.0, 1.0),
+    "off_vos5": (False, VOS5_V, 0.0, 1.0),
+    "on_vos5": (True, VOS5_V, 0.0, 1.0),
     "off_bvos": (False, 0.0, BUF_VOS_V, 1.0),
     "on_bvos": (True, 0.0, BUF_VOS_V, 1.0),
     "off_mm": (False, 0.0, 0.0, 1 + MIRROR_MISMATCH),
@@ -108,11 +131,18 @@ def units() -> list[Unit]:
     corners = [c.name for c in resolve_corners([CORNER_SET])]
     out = [unit(w, "full", w, c, t, v)
            for w in WAVES for c in corners for t in TEMPS for v in SUPPLIES]
-    out += [unit("controls", "full", "fast10us", "tt", t, 1.2) for t in CURVE_TEMPS]
+    out += [unit("controls", "full", "fast10us", "tt", t, 1.2)
+            for t in CURVE_TEMPS + (QUOTED_TEMP,)]
     out += [unit("controls", variant, "ctrl", "tt", t, 1.2)
             for variant in VARIANTS for t in TEMPS
             # "full" with no insertion is already the fast10us unit.
             if variant != "full"]
+    # The frozen first cut: the baseline column at ss and ff, and the 1.08 V
+    # breakdown (one idealisation each, tt, 125 C, both supplies).
+    out += [unit("firstcut", "fc", "fast10us", c, t, v)
+            for c in breakdown.FIRST_CUT_CORNERS for t in TEMPS for v in SUPPLIES]
+    out += [unit("diag", v, "fast10us", "tt", t, w)
+            for v in breakdown.VARIANTS for t, w in breakdown.DIAG_POINTS]
     return out
 
 
@@ -156,10 +186,17 @@ def clock_sources(running: bool, start: float) -> list[str]:
     return lines
 
 
+def plain(text: str) -> list[str]:
+    """An exported netlist without its provenance and pin comments."""
+    return [ln for ln in text.splitlines() if not ln.startswith(("**", "*."))]
+
+
 def dut_netlist(variant: str, text: str) -> list[str]:
     """The exported netlist with the variant's inserted error."""
+    if breakdown.is_first_cut(variant):
+        return breakdown.netlist(variant)
     _, vos, bvos, width = VARIANTS[variant]
-    lines = [ln for ln in text.splitlines() if not ln.startswith(("**", "*."))]
+    lines = plain(text)
 
     def edit(name: str, old: str, new: str) -> None:
         hits = [i for i, ln in enumerate(lines) if ln.split()[:1] == [name]]
@@ -177,16 +214,28 @@ def dut_netlist(variant: str, text: str) -> list[str]:
     return lines
 
 
-def body(variant: str, wave: str, vdd: float) -> str:
+def body(variant: str, wave: str, vdd: float, attempt: int = 0) -> str:
     start, _, points = timing(wave, vdd)
     lines = [f"* ptat_ctat_core {wave} bench, variant '{variant}', VDD {vdd} V "
              "(generated by run.py)",
              "Vdd vdd 0 PWL(" + " ".join(f"{t:.9g} {v:g}" for t, v in points) + ")"]
-    lines += clock_sources(VARIANTS[variant][0], start)
-    lines += ["Xdut vdd 0 ptat ctat chop p1 p2 p3 ptat_ctat_core",
-              "* spec section 1 analog load",
+    running = True if breakdown.is_first_cut(variant) else VARIANTS[variant][0]
+    lines += clock_sources(running, start)
+    lines += ["* spec section 1 analog load",
               "Clp ptat 0 10p", "Rlp ptat 0 10meg", "Clc ctat 0 10p", "Rlc ctat 0 10meg"]
-    lines += dut_netlist(variant, NETLIST.read_text())
+    if breakdown.is_first_cut(variant):
+        lines += ["Xdut vdd 0 ptat ctat chop p1 p2 p3 ptat_ctat_core"]
+        lines += dut_netlist(variant, NETLIST.read_text())
+    else:
+        lines += ["* bias from the reference (design/por_vref.spice)",
+                  "Xref vdd 0 vref nbias por_vref"]
+        ref = plain(REF_NETLIST.read_text())
+        if SOLVERS[attempt][2]:
+            ref = [ln + " selft=0" if ln.split()[:1] in (["XQ1"], ["XQ2"], ["XQ3"]) else ln
+                   for ln in ref]
+        lines += ref
+        lines += ["Xdut vdd 0 ptat ctat chop p1 p2 p3 nbias ptat_ctat_core"]
+        lines += dut_netlist(variant, NETLIST.read_text())
     return "\n".join(lines) + "\n"
 
 
@@ -194,6 +243,8 @@ def measurements(u: Unit) -> list[str]:
     _, settled, _ = timing(u.wave, u.vdd)
     end = stop_time(u.wave, u.vdd)
     cmds = [f"let iq1 = abs({IQ1})", "let idd = -i(vdd)", "let ab = v(xdut.a)-v(xdut.b)"]
+    # The first cut made its own bias and ran without the reference.
+    ref = not breakdown.is_first_cut(u.variant)
 
     def avg(name, vec, lo, hi, kind="AVG"):
         # A result named like a signal would shadow it in later measurements.
@@ -203,6 +254,12 @@ def measurements(u: Unit) -> list[str]:
     for name, vec in (("ptat", "v(ptat)"), ("ctat", "v(ctat)"), ("idd", "idd"),
                       ("iq1", "iq1"), ("ab", "ab")):
         avg(name, vec, lo, end)
+    if ref:
+        # Reference output and bias, and the core's cascode drain voltages.
+        for name, vec in (("vref", "v(vref)"), ("nbias", "v(nbias)"),
+                          ("pt", "v(xdut.pt)"), ("sa", "v(xdut.sa)"),
+                          ("sp", "v(xdut.sp)"), ("vc", "v(xdut.vc)")):
+            avg(name, vec, lo, end)
     for name, vec in (("ptat", "v(ptat)"), ("idd", "idd")):
         avg(f"{name}_x2", vec, end - 2 * AVG_SEQS * SEQ_S, end)
     for name, vec in (("ptat", "v(ptat)"), ("ctat", "v(ctat)")):
@@ -227,12 +284,14 @@ def deck(u: Unit, attempt: int = 0) -> str:
     sections = dict(zip(FAMILIES, corner.sections))
     lines = [f"* ptat_ctat_core {u.uid}"]
     lines += [f".lib {pdk}/models/{lib} {sections[fam]}" for fam, lib in FAMILY_LIBS.items()]
-    lines += [f".temp {u.temp}", f".options {SOLVERS[attempt]}",
-              body(u.variant, u.wave, u.vdd).rstrip("\n")]
+    lines += [f".temp {u.temp}", f".options {SOLVERS[attempt][0]}",
+              body(u.variant, u.wave, u.vdd, attempt).rstrip("\n")]
     lines += [".control", "set numdgt=10", "set measureprec=10"]
     lines += [f"pre_osdi {pdk}/osdi/{n}.osdi" for n in ("psp103", "psp103_nqs", "r3_cmc")]
-    lines.append("save v(ptat) v(ctat) v(xdut.a) v(xdut.b) i(vdd) " + IQ1)
-    tmax = "50u" if u.wave == "slow100ms" else "500n"
+    lines.append("save v(ptat) v(ctat) v(xdut.a) v(xdut.b) i(vdd) " + IQ1
+                 + ("" if breakdown.is_first_cut(u.variant) else
+                    " v(vref) v(nbias) v(xdut.pt) v(xdut.sa) v(xdut.sp) v(xdut.vc)"))
+    tmax = STEPS[SOLVERS[attempt][1]][u.wave == "slow100ms"]
     lines.append(f"tran {tmax} {stop_time(u.wave, u.vdd):.9g} 0 {tmax} uic")
     lines += measurements(u) + [".endc", ".end", ""]
     return "\n".join(lines)
@@ -241,6 +300,7 @@ def deck(u: Unit, attempt: int = 0) -> str:
 def generated() -> dict[str, str]:
     """File name -> content of everything under testbench/ (at VDD = 1.2 V)."""
     pairs = [("full", w) for w in WAVES] + [(v, "ctrl") for v in VARIANTS if v != "full"]
+    pairs += [(v, "fast10us") for v in breakdown.VARIANTS]
     return {f"{v}_{w}.spice": body(v, w, 1.2) for v, w in pairs}
 
 
