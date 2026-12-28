@@ -149,13 +149,14 @@ def abort_line(text: str) -> str | None:
     return None
 
 
-def failure_text(attempt: int, entry: dict, stderr: str) -> str:
+def failure_text(attempt: int, entry: dict, stderr: str, uid: str = "") -> str:
     tail = "\n".join(d.get("message", "") for d in entry.get("diagnostics", []))
     line = abort_line(stderr) or abort_line(tail)
     nan = "; the VBIC temperature limiter received NaN first" * (
         "temperature limiting function received NaN" in stderr)
     if entry.get("timed_out"):
-        line = f"killed at the {entry.get('timeout_s', run.JOB_SIZES.get('full')[1]):g} s deck timeout"
+        timeout = run.job_size(run.units_by_id()[uid].group)[1] if uid else 600
+        line = f"killed at the {timeout:g} s deck timeout"
     model = "Q3 `selft=0` model variant" if run.SOLVERS[attempt][2] else "schematic Q3 model"
     return f"attempt {attempt}, {model}: " + (line or "cause unverified (no abort line kept)") + nan
 
@@ -475,6 +476,10 @@ def mm_tables(campaign: Campaign) -> list[str]:
                 f"{fmt(pk['sigma'], 1e3, 1)} mV; supply at activation mean "
                 f"{fmt(ta['mean'] and ta['mean'] / run.MM_RAMPS[ramp][0] * run.VC, 1, 3)} V sigma "
                 f"{fmt(ta['sigma'] and ta['sigma'] / run.MM_RAMPS[ramp][0] * run.VC, 1e3, 1)} mV.", ""]
+    if not points:
+        out += ["**No draw has a result in this campaign.** Every unit is listed under \"Ran "
+                "without finishing\" with the engine line or deck timeout that stopped it; nothing "
+                "here is a measured spread or a measured start-up failure.", ""]
     if worst_sigma:
         out += [f"Largest `vref` spread: **{worst_sigma[1]} / {worst_sigma[2]} C / `{worst_sigma[3]}`** "
                 f"at {worst_sigma[0] * 1e3:.2f} mV (1 sigma).", ""]
@@ -516,6 +521,8 @@ def mm_control_lines(campaign: Campaign) -> list[str]:
                    f"| {fmt(stats(vals)['mean'], 1, 4)} | {fmt(plain_v, 1, 4)} "
                    f"| {sgn(stats(vals)['mean'] - plain_v if vals and plain_v else None, 1e3, 1, '')} "
                    f"| {fmt(stats(full)['mean'], 1, 4)} |")
+    if not groups:
+        out += ["", "No control draw has a result in this campaign.", ""]
     out += ["", "**Model limitations carried by every number above** (spec section 5):", "",
             "- `npn13G2` mismatch is one term, `agauss(1, 0.1, s)` on the VBIC area: a 10 % 1-sigma "
             "spread of every current that does not scale with emitter count (not a Pelgrom model). "
@@ -600,13 +607,13 @@ def unfinished_lines(campaign: Campaign) -> list[str]:
         for label, ids in sorted(groups.items()):
             out.append(f"- Units with {label} ({len(ids)})")
             for uid in sorted(ids):
-                out += [f"  - `{uid}`", *[f"    - {failure_text(n, *f)}" for n, f in
+                out += [f"  - `{uid}`", *[f"    - {failure_text(n, *f, uid)}" for n, f in
                                           sorted(campaign.failures.get(uid, {}).items())]]
     recovered = sorted(set(campaign.failures) - set(campaign.unfinished))
     if recovered:
         out += ["", "### Failed attempts of units that later passed", ""]
         for uid in recovered:
-            out += [f"- `{uid}`", *[f"    - {failure_text(n, *f)}" for n, f in
+            out += [f"- `{uid}`", *[f"    - {failure_text(n, *f, uid)}" for n, f in
                                     sorted(campaign.failures[uid].items())]]
     return out
 

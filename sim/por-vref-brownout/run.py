@@ -432,6 +432,14 @@ def measurement_names(u: Unit) -> set[str]:
     return names
 
 
+_UNITS = {u.uid: u for u in units()}
+
+
+def units_by_id() -> dict[str, Unit]:
+    """Every unit by id, built once."""
+    return _UNITS
+
+
 def select(pattern: str) -> list[Unit]:
     return [u for u in units() if re.search(pattern, u.uid)]
 
@@ -620,7 +628,7 @@ def main(argv: list[str]) -> int:
     out = args.out.resolve()
     if args.command == "local":
         return local(out, args.unit, args.attempt)
-    capacity = globals()["capacity"] = args.capacity
+    globals()["capacity"] = getattr(args, "capacity", "spot")
     if args.command == "submit":
         return submit(out, args.pattern, 0, args.in_flight, dry=args.dry_run)
     if args.command == "retry":
