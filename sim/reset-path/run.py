@@ -104,7 +104,7 @@ FAMILY_LIBS = {"mos_lv": "cornerMOSlv.lib", "hbt": "cornerHBT.lib",
 OSDI = ("psp103", "psp103_nqs", "r3_cmc")
 #: variant -> benches it runs
 VARIANTS = {"full": ("trips", "dips", "cold", "npu"),
-            "nocap": ("dips",),      # both deglitch capacitors removed
+            "nocap": ("dips",),      # every deglitch capacitor and its switch removed
             "nohys": ("trips",)}     # switched divider resistor removed
 CONTROL_VARIANTS = ("nocap", "nohys")
 
@@ -255,9 +255,10 @@ def dut_netlist(variant: str, text: str) -> list[str]:
     """The exported netlist with the variant's one change."""
     lines = [ln for ln in text.splitlines() if not ln.startswith(("**", "*."))]
     if variant == "nocap":
-        # Both deglitch capacitors go: with only CF2 left, a fast supply step
-        # would still couple into the filter node.
-        lines = [ln for ln in lines if not ln.startswith(("XCF ", "XCF2 "))]
+        # Every deglitch capacitor goes, with the switch that couples C2 to
+        # the supply: a fast supply step would otherwise still reach the
+        # filter node through the capacitor left in place.
+        lines = [ln for ln in lines if not ln.startswith(("XCF ", "XC2 ", "XPS "))]
     elif variant == "nohys":
         # RB2 and the switch go; RB then reaches vss directly in both states.
         lines = [ln for ln in lines if not ln.startswith(("XRB2 ", "XNSW "))]

@@ -37,6 +37,7 @@ sys.modules["record"] = record = _load("reset_path_record", "record.py")
 differences = _load("reset_path_differences", "differences.py")
 budget = _load("reset_path_budget", "budget.py")
 compare = _load("reset_path_compare", "compare.py")
+dip_probe = _load("reset_path_dip_probe", "dip_probe.py")
 if _saved_record is None:
     del sys.modules["record"]
 else:
@@ -102,6 +103,43 @@ class BenchTests(unittest.TestCase):
                 delays = [float(row[5]) for row in matching if row[5] != "n/a"]
                 delay_range = f"{min(delays):.3f} to {max(delays):.3f}"
                 self.assertIn([fault, *counts, delay_range], summary_rows)
+
+    def test_switched_coupling_sizing_tables_match_the_archived_transcripts(self):
+        bundle = SIM / "reset-path/records/2026-12-28-switched-coupling/stdout.json.gz"
+        streams = json.loads(gzip.decompress(bundle.read_bytes()))
+        sizing = (SIM.parent / "design/por_reset-sizing.md").read_text()
+        section = sizing.split("**Fleet results.**", 1)[1].split("**Trips and release.**", 1)[0]
+        faults, steps = section.split("**4c.**")
+        reported_faults = {line for line in faults.splitlines() if line.startswith("| `full_")}
+        reported_steps = {line for line in steps.splitlines() if line.startswith("| `")}
+        expected_faults = set()
+        delays = {}
+        for unit in run.units():
+            if unit.variant != "full" or unit.uid not in streams:
+                continue
+            v = record.parse(streams[unit.uid])
+            if record.fault_score(v, unit.vdd, "4bod") is None:
+                trip, bottom = v["m_vfall"], v["m_4bod_vdd"]
+                self.assertGreater(bottom, trip - run.OVERDRIVE_V, unit.uid)
+                self.assertGreater(v["m_4bod_t"], 0, unit.uid)
+                excess = (bottom - (trip - run.OVERDRIVE_V)) * 1e9
+                expected_faults.add(f"| `{unit.uid}` | {trip:.13f} | {bottom:.6f} | {excess:.2f} |")
+
+            self.assertEqual(v["m_4c_vdd"], .4, unit.uid)
+            self.assertGreaterEqual(v["m_4c_start"], 0, unit.uid)
+            self.assertIs(record.fault_score(v, unit.vdd, "4b60"), True, unit.uid)
+            elapsed = (v["m_4c_t"] - record.entry_time(v, unit.vdd, "4c")) * 1e6
+            score = record.step_score(v)
+            self.assertIsNotNone(score, unit.uid)
+            delays[unit.corner, unit.temp, unit.vdd] = f"**{elapsed:.3f}**" if score else f"{elapsed:.3f}"
+
+        expected_steps = set()
+        for corner in run.corners():
+            cells = [" / ".join(delays.get((corner, temp, vc), "—") for vc in run.SUPPLIES)
+                     for temp in run.TEMPS]
+            expected_steps.add(f"| `{corner}` | " + " | ".join(cells) + " |")
+        self.assertEqual(reported_faults, expected_faults)
+        self.assertEqual(reported_steps, expected_steps)
 
     def test_every_unit_has_a_passing_report_entry(self):
         records = SIM / "reset-path" / "records"
@@ -181,8 +219,9 @@ class BenchTests(unittest.TestCase):
         text = run.NETLIST.read_text()
         full = run.dut_netlist("full", text)
         cut = run.dut_netlist("nocap", text)
-        self.assertEqual(set(full) - set(cut), {"XCF flt vss cap_cmim w=54u l=54u m=1",
-                                               "XCF2 flt vdd cap_cmim w=6u l=6u m=1"})
+        self.assertEqual(set(full) - set(cut), {"XCF flt vss cap_cmim w=45u l=45u m=1",
+                                               "XC2 vdd c2 cap_cmim w=36u l=36u m=1",
+                                               "XPS flt rst_i c2 vdd sg13_lv_pmos w=4u l=0.5u ng=1 m=1"})
         self.assertFalse(set(cut) - set(full))
         plain = run.dut_netlist("nohys", text)
         self.assertEqual(set(full) - set(plain),
@@ -267,6 +306,50 @@ class BenchTests(unittest.TestCase):
         self.assertEqual(devices["XCSP"][2], devices["XP2"][1])
         self.assertNotIn("XIANA", devices)
         self.assertNotIn("XIAPA", devices)
+
+    def test_probe_half_rail_crossing_on_a_supply_edge(self):
+        # The rail alone can move the threshold across a constant signal.
+        times = [0., 1e-6]
+        pin = [.45, .45]
+        self.assertAlmostEqual(dip_probe.half_rail_crossing(times, pin, [1.2, .6], "rise"), .5)
+        self.assertAlmostEqual(dip_probe.half_rail_crossing(times, pin, [.6, 1.2], "fall"), .5)
+        self.assertIsNone(dip_probe.half_rail_crossing(times, pin, [1.2, .6], "fall"))
+        # Both vectors move. The margin changes from +0.20 V to −0.10 V.
+        self.assertAlmostEqual(dip_probe.half_rail_crossing(times, [.8, .2], [1.2, .6], "fall"), 2 / 3)
+
+    @unittest.skipUnless(shutil.which("ngspice"), "requires ngspice to exercise the waveform selectors")
+    def test_probe_measures_the_whole_cold_plateau_on_both_ramps(self):
+        # A pin proportional to time makes its measured maximum identify the
+        # last instant in the window. Keep the probe's rail and control script.
+        dut = "\n".join([".subckt por_reset vdd vss vref rst_n",
+                         "Btime rst_n vss V = 1000*time",
+                         *(f"R{n} {n} vss 1k" for n in dip_probe.NODES if n not in dip_probe.INTERNAL),
+                         ".ends"])
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "pause.spice"
+            deck = dip_probe.deck("tt", 27, 1.08, dut, Path(tmp) / "dip.txt")
+            path.write_text("\n".join(line for line in deck.splitlines()
+                                      if not line.startswith((".lib ", "pre_osdi "))) + "\n")
+            result = subprocess.run(["ngspice", "-b", str(path)], cwd=tmp, capture_output=True,
+                                    text=True, timeout=60, check=True)
+        peaks = dip_probe.cold_peaks(result.stdout)
+        self.assertAlmostEqual(peaks["cold100"], (run.VALID_V / run.RATE_100US + run.PAUSE_S) * 1000)
+        self.assertAlmostEqual(peaks["cold10"], (run.VALID_V / run.RATE_FAST + run.PAUSE_S) * 1000)
+        values = record.parse(result.stdout)
+        for name in ("cold100", "cold10"):
+            self.assertAlmostEqual(values[f"m_{name}_vmin"], .4)
+            self.assertAlmostEqual(values[f"m_{name}_vmax"], .4)
+            self.assertLessEqual(values[f"m_{name}_step"], 5e-9 + 1e-16)
+
+    def test_probe_rejects_an_invalid_cold_measurement(self):
+        valid = {f"m_{name}_{key}": value for name in ("cold100", "cold10")
+                 for key, value in {"vmin": .4, "vmax": .4, "step": 5e-9, "max": .112}.items()}
+        for key, value in (("vmin", .001), ("vmax", .401), ("step", 2e-6), ("max", None)):
+            with self.subTest(key=key):
+                values = valid | {f"m_cold10_{key}": value}
+                stdout = "\n".join(f"{k} = {v}" for k, v in values.items() if v is not None)
+                with self.assertRaisesRegex(ValueError, "cold10"):
+                    dip_probe.cold_peaks(stdout)
 
     def test_comparator_probe_reads_the_decision_and_the_pair_balance(self):
         sys.modules["run"] = run

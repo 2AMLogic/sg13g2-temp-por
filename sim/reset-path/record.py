@@ -751,7 +751,8 @@ def markdown(results: dict, unfinished: dict, backends: dict, record_id: str,
         "1 ms less 1 µs from leaving 0.20 V to half-rail is outside. A pin that reaches half-rail with VDD below "
         f"{RISE_MIN:g} V is outside whatever the trip uncertainty. Reaching half-rail more than "
         f"1 ms after VDD reaches {RISE_MAX:g} V also misses the independent row 2 deadline.",
-        "- The nocap control removes both deglitch capacitors, CF and CF2. A negative 4a margin from a released state shows a "
+        "- The nocap control removes every deglitch capacitor and the switch that couples one "
+        "of them to the supply: CF, C2 and PS in this export. A negative 4a margin from a released state shows a "
         "false assertion. The nohys control bypasses RB2 permanently; compare its paired "
         "difference with the 5 mV resolution.",
         "- An analysis ngspice aborts is retried on " + ", ".join(f"`{o}`" for o in run.RECOVERY) +
