@@ -22,6 +22,7 @@ from typing import NamedTuple
 
 import run
 from harness.measurements import read_measurements
+from harness.por_vref import STARTUP
 
 HERE = Path(__file__).resolve().parent
 ABORT_RE = re.compile(r"timestep too small|singular matrix|could not converge|no convergence",
@@ -901,7 +902,7 @@ def waves_markdown(campaign: Campaign, record_id: str) -> list[str]:
     out += wave_tables(campaign, dc, "full")
     out += restart_summary(campaign, dc)
     out += ["", "## `nostartup` control on every dip and restart", "",
-            "`nostartup` removes " + ", ".join(f"`{n[1:]}`" for n in run.STARTUP)
+            "`nostartup` removes " + ", ".join(f"`{n[1:]}`" for n in STARTUP)
             + ". A copy that was not in the correct state before the dip never started and is "
             "not a failed restart; the column says which.", ""]
     out += wave_tables(campaign, dc, "nostartup")

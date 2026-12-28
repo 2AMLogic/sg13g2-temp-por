@@ -17,6 +17,7 @@ from unittest import mock
 
 SIM = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(SIM))
+from harness import por_vref  # noqa: E402
 
 
 def _load(name: str, filename: str):
@@ -157,10 +158,40 @@ class BenchTests(unittest.TestCase):
         text = run.NETLIST.read_text()
         full = run.dut_netlist("full", text).splitlines()
         cut = run.dut_netlist("nostartup", text).splitlines()
-        self.assertEqual({ln.split()[0] for ln in set(full) - set(cut)}, set(run.STARTUP))
+        self.assertEqual({ln.split()[0] for ln in set(full) - set(cut)}, set(por_vref.STARTUP))
         self.assertNotIn("su_on", "\n".join(cut))
         self.assertNotIn("v(xdut.su_on)", run.deck(unit("nostartup_4a-100ns_tt_27")))
         self.assertIn("v(xdut.su_on)", run.deck(unit("full_4a-100ns_tt_27")))
+
+    def test_the_control_is_the_shared_split_of_the_export_and_refuses_a_lost_device_alike(self):
+        text = run.NETLIST.read_text()
+        for cold in (False, True):
+            rest, _ = por_vref.split_startup(por_vref.export_lines(text, cold))
+            self.assertEqual(run.dut_netlist("nostartup", text, cold), "\n".join(rest) + "\n")
+        lost = "\n".join(ln for ln in text.splitlines()
+                         if ln.split()[:1] not in (["XQ3"], ["XMSUSW"])) + "\n"
+
+        def refusal(render):
+            with self.assertRaises(SystemExit) as refused:
+                render()
+            return str(refused.exception)
+
+        self.assertEqual(refusal(lambda: run.dut_netlist("nostartup", lost)),
+                         refusal(lambda: por_vref.split_startup(por_vref.export_lines(lost))))
+        self.assertIn("['XQ3', 'XMSUSW']", refusal(lambda: run.dut_netlist("nostartup", lost)))
+
+    def test_a_timed_nostartup_deck_puts_the_startup_devices_back_for_the_dc_calibration(self):
+        for attempt in (0, 4):
+            text = run.deck(unit("nostartup_4a-100ns_tt_27"), attempt)
+            self.assertIn(".param dc_calibration=1", text)
+            block = text[text.index(".if (dc_calibration)"):text.index(".endif")]
+            self.assertEqual([ln.split()[0] for ln in block.splitlines()[1:]], list(por_vref.STARTUP))
+            self.assertEqual(block.splitlines()[1], "XQ3 su_c na vss vss npn13G2 Nx=1"
+                             + (" selft=0" if attempt == 4 else ""))
+            self.assertLess(text.index(".endif"), text.index(".ends"))
+            self.assertIn("alterparam dc_calibration=0\nreset", text)
+        self.assertNotIn("dc_calibration", run.deck(unit("nostartup_4a-100ns_tt_27"), legacy=True))
+        self.assertNotIn("dc_calibration", run.deck(unit("full_4a-100ns_tt_27")))
 
     def test_decks_print_scalars_only(self):
         for uid in ("full_4a-1ns_tt_27", "full_qs-sweep_ff_125", "full_W-slow_ss_m40",
