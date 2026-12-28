@@ -2,7 +2,7 @@
 
 > **PARTIAL RECORD: 16 of 165 units have results.**
 
-The 33 `nohys` controls are unchanged by the filter and stand in the earlier records. Of the revised circuit's own units, 8 `full` (one fleet slice, `full/14`) and 8 `nocap` (`nocap/06`) ran; the other 91 `full` and 25 `nocap` units are unmeasured: the fleet refused their slices with `batch_no_capacity` and `batch_concurrency_cap` (the shared 640-vCPU budget oversubscribed, each waiting launch holding a 32-vCPU reservation) within the builder's time budget. The refused slices are listed below with their units; a later record completes the grid on the same decks.
+This record measures the split-capacitor filter and wide inverter with the first-cut comparator, using the netlist pinned below. Eight `full` units (fleet slice `full/14`) and eight `nocap` controls (`nocap/06`) ran. The other 91 `full` and 25 `nocap` units remain unmeasured after fleet refusals (`batch_no_capacity` and `batch_concurrency_cap`). The `nohys` controls were measured on earlier DUTs only. The refused slices and their units are listed below.
 
 - `full/00` submission (7 units: `full_tt_m40_108`, `full_tt_m40_120`, `full_tt_m40_132`, `full_tt_27_108`, `full_tt_27_120`, `full_tt_27_132`, `full_tt_125_108`): batch_no_capacity (3 launch attempts). Diagnostic in `2026-12-28-split-capacitor-filter/full-00-stderr.log.gz`.
 - `full/01` submission (8 units: `full_tt_125_120`, `full_tt_125_132`, `full_ss_m40_108`, `full_ss_m40_120`, `full_ss_m40_132`, `full_ss_27_108`, `full_ss_27_120`, `full_ss_27_132`): batch_concurrency_cap (3 launch attempts). Diagnostic in `2026-12-28-split-capacitor-filter/full-01-stderr.log.gz`.
@@ -24,6 +24,7 @@ The 33 `nohys` controls are unchanged by the filter and stand in the earlier rec
 Characterization against proposed spec rows 2–4. Schematic devices, ideal reference, no mismatch or layout parasitics.
 
 - DUT `design/por_reset.spice`, SHA-256 `e951adb2ba33f022604c9e98d2a6c1a3d669d354b904bf733a2cef34e240d1a1`.
+<!-- reset-path-verified-units: ["full_bcs_125_132", "full_res_wcs_125_108", "full_res_wcs_27_108", "full_res_wcs_27_120", "full_res_wcs_27_132", "full_res_wcs_m40_108", "full_res_wcs_m40_120", "full_res_wcs_m40_132", "nocap_res_bcs_125_120", "nocap_res_bcs_27_120", "nocap_res_bcs_m40_120", "nocap_ss_125_120", "nocap_ss_27_120", "nocap_ss_m40_120", "nocap_tt_m40_120", "nocap_wcs_125_120"] -->
 - Ideal reference 0.75 V, starts at 0 s and rises over 1 µs. The comparator bias comes from the DUT.
 - Each transient starts discharged (`uic`). The standard pin load is 10 pF to ground and 100 kΩ to the ideal supply. The no-pull-up bench retains the capacitor.
 - Campaign grid: nine §4 corners plus bcs/wcs, −40/27/125 °C and 1.08/1.20/1.32 V. Negative controls use 1.20 V. Tables list the units with verified output.
@@ -33,7 +34,9 @@ Characterization against proposed spec rows 2–4. Schematic devices, ideal refe
 
 ## Campaign coverage
 
-The 12 V/s return from 0.4 V at 10 ns is measured in 99 of the 99 `full` units: 8 in this record and 91 in earlier records. The controls: `nocap` 33 of 33, `nohys` 0 of 33; the `nocap` deck replays the dips and brackets its return the same way, the `nohys` deck runs no dip bench and measures none.
+The 12 V/s return from 0.4 V at 10 ns is measured in 8 of the 99 `full` units: 8 in this record and 0 in earlier records. The other 91 still need the 10 ns return. 91 have no verified run on this DUT. The controls: `nocap` 8 of 33, `nohys` 0 of 33; the `nocap` deck replays the dips and brackets its return the same way, the `nohys` deck runs no dip bench and measures none.
+
+Coverage counts use this record’s DUT SHA-256. The comparisons below can include earlier DUTs.
 
 ### The 12 V/s return in this record
 

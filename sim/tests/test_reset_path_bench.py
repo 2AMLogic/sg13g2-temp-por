@@ -35,6 +35,8 @@ sys.modules["run"] = run
 _saved_record = sys.modules.get("record")
 sys.modules["record"] = record = _load("reset_path_record", "record.py")
 differences = _load("reset_path_differences", "differences.py")
+budget = _load("reset_path_budget", "budget.py")
+compare = _load("reset_path_compare", "compare.py")
 if _saved_record is None:
     del sys.modules["record"]
 else:
@@ -46,6 +48,11 @@ else:
 
 
 class BenchTests(unittest.TestCase):
+    def setUp(self):
+        modules = mock.patch.dict(sys.modules, {"differences": differences})
+        modules.start()
+        self.addCleanup(modules.stop)
+
     def test_campaign_coverage_matches_archived_reports(self):
         records = SIM / "reset-path" / "records"
         retry = "2026-12-26-retry-ladder-rerun-and-res-wcs"
@@ -98,12 +105,7 @@ class BenchTests(unittest.TestCase):
 
     def test_every_unit_has_a_passing_report_entry(self):
         records = SIM / "reset-path" / "records"
-        passed = set()
-        for report in records.glob("*/*-report.json.gz"):
-            for unit in json.loads(gzip.decompress(report.read_bytes()))["units"]:
-                # Candidate records (compare.py) name their units after circuits.
-                if unit["status"] == "pass" and unit["id"].split("_", 1)[0] in run.VARIANTS:
-                    passed.add(unit["id"])
+        passed = {uid for rid in budget.FIRST_CUT_RECORDS for uid in record.archived_passes(records / rid)}
         self.assertEqual(passed, {u.uid for u in run.units()})
 
         record_id = "2026-12-26-remaining-corners-and-nohys"
@@ -242,13 +244,129 @@ class BenchTests(unittest.TestCase):
         parts = {f[0]: f[1:5] for ln in run.NETLIST.read_text().splitlines()
                  if (f := ln.split()) and f[0].startswith("X")}
         for nmos, pmos, drain, gate in (
-            ("XIANA", "XIAPA", "cmp_b", "oa"), ("XIANB", "XIAPB", "cmp", "cmp_b"),
+            ("XIANB", "XIAPB", "cmp", "cmp_b"),
             ("XIBN", "XIBP", "rst_i", "flt"), ("XON", "XOP", "rst_n", "rst_i")
         ):
             self.assertEqual(parts[nmos], [drain, gate, "vss", "vss"])
             self.assertEqual(parts[pmos], [drain, gate, "vdd", "vdd"])
         self.assertEqual(parts["XRB2"][:2], ["rb2", "vss"])
         self.assertEqual(parts["XNSW"], ["rb2", "cmp_b", "vss", "vss"])
+
+    def test_second_stage_switches_where_the_mirror_outputs_balance(self):
+        """CSP copies P1 on the OTA output over CSN, a copy of NB on the tail's
+        bias: the stage decides at oa = na, where P2 and NR carry equal currents."""
+        devices = {f[0]: f for ln in run.NETLIST.read_text().splitlines()
+                   if (f := ln.split()) and f[0].startswith("X")}
+        size = lambda name: devices[name][5:]
+        self.assertEqual(devices["XCSP"][1:5], ["cmp_b", "oa", "vdd", "vdd"])
+        self.assertEqual(devices["XCSN"][1:5], ["cmp_b", "nb", "vss", "vss"])
+        self.assertEqual(size("XCSP"), size("XP1"))
+        self.assertEqual(size("XCSP"), size("XP2"))
+        self.assertEqual(size("XCSN"), size("XNB"))
+        self.assertEqual(devices["XCSN"][2], devices["XNT"][2])
+        self.assertEqual(devices["XCSP"][2], devices["XP2"][1])
+        self.assertNotIn("XIANA", devices)
+        self.assertNotIn("XIAPA", devices)
+
+    def test_comparator_probe_reads_the_decision_and_the_pair_balance(self):
+        sys.modules["run"] = run
+        self.addCleanup(sys.modules.pop, "run", None)
+        probe = _load("reset_path_comparator_probe", "comparator_probe.py")
+        text = run.NETLIST.read_text()
+        lines = probe.circuit(text, 0.9)
+        names = [ln.split()[0] for ln in lines if ln.startswith("X")]
+        # Every committed device once, the divider gone, vsense driven by a source.
+        self.assertEqual(sorted(names), sorted(ln.split()[0] for ln in text.splitlines()
+                                              if ln.startswith("X") and ln.split()[0] not in ("XRTP", "XRB", "XRB2", "XNSW")))
+        self.assertTrue(any(ln.startswith("Vprobe vsense ") for ln in lines))
+        deck = probe.deck("ff", 125, 0.9, Path("p.txt"))
+        self.assertIn(".temp 125", deck)
+        self.assertIn(f"dc Vprobe {probe.SWEEP_V[0]:g} {probe.SWEEP_V[1]:g} {probe.SWEEP_V[2]:g}", deck)
+        for card in (".ic ", ".nodeset"):
+            self.assertNotIn(card, deck)
+
+        # A synthetic sweep: cmp_b falls through half rail at 0.740 V, the branch
+        # currents cross at 0.750 V, and oa rises 1 V per 50 mV near the decision.
+        def sweep(cmp_b_of):
+            rows = []
+            for i in range(4001):
+                x = 0.70 + i * 25e-6
+                cmp_b = cmp_b_of(x)
+                row = {"vsense": x, "oa": min(1.0, max(0.0, 0.5 + (x - 0.740) * 20)), "na": 0.65,
+                       "tail": 0.48, "nb": 0.19, "cmp_b": cmp_b, "cmp": 0.9 - cmp_b, "flt": 0.0,
+                       "rst_n": 0.0, "i_tail": -2.6e-6, "i_nl": -1.3e-6 + (x - 0.750), "i_nr": -1.3e-6,
+                       "i_p1": 1.3e-6, "i_p2": 1.3e-6, "i_bias": 1.05e-6, "i_vdd": -3e-6,
+                       "nl_gm": 20e-6, "nl_vdss": 0.18, "nl_vds": 0.17, "nl_vth": 0.16, "nl_vgs": 0.26,
+                       "nr_gm": 10e-6, "nr_vdss": 0.21, "nr_vds": 0.05, "nr_vth": 0.16, "nr_vgs": 0.33,
+                       "nt_vdss": 0.17, "nt_vds": 0.48, "nt_vgs": 0.19, "nt_vth": 0.11,
+                       "p1_gm": 23e-6, "p1_vdss": 0.15, "p1_vds": 0.25, "p1_vgs": -0.25, "p1_vth": -0.25,
+                       "p2_vdss": 0.15, "p2_vds": -0.43, "p2_vgs": -0.25, "nb_vgs": 0.19, "nb_vth": 0.11,
+                       "csn_vth": 0.11, "csp_vth": -0.25}
+                rows.append(" ".join(f"{x:.6g} {row[name]:.6g}" for name in probe.VECTORS))
+            return "\n".join(rows)
+
+        r = probe.read_decision(probe.read_wrdata(sweep(lambda x: 0.9 if x < 0.740 else 0.0)), 0.9)
+        self.assertAlmostEqual(r["decision_v"], 0.740, places=4)
+        self.assertAlmostEqual(r["offset_v"], -0.010, places=4)
+        self.assertAlmostEqual(r["balance_v"], 0.750, places=5)
+        self.assertAlmostEqual(r["gain"], 20.0)
+        self.assertAlmostEqual(r["oa_v"], 0.5, delta=1e-3)
+        self.assertEqual(r["nr"]["vds"], 0.05)
+        self.assertEqual(r["nr"]["vdss"], 0.21)
+        self.assertAlmostEqual(r["i_tail_a"], 2.6e-6)
+        with self.assertRaisesRegex(ValueError, "columns"):
+            probe.read_wrdata("0.7 0.7 0.7")
+        chatter = sweep(lambda x: 0.9 if x < 0.740 or x > 0.760 else 0.0)
+        with self.assertRaisesRegex(ValueError, "2 times"):
+            probe.read_decision(probe.read_wrdata(chatter), 0.9)
+        with self.assertRaisesRegex(ValueError, "0 times"):
+            probe.read_decision(probe.read_wrdata(sweep(lambda x: 0.9)), 0.9)
+
+    def test_comparator_second_stage_tables_match_the_record(self):
+        record_id = "2026-12-28-comparator-second-stage"
+        sizing = (SIM.parent / "design" / "por_reset-sizing.md").read_text()
+        section = sizing.split("## Comparator decision level over temperature (issue #82)", 1)[1].split("\n## ", 1)[0]
+        note = {}
+        for line in section.splitlines():
+            cells = [c.strip() for c in line.strip("|").split("|")]
+            # A trip row names a corner and its temperature (1.20 V) or its supply.
+            if len(cells) in (7, 8) and re.fullmatch(r"`\w+`", cells[0]):
+                temp, vdd = (int(cells[1]), 1.2) if len(cells) == 7 else (int(cells[1]), float(cells[2]))
+                note[run.unit("full", cells[0].strip("`"), temp, vdd).uid] = cells[-5:]
+        # 33 points at 1.20 V; the five tightest at the other two supplies, the
+        # unmeasured ones included; and the five more units of the admitted slice.
+        self.assertEqual(len(note), 48)
+        self.assertNotIn("WAVE2_TABLE_HERE", section)
+        source = (SIM / "reset-path" / "records" / f"{record_id}.md").read_text()
+        trips = source.split("## Paired trips\n", 1)[1].split("\n## ", 1)[0]
+        cells_of = {}
+        for line in trips.splitlines():
+            if line.startswith("| full_"):
+                cells = [c.strip() for c in line.strip("|").split("|")]
+                cells_of[cells[0]] = cells
+        self.assertTrue(set(cells_of) <= set(note), sorted(set(cells_of) - set(note)))
+
+        def close(text, value, digits):
+            return abs(float(text) - value) <= 0.5 * 10 ** (-digits) + 1e-12
+
+        for uid, (bracket, falling, hys, edges, current) in note.items():
+            with self.subTest(unit=uid):
+                if bracket.startswith("unmeasured"):
+                    # A point the fleet did not run is listed as such, never as a value.
+                    self.assertNotIn(uid, cells_of)
+                    self.assertEqual((falling, hys, edges, current), ("unmeasured",) * 4)
+                    continue
+                c = cells_of[uid]
+                self.assertEqual(bracket, c[1])
+                self.assertTrue(close(falling, float(c[3]), 4), (falling, c[3]))
+                self.assertTrue(close(hys, float(c[4]), 1), (hys, c[4]))
+                self.assertEqual(edges, c[9])
+                self.assertTrue(close(current, float(c[7]), 3), (current, c[7]))
+                # Every listed point is within both proposed rows and made one round trip.
+                lo, hi = map(float, bracket.split(" to "))
+                self.assertTrue(record.RISE_MIN <= lo and hi <= record.RISE_MAX)
+                self.assertTrue(50 <= float(hys) <= 150)
+                self.assertEqual(edges, "2 / 2")
 
     def test_fault_miss_is_distinct_from_ineligible_or_unknown(self):
         v = {"m_vfall": 0.90, "m_4b60_vdd": 0.60, "m_4b60_start": 0.55,
@@ -677,17 +795,93 @@ class BenchTests(unittest.TestCase):
                           if line.startswith("| full_")}, {"full_bcs_125_120"})
 
     def test_sizing_note_counts_the_units_with_the_10_ns_return(self):
-        fine = differences.with_fine_return()
+        fine = differences.with_fine_return(differences.load(rid) for rid in budget.FIRST_CUT_RECORDS)
         sizing = " ".join((SIM.parent / "design" / "por_reset-sizing.md").read_text().split())
         self.assertIn(f"The 10 ns return is measured at {len(fine['full'])} of the 99 `full` units.", sizing)
 
-    def test_every_full_and_nocap_unit_carries_a_traced_10_ns_return(self):
-        fine = differences.with_fine_return()
+    def test_every_first_cut_full_and_nocap_unit_carries_a_traced_10_ns_return(self):
+        fine = differences.with_fine_return(differences.load(rid) for rid in budget.FIRST_CUT_RECORDS)
         for variant in ("full", "nocap"):
             with self.subTest(variant=variant):
                 self.assertEqual(fine[variant], {u.uid for u in run.units() if u.variant == variant})
         # The nohys deck runs no dip bench, so it measures no return.
         self.assertEqual(fine["nohys"], set())
+
+    def test_split_filter_coverage_matches_its_own_archive(self):
+        record_id = "2026-12-28-split-capacitor-filter"
+        report = differences.section(record_id)
+        self.assertIn("measured in 8 of the 99 `full` units: 8 in this record and 0 in earlier records.",
+                      report[2])
+        self.assertIn("91 have no verified run on this DUT", report[2])
+        self.assertIn("`nocap` 8 of 33, `nohys` 0 of 33", report[2])
+        committed = (record.HERE / "records" / f"{record_id}.md").read_text()
+        self.assertIn("\n".join(report) + "\n\n## Measurement criteria", committed)
+
+    def test_record_discovers_only_verified_coverage_for_its_dut(self):
+        first = run.unit("full", "tt", 27, 1.08)
+        second = run.unit("full", "tt", 27, 1.2)
+        third = run.unit("full", "tt", 27, 1.32)
+        values = {"vrise_rel4_lo": .98, "m_rel4_step": 9.9e-9}
+        transcript = "".join(f"{key} = {value}\n" for key, value in values.items())
+        netlist = hashlib.sha256(run.NETLIST.read_bytes()).hexdigest()
+
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(record, "HERE", Path(tmp)):
+            records = Path(tmp) / "records"
+            cases = (
+                ("prior", netlist, [first, second], [first]),
+                ("candidate", None, [second], [second]),
+                ("other-dut", "1" * 64, [third], [third]),
+            )
+            for name, sha, reported, verified in cases:
+                bundle = records / name
+                bundle.mkdir(parents=True)
+                (bundle / "stdout.json.gz").write_bytes(gzip.compress(json.dumps(
+                    {u.uid: transcript for u in reported}).encode()))
+                (bundle / "full-report.json.gz").write_bytes(gzip.compress(json.dumps(
+                    {"units": [{"id": u.uid, "status": "pass"} for u in reported]}).encode()))
+                if sha:
+                    (records / f"{name}.md").write_text(
+                        f"- DUT `design/por_reset.spice`, SHA-256 `{sha}`.\n"
+                        + record.verified_unit_line([u.uid for u in verified]))
+
+            with mock.patch.object(record, "collect", return_value=({third: values}, {}, {}, {}, {}, {})):
+                record.write_record(Path(tmp), "new", "Single point.")
+            md = (records / "new.md").read_text()
+            self.assertEqual(md.count("## Campaign coverage"), 1)
+            self.assertIn("measured in 2 of the 99 `full` units: 1 in this record and 1 in earlier records.", md)
+            self.assertIn(record.verified_unit_line([third.uid]), md)
+
+    def test_candidate_tally_is_generated_from_verified_archive(self):
+        record_id = "2026-12-28-filter-candidates"
+        records = record.HERE / "records"
+        bundle = records / record_id
+        streams = json.loads(gzip.decompress((bundle / "stdout.json.gz").read_bytes()))
+        with tempfile.TemporaryDirectory() as tmp:
+            for path in bundle.glob("*-report.json.gz"):
+                part = Path(tmp) / path.name.split("-", 1)[0]
+                part.mkdir()
+                report = gzip.decompress(path.read_bytes())
+                (part / "report.json").write_bytes(report)
+                units = json.loads(report)["units"]
+                (part / "request.json").write_text(json.dumps({"decks": [{"id": u["id"]} for u in units]}))
+                for u in units:
+                    artifact = part / "artifacts" / u["id"] / "stdout.bin"
+                    artifact.parent.mkdir(parents=True)
+                    artifact.write_text(streams[u["id"]])
+            results, _, _ = compare.collect(Path(tmp))
+        self.assertEqual(len(results), 24)
+        verdict_tables = "\n".join(compare.verdict_tables(results))
+        committed = (records / f"{record_id}.md").read_text()
+        self.assertIn(verdict_tables, committed)
+        self.assertIn("| `split-wide` | 24 | 6 | 0 | 0 |", verdict_tables)
+        self.assertIn("| `split-sc` | 14 | 10 | 0 | 6 |", verdict_tables)
+
+    def test_candidate_campaign_borrowing_uses_the_archived_deck(self):
+        results, streams = {}, {}
+        self.assertEqual(compare.from_campaign(results, streams, "2026-12-28-split-capacitor-filter"), 1)
+        self.assertEqual(set(results), {"split-wide_res_wcs_27_120"})
+        with self.assertRaisesRegex(SystemExit, "no passing full decks matching"):
+            compare.from_campaign({}, {}, "2026-12-28-comparator-second-stage")
 
     def test_campaign_coverage_replays_the_historical_counts_and_coarse_verdicts(self):
         records = SIM / "reset-path" / "records"
@@ -767,7 +961,9 @@ class BenchTests(unittest.TestCase):
                 delays = md.split("## Release delay intervals\n", 1)[1].split("\n## ", 1)[0]
                 rows = [line.strip("|").split("|") for line in delays.splitlines()
                         if "| 12 V/s recovery from 0.4 V |" in line]
-                self.assertEqual(len(rows), sum(differences.traces_return(v) for v in now.values()))
+                # Every unit that ran the return has a row; a return whose bracket
+                # search lost a trial (2026-12-28, wcs at -40 C) is listed unscored.
+                self.assertEqual(len(rows), sum("m_rel4_start" in v for v in now.values()))
                 for cells in rows:
                     cells = [cell.strip() for cell in cells]
                     # The record's table also carries the independent 1.06 V deadline

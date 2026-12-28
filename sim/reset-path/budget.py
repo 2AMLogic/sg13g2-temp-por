@@ -28,8 +28,8 @@ if __name__ == "__main__":
 import record  # noqa: E402
 import run  # noqa: E402
 
-#: Records in commit order; the latest one that measured a unit is its source.
-RECORDS = (
+#: First-cut records in commit order; the latest that measured a unit is its source.
+FIRST_CUT_RECORDS = (
     "2026-12-26-partial-nocap-on-fleet", "2026-12-26-corrected-tt", "2026-12-26-latch-and-startup-tt",
     "2026-12-26-bracket-scored-tt", "2026-12-26-resolved-holds-tt", "2026-12-26-bounded-return-tt",
     "2026-12-26-shared-crossing-tt", "2026-12-26-first-fleet-slices",
@@ -39,6 +39,7 @@ RECORDS = (
     "2026-12-27-return-sf-res-bcs-wcs", "2026-12-27-return-tt-ss-ff", "2026-12-27-return-hbt-wcs",
     "2026-12-27-return-fs-res-bcs", "2026-12-27-return-ss-res-wcs-bcs-wcs", "2026-12-27-return-nocap",
 )
+FIRST_CUT_DUT_SHA = "42fd530392cc948a995b962af1ef83a02b8caa8070347846b78078730808f59a"
 #: First-cut filter: the discharge and charge time constants at typical R and C.
 RF_OHM, RPD_OHM, CF_F = 330e3, 3.3e6, 58 * 58 * 1.5e-15
 TAU_DOWN_S = (RF_OHM * RPD_OHM / (RF_OHM + RPD_OHM)) * CF_F
@@ -197,10 +198,14 @@ def summary(budgets: list[dict]) -> list[str]:
 
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--record", action="append", default=[], help="later records to read, in commit order")
+    parser.add_argument("--record", action="append", default=[],
+                        help="additional first-cut records to read, in commit order")
     parser.add_argument("--corner-summary", action="store_true", help="print the per-corner table instead")
     args = parser.parse_args(argv)
-    results = latest(RECORDS + tuple(args.record))
+    for record_id in args.record:
+        if record.dut_sha(HERE / "records" / f"{record_id}.md") != FIRST_CUT_DUT_SHA:
+            parser.error(f"{record_id} does not pin the first-cut DUT")
+    results = latest(FIRST_CUT_RECORDS + tuple(args.record))
     budgets = [row(results, u) for u in run.units() if u.variant == "full"]
     if args.corner_summary:
         print("\n".join(summary([b for b in budgets if b])))

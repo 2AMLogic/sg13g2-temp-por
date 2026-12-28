@@ -45,13 +45,21 @@ single-pole time constant range that would satisfy rows 4a and 4b. Deglitch
 candidates are compared with `python3 sim/reset-path/compare.py submit OUT ID`
 and `record OUT ID` at TT and the four limiting points; each candidate is a
 complete `por_reset` subckt under `reset-path/candidates/` that changes only
-the filter and its output inverter, run on the `run.py` benches without the
-10 ns return.
+the filter and its output inverter relative to the first cut. The candidate
+benches omit the 10 ns return. The record tallies the six checks under
+rows 4a–4c across the five points.
 
 When recording a partial reset-path campaign, pass a nonblank
 `--subset-reason` to `sim/reset-path/run.py record`. This includes a campaign
 with a fleet refusal and no completed units. Use the output directory of the
 local or batch run so the recorder can find its reports or refusal logs.
+
+`python3 sim/reset-path/comparator_probe.py CORNER TEMP [VDD] [OUT]` is a
+one-corner local DC probe of the reset comparator (issue #82): it drives
+`vsense` from a source in place of the divider and prints the level at which
+`cmp_b` switches beside the level at which the pair's branch currents are
+equal, with the device operating points at the decision. A debug probe, never
+a grid; its measurements are quoted in `design/por_reset-sizing.md`.
 
 A record's campaign coverage comes from
 `python3 sim/reset-path/differences.py RECORD_ID [EARLIER_ID ...]`. It lists
@@ -60,10 +68,11 @@ largest movements before the return. The optional `EARLIER_ID` arguments
 select the comparison records in commit order. By default, the tool compares
 against the three fleet records whose decks predate the 10 ns return.
 
-Coverage totals use the target record, the comparison records, and any
-additional earlier records named after `--prior-coverage` in commit order.
-Run this command to reproduce the first December 27 record's historical
-total of 45 units, including 23 from earlier records.
+Coverage totals automatically include existing campaign bundles with the
+same recorded DUT SHA-256. Use `--prior-coverage` to limit a replay to the
+comparison records and the named bundles. This command reproduces the first
+December 27 record's historical total of 45 units, including 23 from earlier
+records.
 
 ```sh
 python3 sim/reset-path/differences.py 2026-12-27-return-sf-res-bcs-wcs \

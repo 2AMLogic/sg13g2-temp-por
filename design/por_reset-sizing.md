@@ -1,11 +1,11 @@
-# `por_reset` — reset path (issues #25 and #83)
+# `por_reset` — reset path (issues #25, #82 and #83)
 
 Divider, comparator with hysteresis, deglitch filter and push-pull `RST_N`
-driver on `sg13_lv` devices, for the 1.2 V core rail. **First cut, with the
-deglitch filter and its output inverter revised in #83**: nothing here is
-optimised, mismatch-checked or laid out, and no spec row is claimed. Sections
-up to *What the first record shows* describe the first cut and its records;
-*Timing budget and the filter choice* onwards describe the revision.
+driver on `sg13_lv` devices, for the 1.2 V core rail. The schematic combines
+the `CSN`/`CSP` comparator from #82 with the split-capacitor filter and wider
+inverter from #83. The dated records measure the first cut or one revision at
+a time. PVT characterization of the combined netlist is pending. No spec
+row is claimed.
 Schematic: `por_reset.sch`; netlist: `por_reset.spice` (regenerate or check
 from `design/`):
 
@@ -32,13 +32,15 @@ quoted below is a hand estimate at `tt`, 27 °C, 1.2 V unless a record is cited.
   diode side and `vref` on the output side `oa`, PMOS mirror load `P1`/`P2`
   (10 µm / 1 µm), NMOS tail `NT` (4 µm / 2 µm) mirrored from the diode `NB`
   (2 µm / 2 µm) with `RBIAS` (670 kΩ) to `vdd`. `oa` high means `vsense > vref`
-  (released). Two CMOS inverters buffer `oa` to `cmp` (high = released). The first
-  inverter uses 1 µm NMOS and 9 µm PMOS widths, the second 1 µm and 3 µm.
-  Both have 0.5 µm gates. The narrower differential pair lowers its common
-  source voltage for a given tail current. The stronger first-stage PMOS
-  raises the input voltage needed to switch the buffer. With the earlier
-  10 µm pair and 3 µm first-stage PMOS, the buffer released while `vsense`
-  was still below `vref` (0.708 V rising rail in the TT probe).
+  (released). A second stage, `CSP`/`CSN`, turns `oa` into `cmp_b` (low =
+  released): `CSP` (10 µm / 1 µm) is a copy of `P1` with its gate on `oa`, over
+  `CSN` (2 µm / 2 µm), a copy of `NB` on the same bias gate. The stage decides
+  where `CSP` carries what `CSN` sinks, which by construction is at `oa = na`,
+  the level the OTA output takes when the pair's currents are equal (issue
+  #82, below). One CMOS inverter `IANB`/`IAPB` (1 µm NMOS, 3 µm PMOS, 0.5 µm
+  gates) then gives `cmp` (high = released). Until issue #82 the first stage
+  was an inverter with a 1 µm NMOS and a 9 µm PMOS; the narrower differential
+  pair lowers its common source voltage for a given tail current.
 - **Deglitch (first cut).** `RF` (330 kΩ) from `cmp` to `flt`, `CF` (MIM
   58 µm square, 5.06 pF) to `vss`, `RPD` (3.3 MΩ) to `vss`. `flt` above the
   inverter `IBN`/`IBP` (1 µm / 0.5 µm NMOS, 3 µm / 0.5 µm PMOS) threshold is
@@ -71,10 +73,13 @@ delivers 0.50 V, and a later cut of either block has to move that to 0.75 V
 | Falling trip (released ratio) | `vref / 0.833` | 0.900 V |
 | Hysteresis | `vref · (1/0.758 − 1/0.833)` | 90 mV |
 
-The ratio calculation assumes an ideal comparator. The input pair's common
-mode and the first inverter's switching threshold also affect the measured
-trips. The switch is sized 20 µm / 0.15 µm to keep its estimated on-resistance
-(about 0.5 kΩ) small compared with RB2 (360 kΩ).
+The ratio calculation assumes an ideal comparator. Until issue #82 the input
+pair's common mode and the first inverter's switching threshold also moved
+the measured trips (next section); with the `CSP`/`CSN` stage the comparator
+decides at the pair's balance, within 2 mV of the reference in every probed
+corner. The switch is sized 20 µm / 0.15 µm to keep its estimated on-resistance
+(about 0.5 kΩ) small compared with RB2 (360 kΩ); its subthreshold current at
+125 °C in the fast corners shunts `RB2` and lowers the released ratio.
 
 ## Filter timing (first cut)
 
@@ -109,7 +114,7 @@ faster path for deep faults.
 ## Timing budget and the filter choice (#83)
 
 `python3 sim/reset-path/budget.py` reads every `full` unit's latest verified
-measurements and prints the budget below (`--corner-summary` for the table
+first-cut measurements and prints the budget below (`--corner-summary` for the table
 here, the default for all 99 points, reproduced in the appendix). Three
 measured quantities bound the filter at each point:
 
@@ -165,8 +170,9 @@ loaded output alone take 1.66 to 1.72 µs of the 3 µs.
 **Candidates** (`sim/reset-path/compare.py`, candidates under
 `sim/reset-path/candidates/`, record
 [`2026-12-28-filter-candidates`](../sim/reset-path/records/2026-12-28-filter-candidates.md)).
-Each changes only the filter and the output inverter it drives and runs at
-TT and the four points that bind the first cut: `bcs`, −40 °C, 1.08 V (the
+Each uses the first-cut comparator and changes only the filter and the output
+inverter it drives. The points are TT and the four that bind the first cut:
+`bcs`, −40 °C, 1.08 V (the
 lowest held-node minimum of the grid, 0.410 V), `res_wcs`, 27 °C, 1.20 V (the
 0.60 V fault never reaches 0.20 V at typical MOS and the longest R·C),
 `wcs`, −40 °C, 1.20 V (the slowest 0.60 V fault and 0.4 V step) and `ss`,
@@ -232,9 +238,9 @@ record below ran the same netlist):
   the fast corner, and its narrow devices carry a higher threshold.
 - **Split capacitor, short-channel inverter.** Its lower threshold rescues
   `bcs` by 14 mV of pin margin, but it is the weaker inverter at a low rail:
-  the 0.60 V fault never asserts at `ss` and `wcs`, the step takes 68 µs at
-  `wcs`, and the cold 10 µs ramp leaves the pin at 0.23 to 0.39 V at four
-  points. Discarded.
+  the 0.60 V fault never asserts at `wcs`, the step takes 68 µs there, and the
+  cold 10 µs ramp leaves the pin at 0.23 to 0.39 V at four points. The
+  `ss` point lacks a verified run.
 - **Split capacitor, wide inverter.** Chosen. The 4 µm / 12 µm inverter keeps
   the original ratio and lowers the narrow-width threshold of the 1 µm / 3 µm
   pair; its fourfold drive at a low rail moves the level at which the loaded
@@ -242,20 +248,20 @@ record below ran the same netlist):
   at 0.60 V, which brings the TT and `bcs` steps under the deadline (2.96 and
   2.40 µs against 4.31 and 3.50) and every 0.60 V fault within it (1.46 to
   2.62 µs). It rejects the dip at four of the five points with the full
-  +0.29 V pin margin, and **fails at `bcs`, −40 °C, 1.08 V like every other
-  candidate but the short-channel inverter**: there the node falls to 0.334 V
+  +0.29 V pin margin, and **fails at `bcs`, −40 °C, 1.08 V**:
+  there the node falls to 0.334 V
   in the dip, and on the 100 ns recovery edge the rail rises faster than the
   0.19 V the capacitor couples into the node, so the inverter's threshold at
   the recovering rail overtakes it and the pin asserts for about 100 ns before
-  the node recharges. Of the 30 verdicts the five points carry over rows 4a
-  to 4c and the two cold starts, it is within 23, against 22 for the split
-  capacitor alone, 18 for the first cut, 18 for the short-channel inverter
-  and 17 for the two-pole filter.
+  the node recharges. The [generated tally](../sim/reset-path/records/2026-12-28-filter-candidates.md#tally-across-rows-4a4c)
+  counts 24 of 30 checks within for the wide inverter, 23 for the split
+  capacitor alone, 18 for the first cut, 15 for the two-pole filter, and 14
+  for the short-channel inverter.
 
-**Choice.** The split capacitor with the wide output inverter, as the
-better-supported candidate: it is the only one that asserts the 0.60 V fault
-within 3 µs at every measured point and the step within it anywhere, and it
-keeps the released level (0.92 · `VDD`), the trips (the comparator and divider
+**Choice.** The split capacitor with the wide output inverter matches the
+split capacitor's five 0.60 V fault passes and is the only candidate to meet
+the step deadline at two points. It keeps the released level (0.92 · `VDD`),
+the trips (the comparator and divider
 are untouched) and the released current (within 0.01 µA of the first cut at
 every point). It does not close the issue's title at the limiting point: 4a
 is still outside at `bcs`, −40 °C, 1.08 V, for the recovery-edge reason above,
@@ -308,10 +314,12 @@ path does.
 
 ## Supply current
 
-About 4.6 µA released at 1.2 V: divider 1.0 µA, tail 2.2 µA, bias branch
-1.1 µA, `RPD` 0.33 µA. Asserted, the divider takes 1.5 µA. Against the
-proposed 10 µA combined, the #24 reference's 6.5 µA leaves no room; the
-first saving is the divider (a 0.4 µA divider costs 2.5× the resistor area).
+About 6.35 µA released at 1.2 V at `tt` 27 °C, measured in the first
+record and unchanged by issue #82: divider 1.0 µA, tail 2.7 µA, bias branch
+1.4 µA, the `CSN`/`CSP` stage 1.4 µA, `RPD` 0.33 µA. Asserted, the divider
+takes 1.5 µA. Against the proposed 10 µA combined, the #24 reference's 6.5 µA
+leaves no room; the first saving is the divider (a 0.4 µA divider costs 2.5×
+the resistor area).
 
 ## Area (not laid out)
 
@@ -383,6 +391,162 @@ Replay all three variants at this point with a fresh output directory:
 ```sh
 python3 sim/reset-path/run.py local OUT '^(full|nocap|nohys)_tt_27_120$'
 ```
+
+## Comparator decision level over temperature (issue #82)
+
+At 125 °C in `ff`, `fs` and `bcs` the first cut released below row 2's floor
+and lost its hysteresis. The cause is in the stage after the OTA, not in the
+pair. `sim/reset-path/comparator_probe.py` drives `vsense` from a source in
+place of the divider and sweeps it across the reference at one corner,
+temperature and supply; it keeps every committed device and adds 0 V sense
+sources in the pair's branches.
+
+| Point at VDD 0.9 V, first cut | Decision level `vsense` (mV) | Pair balance, `i(NL) = i(NR)` (mV) | `NR` `Vds` / `Vdss` at the decision (V) | `oa` at the decision, the inverter threshold (V) | `na` (V) | Tail current (µA) |
+|---|---:|---:|---|---:|---:|---:|
+| `ss`, −40 °C | 748.7 | 750.0 | 0.098 / 0.109 | 0.435 | 0.455 | 2.16 |
+| `tt`, 27 °C | 728.8 | 750.0 | 0.059 / 0.145 | 0.443 | 0.534 | 2.37 |
+| `tt`, 125 °C | 700.2 | 750.0 | 0.059 / 0.199 | 0.464 | 0.606 | 2.48 |
+| `wcs`, 125 °C | 717.8 | 750.0 | 0.070 / 0.187 | 0.458 | 0.566 | 2.17 |
+| `sf`, 125 °C | 723.2 | 750.0 | 0.083 / 0.187 | 0.491 | 0.632 | 2.43 |
+| `bcs`, 125 °C | 683.1 | 750.0 | 0.053 / 0.211 | 0.473 | 0.648 | 2.85 |
+| `ff`, 125 °C | 680.4 | 750.0 | 0.050 / 0.209 | 0.473 | 0.653 | 2.62 |
+| `fs`, 125 °C | 669.4 | 750.0 | 0.044 / 0.215 | 0.438 | 0.581 | 2.53 |
+
+Measured on the first-cut netlist at `a72ccdf`. The pair balances at the
+reference in every corner. The OTA output takes `na = VDD − |Vgs|` of `P1`
+(0.45 to 0.65 V) when its two currents are equal, and the inverter switched at
+0.44 to 0.49 V, so the decision was made with `NR` in triode: at 50 mV of
+`Vds` against a 0.21 V `Vdss` in `ff` it needed about 70 mV more gate drive at
+`vref` than `NL` had at `vsense`. Hot and fast corners have the lowest `Vth`,
+so the tail node sits highest (0.42 V at the decision against 0.34 V in `ss`
+at −40 °C) and the output has the least room; at VDD 1.2 V the same probes
+decide at 736.6 to 741.9 mV (−8 to −13 mV). Around the threshold the output
+moved 1.4 V per volt of input, and the whole transition spanned about 90 mV
+at `vsense`, more than the 67 mV the switch adds, so the loop had no bistable
+region: a DC sweep of the first cut rises and falls at the same voltage in
+`ff` (0.894 V), `fs` (0.842 V) and `bcs` (0.904 V) at 125 °C, and on the 12 V/s
+ramp the comparator re-crossed while the switch node settled, which is the
+recorded chatter. The #82 probe is `python3
+sim/reset-path/comparator_probe.py CORNER TEMP 0.9`. To reproduce the
+comparator-only circuit, use revision `6d3e6c1`; the first-cut netlist is at
+`a72ccdf`.
+
+**The change.** The first inverter `IANA`/`IAPA` became the second stage
+`CSN`/`CSP`. `CSP` (10 µm / 1 µm) copies `P1`, so it sources exactly the
+pair's current when `oa` is at `na`; `CSN` (2 µm / 2 µm) copies `NB` on the
+`nb` gate, so it sinks the current each side of the pair carries at balance.
+The stage therefore switches at `oa = na` across PVT, where `NL` and `NR` are
+at the edge of saturation, and its own gain (about 150) makes the decision
+sharp. No other device changed. The stage costs its standing current (`CSN`,
+0.8 to 1.5 µA over PVT) and removes the inverter's crowbar current.
+
+With the new netlist the same probe decides at 750.1 to 751.6 mV at VDD 0.9 V
+in fifteen corner and temperature points (`ff` 125 °C: 750.6 mV, `oa` 0.658 V
+against `na` 0.651 V, `NR` `Vds` 0.177 V against `Vdss` 0.179 V). A DC sweep
+of the whole circuit rises at 990.0 to 990.1 mV in every corner probed and
+falls at 900.8 mV (`tt`, 27 °C) to 927.4 mV (`ff`, 125 °C). The 12 V/s
+transient at 1.20 V on a 10 µs trace: `tt` 27 °C rises at 0.9902 V and falls at
+0.9022 V, `ff` 125 °C at 0.9904 V and 0.9274 V, with two comparator and two pin
+transitions each. A 3 µs fault from 1.20 V reaches 0.20 V 2.56 µs after
+overdrive entry at the 0.60 V bottom and 1.97 µs at trip − 50 mV at `tt` 27 °C.
+
+**The fleet record** ([record](../sim/reset-path/records/2026-12-28-comparator-second-stage.md),
+decks with the #82 comparator and first-cut filter). All 33 `full` points at 1.20 V are within row 2 and
+row 3 with one release and one assertion each: the rising bracket is 0.98828
+to 0.99102 V at every corner and temperature (row 2: 0.92 to 1.06 V), the
+paired hysteresis 62.3 to 88.8 mV (row 3: 50 to 150 mV), and `m_cmp_edges` and
+`m_pin_edges` are both 2 everywhere. No point misses and none is unmeasured.
+The `nohys` control releases at the same 0.98828 to 0.99102 V at all 33 points
+with paired differences of −0.59 to −0.86 mV, within the 5 mV resolution, so
+it shows less hysteresis than the circuit at every point. The released
+current is unchanged from the first cut's latest records (5.61 to 11.95 µA;
+the largest values are still the 125 °C points in `bcs` and `ff`), so the
+second stage's standing current replaced the first inverter's, and the
+current above 10 µA at 125 °C in the fast corners is not the buffer's.
+
+
+| Corner | T (°C) | Rising bracket (V) | Falling decision (V) | Paired hysteresis (mV) | Comparator / pin transitions | Released current (µA) |
+|---|---:|---|---:|---:|---|---:|
+| `tt` | -40 | 0.98828 to 0.99102 | 0.9009 | 88.7 | 2 / 2 | 6.323 |
+| `tt` | 27 | 0.98828 to 0.99102 | 0.9022 | 87.5 | 2 / 2 | 6.353 |
+| `tt` | 125 | 0.98828 to 0.99102 | 0.9131 | 76.5 | 2 / 2 | 7.720 |
+| `ss` | -40 | 0.98828 to 0.99102 | 0.9008 | 88.8 | 2 / 2 | 6.100 |
+| `ss` | 27 | 0.98828 to 0.99102 | 0.9016 | 88.0 | 2 / 2 | 6.102 |
+| `ss` | 125 | 0.98828 to 0.99102 | 0.9067 | 83.0 | 2 / 2 | 6.394 |
+| `ff` | -40 | 0.98828 to 0.99102 | 0.9011 | 88.5 | 2 / 2 | 6.533 |
+| `ff` | 27 | 0.98828 to 0.99102 | 0.9035 | 86.2 | 2 / 2 | 6.687 |
+| `ff` | 125 | 0.98828 to 0.99102 | 0.9274 | 62.3 | 2 / 2 | 11.316 |
+| `sf` | -40 | 0.98828 to 0.99102 | 0.9009 | 88.8 | 2 / 2 | 6.215 |
+| `sf` | 27 | 0.98828 to 0.99102 | 0.9015 | 88.2 | 2 / 2 | 6.225 |
+| `sf` | 125 | 0.98828 to 0.99102 | 0.9081 | 81.6 | 2 / 2 | 6.871 |
+| `fs` | -40 | 0.98828 to 0.99102 | 0.9022 | 87.5 | 2 / 2 | 6.423 |
+| `fs` | 27 | 0.98828 to 0.99102 | 0.9053 | 84.3 | 2 / 2 | 6.491 |
+| `fs` | 125 | 0.98828 to 0.99102 | 0.9214 | 68.2 | 2 / 2 | 8.988 |
+| `res_bcs` | -40 | 0.98828 to 0.99102 | 0.9009 | 88.7 | 2 / 2 | 6.942 |
+| `res_bcs` | 27 | 0.98828 to 0.99102 | 0.9022 | 87.4 | 2 / 2 | 6.967 |
+| `res_bcs` | 125 | 0.98828 to 0.99102 | 0.9126 | 77.1 | 2 / 2 | 8.329 |
+| `res_wcs` | -40 | 0.98828 to 0.99102 | 0.9009 | 88.7 | 2 / 2 | 5.811 |
+| `res_wcs` | 27 | 0.98828 to 0.99102 | 0.9022 | 87.5 | 2 / 2 | 5.844 |
+| `res_wcs` | 125 | 0.98828 to 0.99102 | 0.9135 | 76.2 | 2 / 2 | 7.214 |
+| `hbt_bcs` | -40 | 0.98828 to 0.99102 | 0.9009 | 88.7 | 2 / 2 | 6.323 |
+| `hbt_bcs` | 27 | 0.98828 to 0.99102 | 0.9022 | 87.5 | 2 / 2 | 6.353 |
+| `hbt_bcs` | 125 | 0.98828 to 0.99102 | 0.9131 | 76.5 | 2 / 2 | 7.720 |
+| `hbt_wcs` | -40 | 0.98828 to 0.99102 | 0.9009 | 88.7 | 2 / 2 | 6.323 |
+| `hbt_wcs` | 27 | 0.98828 to 0.99102 | 0.9022 | 87.5 | 2 / 2 | 6.353 |
+| `hbt_wcs` | 125 | 0.98828 to 0.99102 | 0.9131 | 76.5 | 2 / 2 | 7.720 |
+| `bcs` | -40 | 0.98828 to 0.99102 | 0.9011 | 88.6 | 2 / 2 | 7.174 |
+| `bcs` | 27 | 0.98828 to 0.99102 | 0.9035 | 86.2 | 2 / 2 | 7.323 |
+| `bcs` | 125 | 0.98828 to 0.99102 | 0.9258 | 63.8 | 2 / 2 | 11.947 |
+| `wcs` | -40 | 0.98828 to 0.99102 | 0.9008 | 88.8 | 2 / 2 | 5.607 |
+| `wcs` | 27 | 0.98828 to 0.99102 | 0.9016 | 88.0 | 2 / 2 | 5.612 |
+| `wcs` | 125 | 0.98828 to 0.99102 | 0.9066 | 83.0 | 2 / 2 | 5.907 |
+
+The five points with the smallest margin to either row, misses first and the
+`hbt_*` copies of `tt` counted once, are `ff`, `bcs`, `fs`, `res_wcs` and
+`tt` at 125 °C (62.3, 63.8, 68.2, 76.2 and 76.5 mV; every row 2 margin is at
+least 68 mV). At 1.08 and 1.32 V two of the ten ran, `bcs` from the one slice
+the fleet admitted: the same 0.98828 to 0.99102 V bracket, a 0.9258 V falling decision,
+63.8 mV and two transitions each. The other eight are listed as unmeasured:
+six slices carrying them were refused `batch_no_capacity`
+through 600 s capacity waits each (five to six launch attempts; diagnostics
+in the record), and this host does not run grids locally.
+
+| Corner | T (°C) | VDD (V) | Rising bracket (V) | Falling decision (V) | Paired hysteresis (mV) | Comparator / pin transitions | Released current (µA) |
+|---|---:|---:|---|---:|---:|---|---:|
+| `ff` | 125 | 1.08 | unmeasured (fleet refusal) | unmeasured | unmeasured | unmeasured | unmeasured |
+| `ff` | 125 | 1.32 | unmeasured (fleet refusal) | unmeasured | unmeasured | unmeasured | unmeasured |
+| `bcs` | 125 | 1.08 | 0.98828 to 0.99102 | 0.9258 | 63.8 | 2 / 2 | 10.837 |
+| `bcs` | 125 | 1.32 | 0.98828 to 0.99102 | 0.9258 | 63.8 | 2 / 2 | 13.072 |
+| `fs` | 125 | 1.08 | unmeasured (fleet refusal) | unmeasured | unmeasured | unmeasured | unmeasured |
+| `fs` | 125 | 1.32 | unmeasured (fleet refusal) | unmeasured | unmeasured | unmeasured | unmeasured |
+| `res_wcs` | 125 | 1.08 | unmeasured (fleet refusal) | unmeasured | unmeasured | unmeasured | unmeasured |
+| `res_wcs` | 125 | 1.32 | unmeasured (fleet refusal) | unmeasured | unmeasured | unmeasured | unmeasured |
+| `tt` | 125 | 1.08 | unmeasured (fleet refusal) | unmeasured | unmeasured | unmeasured | unmeasured |
+| `tt` | 125 | 1.32 | unmeasured (fleet refusal) | unmeasured | unmeasured | unmeasured | unmeasured |
+| — | — | — | *also run, from the same admitted slice* | | | | |
+| `bcs` | 27 | 1.08 | 0.98828 to 0.99102 | 0.9035 | 86.2 | 2 / 2 | 6.425 |
+| `bcs` | 27 | 1.32 | 0.98828 to 0.99102 | 0.9035 | 86.1 | 2 / 2 | 8.239 |
+| `res_bcs` | 125 | 1.32 | 0.98828 to 0.99102 | 0.9126 | 77.1 | 2 / 2 | 9.249 |
+| `wcs` | 125 | 1.08 | 0.98828 to 0.99102 | 0.9068 | 82.9 | 2 / 2 | 5.206 |
+| `wcs` | 125 | 1.32 | 0.98828 to 0.99102 | 0.9068 | 82.9 | 2 / 2 | 6.624 |
+
+**What else moved, at the same 33 points against the first cut's latest
+records.** Rows 2 and 3 go from 30 and 30 units within to 33 and 33, the
+paused startups from 30 to 33, and the 12 V/s recovery from 0.4 V (row 4d)
+from 18 within to 32 (`wcs` at −40 °C is unscored: its bracket search lost a
+trial): `ff`, `fs` and `bcs` at 125 °C no longer release below 0.92 V on the
+return. The 3 µs faults keep their delays (at 0.60 V 2.09 to
+3.02 µs from overdrive entry, at trip − 50 mV 1.47 to 2.23 µs): 25 within at
+0.60 V against 24, and 32 at trip − 50 mV against 28, the rest unscored. The
+1 µs dip moves the other way: row 4a goes from 19 within to 9, and the ten
+units that newly assert are `ff` and the two HBT corners at every
+temperature except −40 °C, `tt` at 27 and 125 °C and `ss` at 125 °C. The
+sharper comparator hands the filter a wider raw pulse, so the rejection that
+row 4a leaves to the filter alone is lost in every short-filter corner except
+`fs`, `wcs` and `res_wcs`. That is the deglitch filter's problem (#83), which
+now starts from this comparator. The step to 0.4 V is within 4c in one unit
+(`bcs`, 125 °C) against none, and the cold ramps and the no-pull-up bench are
+unchanged.
 
 ## What the fleet records show (2026-12-26)
 
@@ -697,12 +861,13 @@ the netlist hash in the dated record.
 ## What the split-capacitor record shows (2026-12-28)
 
 [`sim/reset-path/records/2026-12-28-split-capacitor-filter.md`](../sim/reset-path/records/2026-12-28-split-capacitor-filter.md)
-is a **partial record**: one fleet slice of the revised circuit, `full_bcs_125_132`
-and the seven `res_wcs` units at −40 and 27 °C and `res_wcs_125_108`, and
+is a **partial record** of the revised filter with the first-cut comparator:
+one fleet slice with `full_bcs_125_132`, the six `res_wcs` units at −40 and
+27 °C, and `full_res_wcs_125_108`, plus
 eight `nocap` controls (`wcs`, `ss` and `res_bcs` at every temperature,
 `wcs_125`, `tt_m40`), on the full decks. The fleet refused the other slices
 (`batch_no_capacity`, `batch_concurrency_cap`) for the whole session; the
-record lists them with their units, and a later record completes the grid.
+record lists the units still unmeasured on that circuit.
 
 | Proposed target (8 units) | Within | Outside | Unscored |
 |---|---:|---:|---:|

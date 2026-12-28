@@ -25,7 +25,20 @@
 - `2026-12-28-filter-candidates/07`: klt-sim-6b3179d4d2a4, m6i.4xlarge, pool of 8, 86 s.
 - `2026-12-28-filter-candidates/08`: klt-sim-50a8a3a29499, m6i.4xlarge, pool of 8, 81 s.
 - `2026-12-28-filter-candidates/09`: klt-sim-320017b54858, m6i.4xlarge, pool of 8, 89 s.
+
 ## Proposed-target verdicts
+
+### Tally across rows 4a–4c
+
+Six checks at each of the five points give 30 possible verdicts per candidate. The checks include both cold starts.
+
+| Candidate | Within | Outside | Unscored | No run |
+|---|---:|---:|---:|---:|
+| `first-cut` | 18 | 12 | 0 | 0 |
+| `two-pole` | 15 | 14 | 1 | 0 |
+| `split` | 23 | 7 | 0 | 0 |
+| `split-wide` | 24 | 6 | 0 | 0 |
+| `split-sc` | 14 | 10 | 0 | 6 |
 
 ### 4a, high through the 1 µs dip and 10 µs recovery
 

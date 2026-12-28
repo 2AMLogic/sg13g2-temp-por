@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Compare deglitch filter candidates at the limiting grid points (issue #83).
 
-    python3 sim/reset-path/compare.py submit OUT ID [--in-flight K]
-    python3 sim/reset-path/compare.py record OUT ID
+    python3 sim/reset-path/compare.py submit OUT ID [--only CANDIDATE,...]
+    python3 sim/reset-path/compare.py record OUT ID [--campaign RECORD_ID]
 
 Each candidate is a complete `por_reset` subckt under candidates/ that differs
 from the first cut only in the deglitch filter and the output inverter it
@@ -24,10 +24,12 @@ import json
 import re
 import subprocess
 import sys
+from collections import Counter
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE))
+if __name__ == "__main__":
+    sys.path.insert(0, str(HERE))
 import record  # noqa: E402
 import run  # noqa: E402
 from harness.corners import FAMILIES, resolve_corners  # noqa: E402
@@ -164,15 +166,15 @@ def submit(out: Path, record_id: str, only: tuple[str, ...] = ()) -> int:
         (part / "request.json").write_text(json.dumps(
             {"models": {"pdk": "ihp-sg13g2"}, "decks": entries, "options": {"max_workers": run.WORKERS}},
             indent=1) + "\n")
-        jobs.append(part)
+        jobs.append((part, len(entries)))
     running = []
-    for part in jobs:
+    for part, count in jobs:
         cmd = ["klt", "sim", str(part / "request.json"), "--backend", "batch",
                "--wait-for-capacity", "600", "-o", str(part / "artifacts"),
                "--report-out", str(part / "report.json"), "--format", "json"]
         with open(part / "stdout.json", "w") as out_fh, open(part / "stderr.log", "w") as err_fh:
             job = subprocess.Popen(cmd, stdout=out_fh, stderr=err_fh)
-        print(f"{record_id}/{part.name}: klt sim started ({len(entries)} units)", flush=True)
+        print(f"{record_id}/{part.name}: klt sim started ({count} units)", flush=True)
         running.append((part, job))
     status = 0
     for part, job in running:
@@ -243,6 +245,50 @@ def release_cells(v: dict, vc: float) -> str:
             f"{leave(v, vc, 'rel3')} | {LABEL[record.release_score(v, vc, 'rel3')]}")
 
 
+def verdict_tables(results: dict) -> list[str]:
+    """Score each timing check once for both its point table and the tally."""
+    timing_checks = (
+        ("4a, high through the 1 µs dip and 10 µs recovery", lambda v, vc: record.immunity_score(v)),
+        ("4b, 3 µs fault at 0.60 V", lambda v, vc: record.fault_score(v, vc, "4b60")),
+        ("4b, 3 µs fault at falling trip − 50 mV", lambda v, vc: record.fault_score(v, vc, "4bod")),
+        ("4c, step to 0.4 V", lambda v, vc: record.step_score(v)),
+        ("4c, cold 100 µs ramp", lambda v, vc: record.cold_score(v, 1)),
+        ("4c, cold 10 µs ramp", lambda v, vc: record.cold_score(v, 2)),
+    )
+    other_checks = (
+        ("4d, return from 0.60 V", lambda v, vc: record.release_score(v, vc, "rel2")),
+        ("4d, return from trip − 50 mV", lambda v, vc: record.release_score(v, vc, "rel3")),
+        ("4d, 100 µs paused startup", lambda v, vc: record.release_score(v, vc, "cold1")),
+        ("4d, 10 µs paused startup", lambda v, vc: record.release_score(v, vc, "cold2")),
+        ("Bisected rising trip, 0.92 to 1.06 V", lambda v, vc: record.rising_score(v)),
+    )
+    tallies = {cand: Counter() for cand in ORDER}
+    tables = []
+    for index, (label, check) in enumerate(timing_checks + other_checks):
+        tables += [f"### {label}", "", "| Point | " + " | ".join(f"`{c}`" for c in ORDER) + " |",
+                   "|---|" + "---|" * len(ORDER)]
+        for corner, temp, supply in points():
+            scores = []
+            for cand in ORDER:
+                v = results.get(uid(cand, corner, temp, supply))
+                verdict = "no run" if v is None else LABEL[check(v, supply)]
+                scores.append(verdict)
+                if index < len(timing_checks):
+                    tallies[cand][verdict] += 1
+            tables.append(f"| `{corner}_{temp}_{supply}` | " + " | ".join(scores) + " |")
+        tables.append("")
+
+    total = len(timing_checks) * len(POINTS)
+    summary = ["### Tally across rows 4a–4c", "",
+               f"Six checks at each of the five points give {total} possible verdicts per candidate. "
+               "The checks include both cold starts.", "",
+               "| Candidate | Within | Outside | Unscored | No run |", "|---|---:|---:|---:|---:|"]
+    for cand, counts in tallies.items():
+        summary.append(f"| `{cand}` | {counts['within']} | {counts['outside']} | "
+                       f"{counts['unscored']} | {counts['no run']} |")
+    return summary + [""] + tables
+
+
 def markdown(results: dict, streams: dict, jobs: dict, record_id: str) -> str:
     us = {name: unit_of(name) for name in results}
     f = record.fmt
@@ -263,26 +309,7 @@ def markdown(results: dict, streams: dict, jobs: dict, record_id: str) -> str:
     out += [f"- `{record_id}/{part}`: {facts['job']}, {facts['instance']}, pool of {facts['pool']}, "
             f"{facts['elapsed_s']} s." for part, facts in jobs.items()]
 
-    def counts(label, check):
-        return [f"### {label}", "", "| Point | " + " | ".join(f"`{c}`" for c in ORDER) + " |",
-                "|---|" + "---|" * len(ORDER),
-                *[f"| `{corner}_{temp}_{supply}` | " + " | ".join(
-                    LABEL[check(results[uid(cand, corner, temp, supply)], supply)]
-                    if uid(cand, corner, temp, supply) in results else "no run" for cand in ORDER) + " |"
-                  for corner, temp, supply in points()], ""]
-
-    out += ["## Proposed-target verdicts", ""]
-    out += counts("4a, high through the 1 µs dip and 10 µs recovery", lambda v, vc: record.immunity_score(v))
-    out += counts("4b, 3 µs fault at 0.60 V", lambda v, vc: record.fault_score(v, vc, "4b60"))
-    out += counts("4b, 3 µs fault at falling trip − 50 mV", lambda v, vc: record.fault_score(v, vc, "4bod"))
-    out += counts("4c, step to 0.4 V", lambda v, vc: record.step_score(v))
-    out += counts("4c, cold 100 µs ramp", lambda v, vc: record.cold_score(v, 1))
-    out += counts("4c, cold 10 µs ramp", lambda v, vc: record.cold_score(v, 2))
-    out += counts("4d, return from 0.60 V", lambda v, vc: record.release_score(v, vc, "rel2"))
-    out += counts("4d, return from trip − 50 mV", lambda v, vc: record.release_score(v, vc, "rel3"))
-    out += counts("4d, 100 µs paused startup", lambda v, vc: record.release_score(v, vc, "cold1"))
-    out += counts("4d, 10 µs paused startup", lambda v, vc: record.release_score(v, vc, "cold2"))
-    out += counts("Bisected rising trip, 0.92 to 1.06 V", lambda v, vc: record.rising_score(v))
+    out += ["", "## Proposed-target verdicts", "", *verdict_tables(results)]
 
     out += ["## Measured margins", ""]
     out += table(results, "Min filter node in the 1 µs dip (V) | Min pin − VDD/2 (V) | Held high",
@@ -307,21 +334,33 @@ def markdown(results: dict, streams: dict, jobs: dict, record_id: str) -> str:
 
 
 def from_campaign(results: dict, streams: dict, campaign_id: str, cand: str = "split-wide") -> int:
-    """Fill a candidate's missing points from the full campaign that ran the same
-    netlist as the design (`full` units of another record), after checking that
-    the campaign's DUT lines are the candidate's."""
-    path = HERE / "records" / campaign_id / "stdout.json.gz"
-    units = {uid: record.parse(stream) for uid, stream in json.loads(gzip.decompress(path.read_bytes())).items()}
-    dut = run.dut_netlist("full", (CANDIDATES / f"{cand}.spice").read_text())
-    design = run.dut_netlist("full", run.NETLIST.read_text())
-    if dut != design:
-        raise SystemExit(f"{cand}.spice is not the exported design netlist; the campaign measured another circuit")
+    """Fill missing points from archived full decks that match the candidate."""
+    bundle = HERE / "records" / campaign_id
+    transcripts = json.loads(gzip.decompress((bundle / "stdout.json.gz").read_bytes()))
+    passed = record.archived_passes(bundle)
+    candidate = (CANDIDATES / f"{cand}.spice").read_text()
+    matching = {}
+    for u in run.units():
+        if u.variant != "full" or u.uid not in passed:
+            continue
+        expected = run.deck(u, netlist=candidate)
+        deck_sha = hashlib.sha256(expected.encode()).hexdigest()
+        marker = next(line[5:] for line in expected.splitlines() if line.startswith("echo reset_path_complete "))
+        transcript = transcripts.get(u.uid, "")
+        stdout_sha = hashlib.sha256(transcript.encode()).hexdigest()
+        if marker in transcript.splitlines() and any(
+            entry.get("deck_sha256") == deck_sha and entry.get("stdout_sha256") in (None, stdout_sha)
+            for entry in passed[u.uid]
+        ):
+            matching[u.uid] = record.parse(transcript)
+    if not matching:
+        raise SystemExit(f"{campaign_id} has no passing full decks matching {cand}.spice")
     added = 0
     for corner, temp, supply in points():
         name = uid(cand, corner, temp, supply)
         source = run.unit("full", corner, temp, supply).uid
-        if name not in results and units.get(source):
-            results[name], streams[name] = units[source], ""
+        if name not in results and matching.get(source):
+            results[name], streams[name] = matching[source], ""
             added += 1
     return added
 
@@ -338,7 +377,7 @@ def write_record(out: Path, record_id: str, campaign: str | None = None) -> None
     text = markdown(results, streams, jobs, record_id)
     if borrowed:
         text = text.replace("## Jobs", f"The `{campaign}` record's `full` units supply {borrowed} of the "
-                            f"`split-wide` points: it ran the exported design netlist, which is `split-wide.spice`, "
+                            f"`split-wide` points: it ran the circuit in `split-wide.spice` "
                             f"on the full decks.\n\n## Jobs", 1)
     files = {f"{part.name}-report.json.gz": gzip.compress((part / "report.json").read_bytes(), mtime=0)
              for part in sorted(directory.glob("[0-9][0-9]")) if (part / "report.json").is_file()}
@@ -356,7 +395,7 @@ def main(argv: list[str]) -> int:
     parser.add_argument("out", type=Path)
     parser.add_argument("record_id")
     parser.add_argument("--only", default="", help="comma-separated candidates to run")
-    parser.add_argument("--campaign", default=None, help="full-campaign record that measured the design netlist")
+    parser.add_argument("--campaign", default=None, help="full-campaign record that measured split-wide")
     args = parser.parse_args(argv)
     if args.command == "submit":
         return submit(args.out, args.record_id, tuple(c for c in args.only.split(",") if c))
