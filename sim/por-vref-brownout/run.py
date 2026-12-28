@@ -50,6 +50,7 @@ SIM = ROOT / "sim"
 sys.path.insert(0, str(SIM))
 from harness import supply  # noqa: E402
 from harness.corners import FAMILIES, resolve_corners  # noqa: E402
+from harness.por_vref import export_lines, split_startup  # noqa: E402
 
 NETLIST = ROOT / "design" / "por_vref.spice"
 VC = 1.2                        # the one corner supply these benches run at
@@ -75,9 +76,6 @@ MM_HOLD_FINE_S = 30e-6          # the mismatch fast ramp keeps 50 ns this far
 BOTTOM_FINE_S = 100e-6          # a long bottom hold keeps its step this far in
 LONG_HOLD_S = 1e-3              # a longer bottom hold runs at the ordinary step between the windows
 
-#: Instances that make up the startup circuit (removed in the negative control).
-STARTUP = ("XQ3", "XMSP1", "XMSP2", "XMSPD1", "XMSPD2", "XMSPD3", "XMSPD4",
-           "XMSPD5", "XMSPD6", "XMSIP", "XMSIN", "XMSUSW")
 NODES = ("na", "ne", "vg", "nb", "nl", "tail", "nbias")
 #: Reported nodes that are ports of the reference (besides vref).
 PORT_NODES = ("nbias",)
@@ -214,16 +212,9 @@ VARIANTS_WAVE = ("full", "nostartup")
 
 def dut_netlist(variant: str, text: str, cold_q3: bool = False, *, dc_first: bool = False) -> str:
     """The DUT netlist of one variant, derived from the exported netlist."""
-    lines = [ln for ln in text.splitlines() if not ln.startswith(("**", "*."))]
-    if cold_q3:
-        lines = [f"{ln} selft=0" if ln.split()[:1] == ["XQ3"] else ln for ln in lines]
+    lines = export_lines(text, cold_q3)
     if variant == "nostartup":
-        names = [ln.split()[0] for ln in lines if ln.strip()]
-        missing = [n for n in STARTUP if n not in names]
-        if missing:
-            raise SystemExit(f"startup instance(s) not in netlist: {missing}")
-        startup = [ln for ln in lines if ln.strip() and ln.split()[0] in STARTUP]
-        lines = [ln for ln in lines if ln not in startup]
+        lines, startup = split_startup(lines)
         if dc_first:
             # Enable the startup devices for the band calibration only. reset
             # re-evaluates the conditional before the negative-control transient.
