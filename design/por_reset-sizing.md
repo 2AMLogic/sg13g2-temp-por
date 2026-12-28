@@ -10,7 +10,10 @@ export asserted, asserts the 0.60 V fault 0.20 to 0.45 µs sooner at the seven
 points of the cold-start record, and meets the step deadline at TT. The
 campaign records below cover all 99 `full` units; the released-to-0.4 V
 step still misses its deadline at most of them, and *Complete grid and the
-0.4 V step floor* traces why. No spec row is claimed.
+0.4 V step floor* traces why. The fourth increment corrects the bench's
+fault bottom, which had left six units unscored, and probes a second stage
+gated by the pair output for the step (*Fault bottom at seven digits…*).
+No spec row is claimed.
 
 Schematic: `por_reset.sch`; netlist: `por_reset.spice` (regenerate or check
 from `design/`):
@@ -844,6 +847,139 @@ the probe; closing it needs a change to the way the comparator's second
 stage is biased at a low rail, re-verified for rows 2 and 3 over the grid.
 The fast returns release earlier than 4d's minimum everywhere. Both are
 reported, not relaxed.
+
+### Fault bottom at seven digits and a second stage gated by `oa` (#83, fourth increment)
+
+The export is unchanged in this increment (`975cc744…`). The bench's fault
+bottom is corrected and the six unscored units are re-run; the low-rail
+assertion path is probed with the second stage's pull-down gated by the
+pair output instead of the bias gate, and the result is reported without
+changing the export.
+
+**The six unscored units: the cause.** ngspice 47 hands a `meas` result to
+the control script at seven significant digits, while the line it prints
+keeps `measureprec`. `m_vfall` is printed as 0.9010779856675 at
+`full_bcs_m40_108`, but `let const.fault_bottom = m_vfall - 0.05` read
+0.9010780 there, and `floor(0.8510780 * 1e6) / 1e6` is 0.851078, the
+microvolt above the overdrive level. A bare deck reproduces it
+(`test_fault_bottom_stays_at_or_below_the_overdrive_level`): every `meas`
+vector, `FIND`, `FIND AT`, `MIN` and `WHEN` alike, is rounded to seven
+digits whatever `numdgt` and `measureprec` say. Replaying the 99 recorded
+trips through the old rule reproduces the recorded bottom at 93 units and
+is exactly 1 µV high at the six whose trip − 50 mV lies within 50 nV below
+the next microvolt (`full_fs_m40_108` 0.76 nV, `full_bcs_m40_108` 14.33 nV,
+`full_res_bcs_m40_120` 22.61 nV, `full_wcs_125_120` 22.67 nV,
+`full_bcs_125_108` 27.32 nV, `full_wcs_125_108` 46.05 nV). It was a
+measurement gap in the deck, as the issue stated, not a circuit effect.
+
+**The change** (`sim/reset-path/run.py`). The crossing is measured once more
+for the floor alone, offset from the nominal falling trip (`v(vdd) - 0.9`),
+so the same seven digits resolve 5 nV instead of 50: at 0.9274 V the offset
+is 0.0274 and its rounding error is below 5 nV. The floor takes a 10 nV
+guard off the level first (`FAULT_FLOOR_GUARD_V`), so the bottom is never
+above trip − 50 mV: the microvolt floor of the level, or the microvolt
+below it when the level sits within 10 nV above a microvolt boundary. The scoring
+tolerance is unchanged. Replaying the 99 recorded trips through the new
+rule reproduces the recorded bottom at the other 93 units, so only the six
+change; the re-run includes `full_ff_125_132` as a check (its recorded
+bottom is 1 µV below the microvolt floor by the same rounding, and the new
+rule keeps it). The comparison benches (`compare.py`) write the old floor again
+(`legacy=True` on the deck and bench generators), because their archived
+decks are verified against the generator that wrote them.
+
+**The re-run** ([record](../sim/reset-path/records/2026-12-28-fault-floor.md),
+`klt-sim-9c043bf2c4cf`, 7 of 7 decks passed in 1755 s). Every bottom is now
+below trip − 50 mV by 0.95 to 1.01 µV, and every trip − 50 mV fault
+asserts within the deadline and holds. Rows 2 and 3, 4a, the 0.60 V fault
+and both cold ramps are within at all seven, with the same margins as
+before (dip pin margin +0.287 to +0.294 V); the 0.4 V step is within at
+`bcs_m40_108` and `bcs_125_108` and outside at the other five, as on the
+earlier records, and 4d is unchanged.
+
+| Unit | Falling trip (V) | Bottom, old → new (V) | New bottom below trip − 50 mV | Assertion from overdrive entry (µs) | Min pin (V) | Within 4b |
+|---|---:|---|---:|---:|---:|---|
+| `full_bcs_125_108` | 0.9257799726786 | 0.875780 → 0.875779 | 972.68 nV | 1.454 | 0.00009 | yes |
+| `full_bcs_m40_108` | 0.9010779856675 | 0.851078 → 0.851077 | 985.67 nV | 1.227 | 0.00007 | yes |
+| `full_ff_125_132` | 0.9273950106692 | 0.877394 → 0.877394 | 1010.67 nV | 1.965 | 0.00009 | yes |
+| `full_fs_m40_108` | 0.9021769992423 | 0.852177 → 0.852176 | 999.24 nV | 1.469 | 0.00007 | yes |
+| `full_res_bcs_m40_120` | 0.9009259773925 | 0.850926 → 0.850925 | 977.39 nV | 1.258 | 0.00007 | yes |
+| `full_wcs_125_108` | 0.9066409539531 | 0.856641 → 0.856640 | 953.95 nV | 1.963 | 0.00011 | yes |
+| `full_wcs_125_120` | 0.9066419773273 | 0.856642 → 0.856641 | 977.33 nV | 2.096 | 0.00011 | yes |
+
+Over the 99 `full` units, `python3 sim/reset-path/grid.py` now counts 4b
+at trip − 50 mV as 99 within, 0 outside, 0 unscored; the smallest margin
+is unchanged at 0.709 µs (`full_res_wcs_125_132`). The counts of every
+other row are those of the third increment above.
+
+**The 0.4 V step: a second stage whose pull-down is off when asserted.**
+With `CSN` on the bias gate, the stage at a 0.4 V rail is a PMOS at 0.38 V
+of gate drive against an NMOS at 0.25 to 0.30 V, both below threshold at
+the cold slow corners, and `cmp_b` stays near 0.1 V. Three candidates
+([record](../sim/reset-path/records/2026-12-28-second-stage.md),
+`candidates/csn_oa_ianb20.spice`, `csn_oa_w1_ianb20.spice`,
+`nmos_stage_ianb20.spice`) remove that contest by gating the pull-down from
+the pair output, so it is off whenever the pair reads asserted:
+
+- `csn_oa_ianb20`: `CSN`'s gate moves from `nb` to `oa`; the buffer NMOS
+  `IANB` is 20 µm so `cmp` can sink `RF`'s current at a 0.4 V rail.
+- `csn_oa_w1_ianb20`: the same with `CSN` at 1 µm (its released-state
+  current is not measured here).
+- `nmos_stage_ianb20`: `CSP`/`CSN` replaced by a PMOS copy of `P1` mirrored
+  from `na` over an NMOS copy of `NR` gated by `oa`.
+
+At all eight points `cmp_b` now reaches the rail and `cmp` falls within
+0.5 to 1 µs, and the three candidates agree within 0.05 µs. Times run from
+overdrive entry to `RST_N ≤ 0.20 V`; **bold** marks a step within 3 µs and
+held to the recovery (the export in parentheses).
+
+| Point | 0.40 V | 0.45 V | 0.50 V | 0.55 V | Lowest tested step within 3 µs and held |
+|---|---:|---:|---:|---:|---:|
+| `bcs`, −40 °C, 1.08 V | **2.085** (2.231) | **1.840** | **1.671** | **1.552** | 0.40 V (0.40 V) |
+| `tt`, 27 °C, 1.20 V | **2.670** (2.916) | **2.400** | **2.204** | **2.057** | 0.40 V (0.40 V) |
+| `tt`, −40 °C, 1.20 V | **2.991** (3.540) | **2.520** | **2.214** | **2.000** | 0.40 V (0.45 V) |
+| `ss`, 27 °C, 1.20 V | **2.927** (4.156) | **2.525** | **2.253** | **2.057** | 0.40 V (0.45 V) |
+| `res_wcs`, 27 °C, 1.20 V | 3.156 (3.412) | **2.843** | **2.616** | **2.445** | 0.45 V (0.45 V) |
+| `fs`, −40 °C, 1.20 V | 3.271 (29.112) | **2.689** | **2.336** | **2.096** | 0.45 V (0.45 V) |
+| `ss`, −40 °C, 1.20 V | 3.870 (30.284) | **2.956** | **2.469** | **2.150** | 0.45 V (0.50 V) |
+| `wcs`, −40 °C, 1.20 V | 4.465 (36.140) | 3.450 | **2.897** | **2.530** | 0.50 V (0.55 V) |
+
+The times are `csn_oa_w1_ianb20`'s; the other two are within 0.05 µs of them.
+The 29 to 36 µs misses become 3.3 to 4.5 µs, and the lowest tested supply
+within the deadline drops one 50 mV step at `tt` and `ss`, −40 °C and at
+`wcs`, −40 °C. The dip and the 0.60 V fault are intact at all eight points
+for all three: `flt` stays at 0.320 to 0.497 V in the dip (pin margin
++0.287 to +0.294 V; the export: 0.327 to 0.495 V and the same margins)
+and the fault asserts with the pin at 0.000 V.
+
+**What still bounds the step.** The trace at `wcs`, −40 °C with
+`csn_oa_w1_ianb20`: `cmp_b` 0.364 V and `cmp` 0.004 V at 0.5 µs, then
+`flt` 0.708, 0.520, 0.241, 0.088, 0.015 V at 0.5, 1, 2, 3.125, 5 µs, and
+`rst_i` leaves ground only between 0.088 and 0.015 V of `flt`. At a 0.4 V
+rail and −40 °C the output inverter's PMOS carries tens of nA at most, so
+`rst_i` rises only when `flt` is within a few tens of millivolts of
+ground, and the filter node must discharge through `RF` from 0.81 V to
+there: 2.4 time constants, 1.63 µs each at the `wcs` resistor and
+capacitor skews. Widening `IBP` to 36 µm was slower at every point (4.1
+µs at `tt`, 27 °C; 36 to 37 µs at `ss` and `wcs`, −40 °C, where the
+0.60 V fault is lost at `wcs`) and narrowing it to 6 and 4 µs slower by
+0.1 to 0.8 µs
+([records](../sim/reset-path/records/2026-12-28-second-stage-ibp36.md),
+[`…-ibp-narrow`](../sim/reset-path/records/2026-12-28-second-stage-ibp-narrow.md)).
+The step is bound after the comparator now: by the `RF` discharge to the
+output inverter's low-rail switching level. Closing it at the cold slow
+corners needs either a faster discharge path that is off during a 1 µs
+dip or an output stage that switches at a higher `flt` on a 0.4 V rail;
+neither is designed here.
+
+**Status of the candidate.** None of the three is the export. Changing the
+second stage moves the comparator's decision from the pair's balance
+(`oa = na`) to the level at which its pull-down carries the mirrored pair
+current, a shift of a few millivolts in the trips that rows 2 and 3 must
+be re-verified for over the whole grid, together with rows 4a to 4c, the
+`nocap` controls and the supply current. The fleet was over-subscribed
+through this increment (every launch waited on `--wait-for-capacity`, one
+seven-unit rerun was reclaimed by Spot after 124 s), so that campaign was
+not started; `csn_oa_w1_ianb20` is the candidate to carry into it.
 
 ## Output at 0.4 V
 

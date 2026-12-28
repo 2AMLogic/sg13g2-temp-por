@@ -427,11 +427,13 @@ class BenchTests(unittest.TestCase):
         names = grid.records_on(sha)
         self.assertLess(names.index("2026-12-28-switched-coupling"),
                         names.index("2026-12-28-switched-coupling-grid"))
+        self.assertLess(names.index("2026-12-28-switched-coupling-grid"),
+                        names.index("2026-12-28-fault-floor"))
         for name in ("full_bcs_m40_108", "full_fs_m40_108", "full_res_bcs_m40_120"):
-            self.assertEqual(source[name], "2026-12-28-switched-coupling-grid")
+            self.assertEqual(source[name], "2026-12-28-fault-floor")
         units = [(u, latest[u.uid]) for u in run.units() if u.variant == "full"]
         scores = [record.fault_score(v, u.vdd, "4bod") for u, v in units]
-        self.assertEqual((scores.count(True), scores.count(None)), (93, 6))
+        self.assertEqual((scores.count(True), scores.count(None)), (99, 0))
 
     def test_grid_takes_the_later_of_two_distinct_results(self):
         grid, _ = self._probe()
@@ -1564,6 +1566,40 @@ Rsense vsense vdd 100k
                     self.assertEqual(stuck["vrise_lo_pin"], 0)
                     self.assertEqual(stuck["vrise_hi_pin"], 0)
 
+
+    @unittest.skipUnless(shutil.which("ngspice"), "requires ngspice for the control-language regression")
+    def test_fault_bottom_stays_at_or_below_the_overdrive_level(self):
+        # ngspice 47 gives the script a `meas` result at seven significant
+        # digits. Trips whose level sits within that of the next microvolt
+        # (the six unscored units of 2026-12-28) floored above it.
+        vc = 1.2
+        sweep = run.trips_wave(vc).marks["sweep"]
+        window = f"FROM={sweep[0]:.12g} TO={sweep[1]:.12g}"
+        trips = [0.9021769992423, 0.9009259773925, 0.9010779856675, 0.9257799726786,
+                 0.9066409539531, 0.9066419773273, 0.9273950106692, 0.9007809187105,
+                 0.9, 0.900001, 0.899999, 0.9274,
+                 0.9 + 0.05 + 0.85e-6 - 0.5e-9, 0.9 + 0.05 + 0.85e-6 + 0.5e-9]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "floor.spice"
+            for trip in trips:
+                path.write_text("\n".join([
+                    "* fault bottom of one falling trip", run.pwl("vdd", run.trips_wave(vc).points),
+                    "R1 vdd 0 1", "Vb b 0 0", "R2 b 0 1", ".control", "set numdgt=12",
+                    "set measureprec=12", "let fault_bottom = -1",
+                    *run.transient("10u", run.trips_wave(vc).t),
+                    f"let cmp_margin = v(vdd) - {trip:.13g}",
+                    f"meas tran m_vfall FIND v(vdd) WHEN cmp_margin=0 FALL=1 {window}",
+                    f"if m_vfall gt 0", *run.fault_bottom_lines(window),
+                    f"  alter vb = {run.FAULT_BOTTOM}", "end", "op", "let bottom = v(b)",
+                    "let level = const.fault_bottom", "print bottom level", "quit", ".endc", ".end", ""]))
+                result = subprocess.run(["ngspice", "-b", str(path)], cwd=tmp, capture_output=True,
+                                        text=True, timeout=120, check=True)
+                v = record.parse(result.stdout)
+                self.assertAlmostEqual(v["m_vfall"], trip, delta=1e-11)
+                self.assertAlmostEqual(v["level"], trip - run.OVERDRIVE_V, delta=6e-9, msg=trip)
+                self.assertLessEqual(v["bottom"], trip - run.OVERDRIVE_V, trip)
+                self.assertGreaterEqual(v["bottom"], trip - run.OVERDRIVE_V - run.FAULT_QUANTUM_V
+                                        - 2 * run.FAULT_FLOOR_GUARD_V, trip)
 
     @unittest.skipUnless(shutil.which("ngspice"), "requires ngspice for the slow-return regression")
     def test_slow_return_resolves_false_release_and_independent_deadline(self):

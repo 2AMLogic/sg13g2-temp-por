@@ -96,8 +96,10 @@ def control(vc: float) -> list[str]:
     lines = ["set num_threads=1", "set numdgt=12", "set measureprec=12", "let fault_bottom = -1"]
     lines += [f"let const.rec{i} = 0" for i in range(len(run.RECOVERY))]
     lines += [f"pre_osdi {pdk}/osdi/{n}.osdi" for n in run.OSDI]
-    lines += run.trips_script(vc)
-    lines += run.dips_script(vc, True, with_return=False)
+    # The archived comparisons are verified against the generator that wrote
+    # them: their fault bottom predates run.fault_bottom_lines.
+    lines += run.trips_script(vc, legacy=True)
+    lines += run.dips_script(vc, True, with_return=False, legacy=True)
     lines += run.cold_script(vc)
     return lines
 
@@ -378,7 +380,7 @@ def from_campaign(results: dict, streams: dict, campaign_id: str, cand: str = "s
     for u in run.units():
         if u.variant != "full" or u.uid not in passed:
             continue
-        expected = run.deck(u, netlist=candidate)
+        expected = run.deck(u, netlist=candidate, legacy=True)
         deck_sha = hashlib.sha256(expected.encode()).hexdigest()
         marker = next(line[5:] for line in expected.splitlines() if line.startswith("echo reset_path_complete "))
         transcript = transcripts.get(u.uid, "")

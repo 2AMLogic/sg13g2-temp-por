@@ -61,6 +61,7 @@ QUANTITIES = {"t": "assertion time", "high": "half-rail crossing", "again": "sec
               "hold_step": "largest hold step"}
 NAMED = {"vrise_lo": "rising bracket, low end", "vrise_hi": "rising bracket, high end",
          "vrise": "rising midpoint", "m_vfall": "falling decision", "m_vpin": "VDD at pin assertion",
+         "m_vfall_off": "falling decision, offset from 0.9 V",
          "m_idd": "released current", "m_cmp_edges": "comparator transitions",
          "m_pin_edges": "pin transitions", "m_rst_start": "maximum pin in the first 80 ms",
          "m_rst_hi": "pin at the sweep start", "m_tail": "tail node at the sweep start",

@@ -44,7 +44,7 @@ COMMIT_ORDER = (
     "2026-12-26-return-hbt-bcs-wcs",
     "2026-12-27-return-sf-res-bcs-wcs", "2026-12-27-return-tt-ss-ff", "2026-12-27-return-hbt-wcs",
     "2026-12-27-return-fs-res-bcs", "2026-12-27-return-ss-res-wcs-bcs-wcs", "2026-12-27-return-nocap",
-    "2026-12-28-switched-coupling", "2026-12-28-switched-coupling-grid")
+    "2026-12-28-switched-coupling", "2026-12-28-switched-coupling-grid", "2026-12-28-fault-floor")
 
 
 def chronology(name: str) -> tuple[str, int, str]:
