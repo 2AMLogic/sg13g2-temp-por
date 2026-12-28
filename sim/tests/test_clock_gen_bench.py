@@ -629,7 +629,7 @@ class RawTests(unittest.TestCase):
     def _write_raw(path, times, signals):
         names = ("time", *run.SIGNALS)
         rows = zip(times, *(signals[k] for k in run.KEYS))
-        header = (f"Title: fixture\nFlags: real\nNo. Variables: {len(names)}\n"
+        header = (f"Title: * clock_gen {path.stem}\nFlags: real\nNo. Variables: {len(names)}\n"
                   f"No. Points: {len(times)}\nVariables:\n"
                   + "".join(f"\t{i}\t{name}\t{'time' if i == 0 else 'voltage'}\n"
                             for i, name in enumerate(names)))
@@ -646,14 +646,14 @@ class RawTests(unittest.TestCase):
             written = next(ln.split()[1] for ln in (cwd / cmd[-1]).read_text().splitlines()
                            if ln.startswith("write "))
             self._write_raw(cwd / written, t, y)
-            stdout.write(f"n = {len(t)}\ntlast = {unit.stop}\n"
+            stdout.write(f"Circuit: * clock_gen {unit.uid}\n\nn = {len(t)}\ntlast = {unit.stop}\n"
                          "m_idd = -1.04e-6\nm_ild = 5.0e-8\n")
             return 0
         return call
 
     @staticmethod
     def _aborted(cmd, cwd=None, stdout=None, stderr=None):
-        stdout.write("n = 1.0e+03\ntlast = 0.00017\n")
+        stdout.write(f"Circuit: * clock_gen {Path(cmd[-1]).stem}\n\nn = 1.0e+03\ntlast = 0.00017\n")
         stderr.write('doAnalyses: TRAN: Timestep too small at node "xdut.ro2"\n'
                      'tran simulation(s) aborted\n')
         return 1
@@ -678,7 +678,10 @@ class RawTests(unittest.TestCase):
             first = run.attempt_dirs(out)[unit.uid]
             r = run.collect_all(out)[unit.uid]
             self.assertTrue(r["pass"], r["problems"])
-            self.assertTrue(r["within_limits"], r["misses"])
+            # nothing seen, but most of the window is coarser than the tick
+            self.assertEqual(r["misses"], [])
+            self.assertFalse(r["timing"]["steady"]["window_resolved"])
+            self.assertIsNone(r["within_limits"])
             self.assertAlmostEqual(r["timing"]["steady"]["worst_overlap_s"], 0.0)
             self.assertEqual(r["timing"]["steady"]["n_resolved"], r["timing"]["steady"]["n"])
             self.assertEqual(r["startup"]["bad_periods"], 0)
@@ -772,7 +775,7 @@ class RawTests(unittest.TestCase):
                      fine=unit.tick_s if fine else None, fine_from=unit.stop - run.TIMING_S,
                      supply=unit.supply)
         self._write_raw(artifacts / f"{unit.uid}.raw", t, y)
-        (artifacts / "stdout.bin").write_text(f"n = {len(t)}\ntlast = {unit.stop}\nm_idd = -1.04e-6\nm_ild = 5.0e-8\n")
+        (artifacts / "stdout.bin").write_text(f"Circuit: * clock_gen {unit.uid}\n\nn = {len(t)}\ntlast = {unit.stop}\nm_idd = -1.04e-6\nm_ild = 5.0e-8\n")
         (artifacts / "stderr.bin").write_text("")
         return {"id": unit.uid, "status": "pass", "exit_code": 0, "timed_out": False, "duration_s": 12.5,
                 "engine_version": "47", "deck": f"{unit.uid}.spice", "deck_sha256": run.sha256_of(out / "decks" / f"{unit.uid}.spice"),
@@ -789,7 +792,7 @@ class RawTests(unittest.TestCase):
             artifacts.mkdir(parents=True)
             (artifacts / f"{bad.uid}.spice").write_text(run.deck(bad, f"{bad.uid}.raw"))
             self._sent(out, bad)
-            (artifacts / "stdout.bin").write_text("n = 1.0e+03\ntlast = 0.00017\n")
+            (artifacts / "stdout.bin").write_text(f"Circuit: * clock_gen {bad.uid}\n\nn = 1.0e+03\ntlast = 0.00017\n")
             (artifacts / "stderr.bin").write_text("doAnalyses: TRAN: Timestep too small at node xdut.ro2\ntran simulation(s) aborted\n")
             report = {"backend": "batch", "units": [good, {**good, "id": bad.uid, "status": "error", "exit_code": 1,
                                                            "deck": f"{bad.uid}.spice",
@@ -805,7 +808,7 @@ class RawTests(unittest.TestCase):
             self.assertEqual(results[unit.uid]["job_id"], "klt-sim-test")
             self.assertEqual(results[unit.uid]["pdk_version"], "0.3.0")
             self.assertEqual(results[unit.uid]["ngspice_version"], "47")
-            self.assertTrue(results[unit.uid]["within_limits"])
+            self.assertIsNone(results[unit.uid]["within_limits"])
             self.assertFalse(results[bad.uid]["completed"])
             self.assertIn("Timestep too small", results[bad.uid]["solver_message"])
             directory = run.attempt_dirs(out)[unit.uid]
@@ -953,7 +956,9 @@ class EvidenceTests(unittest.TestCase):
             partial = self._check(unit, t, y)
         self.assertEqual(partial["timing"]["steady"]["missing_transitions"], ["p2 -> p3"])
         self.assertFalse(partial["pass"])
-        self.assertIsNone(partial["within_limits"])
+        # the whole window's samples still show the late handover
+        self.assertFalse(partial["within_limits"])
+        self.assertEqual([m["what"] for m in partial["misses"]], ["dead_time"])
         full = self._check(unit, t, y)
         self.assertTrue(full["pass"], full["problems"])
         self.assertFalse(full["within_limits"])
@@ -962,6 +967,40 @@ class EvidenceTests(unittest.TestCase):
         worst = max(timing["list"], key=lambda h: h["dead_s"])
         self.assertEqual((worst["outgoing"], worst["incoming"]), ("p2", "p3"))
         self.assertAlmostEqual(worst["dead_s"], 40e-9, delta=1e-12)
+
+
+    def test_dead_time_outside_the_fine_stretch_is_a_miss_at_both_steps(self):
+        for step in ("max", "half"):
+            with self.subTest(step=step):
+                unit = run.Unit("brownout", step)
+                t, y = self._trace(unit)
+                for name in run.PHASES:
+                    y[name] = array("d", (0.0 if 527.021e-6 <= x < 527.501e-6 else v
+                                          for x, v in zip(t, y[name])))
+                v = self._check(unit, t, y)
+                timing = v["timing"]["recovered"]
+                self.assertEqual(timing["worst_dead_s"], 0.0)          # the fine stretch alone
+                self.assertAlmostEqual(timing["observed_dead_s"], 0.48e-6, delta=2 * unit.tmax)
+                self.assertFalse(v["within_limits"])
+                miss, = v["misses"]
+                self.assertEqual((miss["what"], miss["window"]), ("dead_time", "recovered"))
+
+    def test_limits_are_shown_only_by_a_window_sampled_at_the_tick(self):
+        unit = run.Unit("fast10us", "max")
+        with mock.patch.object(run, "HOLD_S", run.TIMING_S):
+            t, y = self._trace(unit)
+            v = self._check(unit, t, y)
+        self.assertTrue(v["pass"], v["problems"])
+        self.assertTrue(v["timing"]["steady"]["window_resolved"])
+        self.assertTrue(v["within_limits"])
+
+    def test_a_stationary_mid_rail_control_is_stopped(self):
+        unit = run.CONTROL
+        t, y = self._trace(unit)
+        still = {n: (s if n == "vdd" else array("d", [0.6]) * len(t)) for n, s in y.items()}
+        v = self._check(unit, t, still)
+        self.assertEqual(v["control"], "expected", v["control_reason"])
+        self.assertIn("stationary at 0.600", v["control_reason"])
 
 
 class ProvenanceTests(unittest.TestCase):
@@ -1046,6 +1085,40 @@ class ProvenanceTests(unittest.TestCase):
                 record.write_record(out, "partial")
             self.assertIn("INCOMPLETE FLEET CAMPAIGN. Requested but not in the fleet report: `fast10us_half`",
                           (out / "records" / "partial.md").read_text())
+
+    def test_a_transcript_of_another_unit_fails_only_its_own_unit(self):
+        first, second = run.Unit("fast10us", "max"), run.Unit("fast10us", "half")
+        for name, edit, said in (
+                ("crossed", lambda other: other, "the transcript is of"),
+                ("renamed", lambda other: other.replace(second.uid, first.uid), "point count"),
+                ("unnamed", lambda other: other.split("\n\n", 1)[1], "does not name its circuit")):
+            with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
+                out = Path(tmp)
+                entries = [RawTests()._fleet_run(out, u) for u in (first, second)]
+                other = (out / "artifacts" / second.uid / "stdout.bin").read_text()
+                (out / "artifacts" / first.uid / "stdout.bin").write_text(edit(other))
+                (out / "report.json").write_text(json.dumps({"backend": "batch", "units": entries}))
+                results = run.collect(out)
+                crossed = results[first.uid]
+                self.assertFalse(crossed["completed"])
+                self.assertFalse(crossed["pass"])
+                self.assertIn(said, " ".join(crossed["problems"]))
+                self.assertNotIn("iclk_a", crossed)
+                self.assertNotIn("m_idd", crossed)
+                self.assertTrue(results[second.uid]["pass"], results[second.uid]["problems"])
+
+    def test_reported_artifact_digests_are_checked(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            self._campaign(out)
+            entry = json.loads((out / "report.json").read_text())["units"][0]
+            for field, value in (("stdout_sha256", "0" * 64),
+                                 ("output_sha256", {f"{self.unit.uid}.raw": "0" * 64})):
+                with self.subTest(field):
+                    (out / "report.json").write_text(json.dumps({"units": [{**entry, field: value}]}))
+                    r = run.collect(out)[self.unit.uid]
+                    self.assertFalse(r["completed"])
+                    self.assertIn("does not match the fleet report's digest", " ".join(r["problems"]))
 
     def test_collect_keeps_intact_peer_when_first_log_is_missing(self):
         with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()):

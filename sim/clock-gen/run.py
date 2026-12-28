@@ -96,6 +96,7 @@ PHASE_TRANSITIONS = tuple(zip(PHASES, PHASES[1:] + PHASES[:1]))
 # phases high for longer than OVERLAP_MAX_S and no phase high for no longer
 # than DEAD_MAX_S around a handover.
 V_MID = 0.60
+STILL_V = 10e-3        # a control clock moving no more than this peak to peak is stopped
 OVERLAP_MAX_S = 1e-9
 DEAD_MAX_S = 5e-9
 # Convergence tolerances between the maximum step and half of it.
@@ -111,6 +112,7 @@ FAMILY_LIBS = {"mos_lv": "cornerMOSlv.lib", "mos_hv": "cornerMOShv.lib",
 OSDI = ("psp103", "psp103_nqs", "r3_cmc")
 SIGNALS = ("v(xdut.osc)", "v(chop)", "v(p1)", "v(p2)", "v(p3)", "v(vdd)")
 KEYS = ("osc", "chop", "p1", "p2", "p3", "vdd")
+PRINT_REL_TOL = 1e-5  # ngspice prints scalars to about seven figures
 TIME_EPS_S = 1e-15   # allow rounding at window endpoints and in timestep differences
 # The negative control: the ring's first stage made like the other four.
 ASYMMETRIC = "XR1N ro2 ro1 vss vss sg13_lv_nmos w=0.18u l=12u ng=1 m=1"
@@ -676,6 +678,9 @@ def control_outcome(t, y, u: Unit, counting: dict) -> tuple[str, str]:
         values = y[name][span]
         if max(values) <= V_LO or min(values) >= V_HI:
             return "expected", f"{name} stayed at one logic level throughout the steady window"
+        if max(values) - min(values) <= STILL_V:
+            return "expected", (f"{name} stayed stationary at {min(values):.3f} to {max(values):.3f} V "
+                                "throughout the steady window")
     phase_samples = zip(*(y[name][span] for name in PHASES))
     if all(max(levels) <= V_LO or sum(v >= V_HI for v in levels) >= 2 for levels in phase_samples):
         return "expected", "every steady-window sample has all phases low or at least two high"
@@ -787,15 +792,49 @@ def _level_at(t, sig, when: float) -> float:
     return sig[k - 1] if b == a else sig[k - 1] + (sig[k] - sig[k - 1]) * (when - a) / (b - a)
 
 
+def window_timing(t, y, window: tuple[float, float], tick_s: float) -> dict:
+    """What the samples of a whole steady window show about the handover limits.
+
+    `observed_overlap_s` and `observed_dead_s` are the longest stretches of
+    consecutive samples with two or more, or no, phases above V_MID: lower
+    bounds whatever the sample spacing. Only a window sampled no further
+    apart than `tick_s` throughout (`window_resolved`) can show the limits
+    met; elsewhere a shorter violation can hide between samples.
+    """
+    lo, hi = window
+    first, end = bisect_left(t, lo), bisect_right(t, hi)
+    # every sample interval that reaches into the window
+    after, last = bisect_right(t, lo + TIME_EPS_S), bisect_left(t, hi - TIME_EPS_S)
+    gap = max((t[i] - t[i - 1] for i in range(max(after, 1), min(last + 1, len(t)))), default=None)
+    covered = len(t) > 1 and t[0] <= lo + TIME_EPS_S and t[-1] >= hi - TIME_EPS_S
+    out = {"window_max_gap_s": gap,
+           "window_resolved": bool(covered and gap is not None and gap <= tick_s + TIME_EPS_S),
+           "observed_overlap_s": 0.0, "observed_overlap_at_s": None,
+           "observed_dead_s": 0.0, "observed_dead_at_s": None}
+    p1, p2, p3 = (y[name] for name in PHASES)
+    state = since = None
+    for i in range(first, end):
+        high = (p1[i] >= V_MID) + (p2[i] >= V_MID) + (p3[i] >= V_MID)
+        now = "dead" if high == 0 else "overlap" if high > 1 else None
+        if now != state:
+            state, since = now, t[i]
+        if now and t[i] - since > out[f"observed_{now}_s"]:
+            out[f"observed_{now}_s"], out[f"observed_{now}_at_s"] = t[i] - since, since
+    return out
+
+
 def timing_misses(timing: dict) -> list[dict]:
-    """Handover results outside the declared limits."""
+    """Handover results outside the declared limits: the resolved handovers'
+    worst values, and anything longer the whole window's samples show."""
     misses = []
-    if timing["worst_overlap_s"] is not None and timing["worst_overlap_s"] > OVERLAP_MAX_S:
-        misses.append({"what": "overlap", "value_s": timing["worst_overlap_s"],
-                       "limit_s": OVERLAP_MAX_S, "at_s": timing["overlap_rise_s"]})
-    if timing["worst_dead_s"] is not None and timing["worst_dead_s"] > DEAD_MAX_S:
-        misses.append({"what": "dead_time", "value_s": timing["worst_dead_s"],
-                       "limit_s": DEAD_MAX_S, "at_s": timing["worst_rise_s"]})
+    for what, limit, worst, at in (("overlap", OVERLAP_MAX_S, "worst_overlap_s", "overlap_rise_s"),
+                                   ("dead_time", DEAD_MAX_S, "worst_dead_s", "worst_rise_s")):
+        kind = what.split("_")[0]
+        seen = [(timing.get(worst), timing.get(at)),
+                (timing.get(f"observed_{kind}_s"), timing.get(f"observed_{kind}_at_s"))]
+        value, when = max(((v, w) for v, w in seen if v is not None), key=lambda x: x[0], default=(None, None))
+        if value is not None and value > limit:
+            misses.append({"what": what, "value_s": value, "limit_s": limit, "at_s": when})
     return misses
 
 
@@ -868,6 +907,7 @@ def check_result(result: dict, raw_path: Path) -> dict:
                 n_problems += verdict["windows"][name]["n_problems"]
                 span = result.get("timing_span_s") or TIMING_S
                 verdict["timing"][name] = handovers(t, y, w, u.tick_s, since=w[1] - span)
+                verdict["timing"][name].update(window_timing(t, y, w, u.tick_s))
                 problems.extend(verdict["timing"][name]["problems"])
                 n_problems += len(verdict["timing"][name]["problems"])
                 misses.extend({**m, "window": name} for m in timing_misses(verdict["timing"][name]))
@@ -909,8 +949,10 @@ def check_result(result: dict, raw_path: Path) -> dict:
                                "limit_a": CURRENT_BUDGET_A})
     return {**verdict, "uid": u.uid, "pass": not n_problems, "problems": problems[:30],
             "n_problems": n_problems, "misses": misses,
-            # None: nothing missed, but the unit did not pass, so the limits are not shown met.
-            "within_limits": False if misses else (True if not n_problems else None),
+            # None: nothing missed, but the limits are not shown met (the unit did not pass,
+            # or part of a steady window is sampled too coarsely to resolve a handover).
+            "within_limits": False if misses else (True if not n_problems and verdict["timing"] and all(
+                h["window_resolved"] for h in verdict["timing"].values()) else None),
             "points": result.get("points"), "wall_s": result.get("wall_s"),
             "tlast_s": result.get("tlast"), "stop_s": u.stop}
 
@@ -986,6 +1028,38 @@ def run_inputs(u: Unit, netlist: str) -> dict:
             "supply": [list(point) for point in u.supply]}
 
 
+def identity_problems(uid: str, stdout: str, raw_path: Path) -> list[str]:
+    """Why the transcript and the raw file are not evidence about one run of `uid`.
+
+    ngspice prints the deck's title line as `Circuit:` and writes it into the
+    raw header. The printed point count and last time must also be those of
+    the raw file, to the precision ngspice prints them with.
+    """
+    title = f"* clock_gen {uid}"
+    problems = []
+    named = {m.strip() for m in re.findall(r"^Circuit:(.*)$", stdout, re.M)}
+    points, tlast = printed(stdout, "n"), printed(stdout, "tlast")
+    if named - {title}:
+        problems.append(f"the transcript is of {', '.join(sorted(named - {title}))}, not {title}")
+    elif not named and (points is not None or tlast is not None or parse_measurements(stdout)):
+        problems.append("the transcript does not name its circuit")
+    if not raw_path.is_file():
+        return problems
+    try:
+        _, values, nvar = read_raw(raw_path)
+        head = raw_path.read_bytes().partition(b"\nBinary:\n")[0].decode()
+        found = re.search(r"^Title:(.*)$", head, re.M)
+        count_, last = len(values) // nvar, values[-nvar]
+    except (OSError, ValueError, IndexError):
+        return problems          # grading reports the unreadable waveform
+    if not found or found[1].strip() != title:
+        problems.append(f"the raw file is titled {found[1].strip() if found else None!r}, not {title!r}")
+    for name, said, got in (("point count", points, count_), ("last time", tlast, last)):
+        if said is not None and not math.isclose(said, got, rel_tol=PRINT_REL_TOL):
+            problems.append(f"the transcript's {name} {said:.7g} is not the raw file's {got:.7g}")
+    return problems
+
+
 def base_result(u: Unit, deck_path: Path, stdout: str, stderr: str, exit: int,
                 wall: float | None, raw_path: Path | None = None,
                 sources: dict | None = None) -> dict:
@@ -996,8 +1070,11 @@ def base_result(u: Unit, deck_path: Path, stdout: str, stderr: str, exit: int,
     """
     if sources is None:
         sources = run_inputs(u, netlist_text(u))
-    points, tlast = printed(stdout, "n"), printed(stdout, "tlast")
     raw_path = raw_path or deck_path.parent / f"{u.uid}.raw"
+    mismatched = identity_problems(u.uid, stdout, raw_path)
+    # a contradicted transcript supplies no number about this unit
+    transcript = "" if mismatched else stdout
+    points, tlast = printed(transcript, "n"), printed(transcript, "tlast")
     if (points is None or tlast is None) and raw_path.is_file():
         # A signaled simulator may have written the raw file before flushing
         # its stdout. Recover only measurements the waveform actually contains.
@@ -1008,7 +1085,7 @@ def base_result(u: Unit, deck_path: Path, stdout: str, stderr: str, exit: int,
         else:
             points = len(values) // nvar
             tlast = values[-nvar]
-    problems = []
+    problems = list(mismatched)
     if tlast is None or not math.isfinite(tlast) or tlast < u.stop - 1e-9:
         problems.append(f"did not reach the stop time {u.stop:.6g} s: last point {tlast}")
     if exit:
@@ -1032,7 +1109,7 @@ def base_result(u: Unit, deck_path: Path, stdout: str, stderr: str, exit: int,
         "windows_s": sources.get("windows_s"), "ramp_s": u.ramp,
         "supply": sources.get("supply"), "dip_s": list(u.dip) if u.dip else None,
         "exit": exit, "wall_s": wall, "points": points, "tlast": tlast,
-        **parse_measurements(stdout),
+        **parse_measurements(transcript),
         "solver_message": solver_message(stderr) if problems else None,
         "completed": not problems, "problems": problems,
     }
@@ -1144,6 +1221,8 @@ def stage_fleet_unit(out: Path, directory: Path, u: Unit, entry: dict, sent: dic
     for stream in ("stdout", "stderr"):
         try:
             path = artifact_path(artifacts, entry.get(stream), f"{stream}.bin")
+            if entry.get(f"{stream}_sha256") not in (None, sha256_of(path)):
+                raise ValueError(f"{u.uid}/{stream}.bin does not match the fleet report's digest")
             logs[stream] = path.read_text(errors="replace")
         except (OSError, RuntimeError, ValueError) as exc:
             problems.append(str(exc))
@@ -1174,6 +1253,9 @@ def stage_fleet_unit(out: Path, directory: Path, u: Unit, entry: dict, sent: dic
             if not isinstance(outputs, list) or len(outputs) != 1:
                 raise ValueError(f"expected one raw output for {u.uid}")
             raw = artifact_path(artifacts, outputs[0], raw_name)
+            reported = (entry.get("output_sha256") or {}).get(raw_name)
+            if reported not in (None, sha256_of(raw)):
+                raise ValueError(f"{u.uid}/{raw_name} does not match the fleet report's digest")
             # Pin the verified input for later regrades, even if klt replaces its path.
             try:
                 os.link(raw, directory / raw_name)
@@ -1316,7 +1398,9 @@ def regrade(out: Path) -> int:
             continue
         print(uid, "PASS" if v["pass"] else "FAIL", v["n_problems"], "problems",
               "MISSES " + ", ".join(m["what"] for m in v["misses"]) if v["misses"]
-              else "" if v["within_limits"] else "LIMITS NOT ASSESSED")
+              else "" if v["within_limits"]
+              else "NO MISS SEEN; TIMING LIMITS NOT SHOWN outside the tick" if v["pass"]
+              else "LIMITS NOT ASSESSED")
         if not v["pass"]:
             print(r.get("solver_message") or "; ".join(v["problems"]))
             passed = False

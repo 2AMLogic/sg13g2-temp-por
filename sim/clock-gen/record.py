@@ -125,14 +125,19 @@ def markdown(results: dict, record_id: str, unreturned: list[str] = ()) -> str:
     complete = [u for u in units if results[u.uid].get("completed")]
     within = [u for u in units if results[u.uid].get("pass") and results[u.uid].get("within_limits")]
     unassessed = [u for u in passed if "within_limits" not in results[u.uid]]
+    unshown = [u for u in passed if "within_limits" in results[u.uid] and results[u.uid]["within_limits"] is None]
     if len(units) == len(run.UNITS):
         head = (f"**{'PASS' if len(passed) == len(run.UNITS) else 'FAIL'}: {len(passed)} of "
                 f"{len(run.UNITS)} units reach their stop time and count by two; "
                 f"{len(within)} of those stay inside the declared limits"
+                + (f"; {len(unshown)} show no miss but their timing limits are not shown over the whole window"
+                   if unshown else "")
                 + (f"; the limits were not assessed for {len(unassessed)}" if unassessed else "") + ".**")
     else:
         head = (f"**PARTIAL RECORD: {len(units)} of {len(run.UNITS)} units have results; "
-                f"{len(passed)} passes, {len(within)} within limits.**")
+                f"{len(passed)} passes, {len(within)} within limits"
+                + (f", {len(unshown)} with timing limits not shown over the whole window" if unshown else "")
+                + ".**")
     if unreturned:
         head = ("**FAIL: INCOMPLETE FLEET CAMPAIGN. Requested but not in the fleet report: "
                 + ", ".join(f"`{uid}`" for uid in unreturned)
@@ -197,7 +202,11 @@ def markdown(results: dict, record_id: str, unreturned: list[str] = ()) -> str:
         f"{run.TIMING_TICK_S['half'] * 1e9:g} ns at `half`). New decks apply an isolated PULSE "
         f"over the last {run.TIMING_S * 1e6:g} us of every steady window. The worst values are over "
         "the handovers in that stretch only (the `handovers` column), not the whole window. A window "
-        "must resolve p1 -> p2, p2 -> p3 and p3 -> p1, with exactly one phase high at each endpoint.",
+        "must resolve p1 -> p2, p2 -> p3 and p3 -> p1, with exactly one phase high at each endpoint. "
+        "Over the whole window, the longest run of consecutive samples with no phase, or two or more, "
+        "above VDD/2 is a lower bound on dead time or overlap, and one over its limit is a miss. "
+        "The limits are shown met only if the whole window is sampled at the tick; otherwise a unit "
+        "with no miss is not counted as within limits.",
         f"- Steps: the maximum step is {run.STEPS['max'] * 1e9:g} ns at `max` and "
         f"{run.STEPS['half'] * 1e9:g} ns at `half` on the fast ramp and the brownout, and "
         f"{run.SLOW_STEPS['max'] * 1e9:g} ns and {run.SLOW_STEPS['half'] * 1e9:g} ns on the slow ramp.",
@@ -256,15 +265,18 @@ def markdown(results: dict, record_id: str, unreturned: list[str] = ()) -> str:
 
     lines += ["### Handover timing", "",
               "| unit | window | handovers | resolved | worst overlap (ns) | worst dead time (ns) | "
-              "max sample gap at a handover (ns) | transitions without a resolved measurement |",
-              "|---|---|---|---|---|---|---|---|"]
+              "max sample gap at a handover (ns) | transitions without a resolved measurement | "
+              "seen over the whole window: overlap / dead time (ns, lower bounds) | whole window at the tick |",
+              "|---|---|---|---|---|---|---|---|---|---|"]
     for u in units:
         r = results[u.uid]
         for name, h in (r.get("timing") or {}).items():
             lines.append(f"| `{u.uid}` | {name} | {h['n']} | {h['n_resolved']} | "
                          f"{_f(h['worst_overlap_s'], 1e9)} | {_f(h['worst_dead_s'], 1e9)} | "
                          f"{_f(h['max_gap_s'], 1e9, fmt='{:.3f}')} | "
-                         f"{', '.join(h.get('missing_transitions', ['not recorded'])) or 'none'} |")
+                         f"{', '.join(h.get('missing_transitions', ['not recorded'])) or 'none'} | "
+                         f"{_f(h.get('observed_overlap_s'), 1e9)} / {_f(h.get('observed_dead_s'), 1e9)} | "
+                         f"{ {None: '-', True: 'yes', False: 'no'}[h.get('window_resolved')]} |")
     lines.append("")
 
     lines += ["### Maximum step against half", "",

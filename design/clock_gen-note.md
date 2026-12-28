@@ -54,10 +54,10 @@ labelled, no wires), so the netlist is one device per line in a fixed order.
 
 ## Start-up
 
-The ring's only DC solution is every node at the one input that equals its
-own output, which is unstable once the stage gain exceeds 1.238
-(`1 / cos(pi / 5)`), and the ramp itself lifts the ring through it; the
-first-stage asymmetry decides which way it leaves. On the 10 us ramp the first
+The ring has a DC operating point (with the unequal first stage its five node
+voltages need not be equal). For identical stages that point is unstable once
+the stage gain exceeds 1.238 (`1 / cos(pi / 5)`); the asymmetric ring's
+stability has not been analysed (see below). On the 10 us ramp the first
 full oscillator period ends about 1 us after the rail is reached. The
 divider latches are dynamic, so they hold no state to start from: `chop`
 toggles from its first clock and the counter leaves its all-zero state on
@@ -144,6 +144,10 @@ reach their stop time, and both miss the current budget.
   they turn off, or the output drivers' rise lags their fall. These samples
   leave the third transition unassessed. Subsequent decks sample the last
   20 us and the grader requires all three transitions in each steady window.
+  It also reports, as a miss, any longer violation the samples of the rest
+  of a window show, and counts a window as inside the limits only if all of
+  it is sampled at the tick. The current decks tick only the last 20 us, so
+  a unit with no miss is reported as not shown within the timing limits.
 - **100 ms ramp (`slow100ms`).** At a 100 ns maximum step the transient
   aborts at 42.49 ms (`xdut.ro2`), at 50 ns at 50.80 ms (`xdut.oscb`),
   `Timestep too small` both times, past the region where the 200 ns runs
