@@ -272,6 +272,10 @@ class BenchTests(unittest.TestCase):
         for t in run.TEMPS:
             row = next(ln for ln in md.splitlines() if ln.startswith(f"| {t} |"))
             self.assertNotIn("n/a", row)
+        # -40 C half ran on another cshunt: its shifts use the matched control
+        self.assertIn("control2/full_fast10us_tt_m40_120", streams)
+        self.assertIn("| -0.10†/0.21 |", md)
+        self.assertIn("| 0.02†/-0.03 |", md)
 
     def test_sweep_record_holds_the_nominal_trim_and_names_unfinished_units(self):
         half, nominal, twice = run.SWEEP_CHOPS
@@ -317,6 +321,38 @@ class BenchTests(unittest.TestCase):
         self.assertIn("so all three columns describe one run.", text)
         self.assertIn("| 100 kHz | 10 | 30 | 1000 | 120 | 1200 |", text)
         self.assertIn("| 400 kHz | 2.5 | 7.5 | 250 | 30 | 300 |", text)
+
+    def test_shift_of_a_unit_on_another_solver_setting_uses_a_matched_control(self):
+        half = run.SWEEP_CHOPS[0]
+
+        def stream(u, ptat, ctat):
+            end = run.stop_time(u.wave, u.vdd)
+            return (f"m_ptat  =  {ptat:.10e} from=  1.0e-03 to=  {end:.10e}\n"
+                    f"m_ctat  =  {ctat:.10e} from=  1.0e-03 to=  {end:.10e}\n").encode()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            for u in run.sweep_units():
+                retried = (u.chop_s, u.temp) == (half, -40)
+                ptat = 0.6 * (u.temp + 273.15) / 300.15
+                _place(out / "retry2" if retried else out, u,
+                       stream(u, ptat * (1.02 if retried else 1.0), 0.72))
+            values, _ = record.collect(out, run.sweep_units())
+            (ref, attempt), = record.needed_controls(values)
+            self.assertEqual((ref.chop_s, ref.temp, attempt), (run.CHOP_S, -40, 2))
+            unmatched = record.sweep_markdown(out, values, "t")
+            # the control moves too: only the rest of the 2 % is frequency
+            _place(out / "control2", ref,
+                   stream(ref, 0.6 * 233.15 / 300.15 * 1.01, 0.721))
+            matched = record.sweep_markdown(out, values, "t")
+
+        row = next(ln for ln in unmatched.splitlines() if ln.startswith("| -40 |"))
+        self.assertIn("| n/a†/0.00 |", row)
+        self.assertIn("no shift is stated", unmatched)
+        row = next(ln for ln in matched.splitlines() if ln.startswith("| -40 |"))
+        self.assertIn("| 2.33†/0.00 |", row)
+        self.assertIn("| -1.00†/0.00 |", row)
+        self.assertIn(f"matched control, the 200 kHz unit rerun on `{run.SOLVERS[2]}`", matched)
 
     def test_sweep_record_falls_back_to_the_baseline_trim_and_names_a_timeout(self):
         twice = run.SWEEP_CHOPS[2]

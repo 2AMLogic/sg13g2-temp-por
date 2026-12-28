@@ -7,7 +7,7 @@
     python3 sim/temp-core/run.py retry OUT          # rerun aborted units here
     python3 sim/temp-core/run.py record OUT ID      # append records/ID*
     python3 sim/temp-core/run.py sweep OUT          # batch job: half/nominal/twice chop
-    python3 sim/temp-core/run.py sweep-retry OUT    # rerun aborted sweep units here
+    python3 sim/temp-core/run.py sweep-retry OUT    # rerun aborted units and matched controls here
     python3 sim/temp-core/run.py sweep-record OUT ID  # append records/ID* (sweep)
 
 Every unit is one transient from a discharged rail (`uic`; no `.ic`,
@@ -338,6 +338,21 @@ def retry(out: Path, campaign: list[Unit] | None = None) -> int:
     return 0
 
 
+def sweep_controls(out: Path) -> int:
+    """Run, here, the matched nominal-clock controls: a unit that finished only
+    on another solver setting (other shunt capacitance, say) is compared with
+    the nominal-clock unit of its temperature rerun on that same setting, under
+    ``out``/control<attempt>."""
+    from record import collect, completed, find_stdout, needed_controls
+
+    values, _ = collect(out, sweep_units())
+    for u, attempt in needed_controls(values):
+        directory = out / f"control{attempt}"
+        if not completed(find_stdout(directory, u).decode("utf-8", errors="replace"), u):
+            submit(directory, "", "local", attempt, {u.uid}, [u])
+    return 0
+
+
 def main(argv: list[str]) -> int:
     if argv[:1] == ["generate"]:
         BENCH.mkdir(exist_ok=True)
@@ -357,7 +372,8 @@ def main(argv: list[str]) -> int:
     if argv[:1] == ["sweep"] and len(argv) == 2:
         return submit(Path(argv[1]).resolve(), "", campaign=sweep_units())
     if argv[:1] == ["sweep-retry"] and len(argv) == 2:
-        return retry(Path(argv[1]).resolve(), sweep_units())
+        out = Path(argv[1]).resolve()
+        return retry(out, sweep_units()) or sweep_controls(out)
     if argv[:1] == ["sweep-record"] and len(argv) == 3:
         from record import write_sweep_record
         write_sweep_record(Path(argv[1]).resolve(), argv[2])

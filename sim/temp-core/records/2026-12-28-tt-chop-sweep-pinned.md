@@ -36,10 +36,15 @@
   itl4=100`) aborted at 1.96 ms of the 2.01 ms stop time; the third
   (`rshunt=1e12 cshunt=1e-14 itl4=100 method=gear`) finished in 30 s. Its row
   is therefore from that third setting; the other eight rows are from the
-  first (the count per setting is listed below). A different `cshunt` could
-  in principle move the mean; nothing here suggests it does, since that
-  unit's -40 C shift (-0.09 K) lies between the 27 C and 125 C shifts of the
-  two 100 kHz units that ran on the first setting.
+  first (the count per setting is listed below).
+- **The -40 C half-frequency shifts are taken against a matched control.**
+  The third setting puts 10 fF on every node where the first puts 1 fF, and
+  that capacitance alone moves the 200 kHz unit at -40 C (PTAT 0.468186 V at
+  1 fF, 0.468209 V at 10 fF). The 200 kHz, -40 C unit was therefore rerun on
+  the third setting (`control2/chopsweep`, run on the dispatch host), and
+  both -40 C half-frequency shifts are the difference of the two 10 fF runs
+  (marked in the table). The voltages in the table are as measured; the
+  nominal column, the trim and every other shift use the first setting.
 - The nominal-clock rerun reproduces `2026-12-25-tt-local` (same netlist
   sha256) to every printed digit: PTAT and CTAT differ by 0.0000 mV at all
   three temperatures, fleet against dispatch host. The trim therefore comes
@@ -50,7 +55,7 @@ Schematic level, `fast10us` ramp (0.12 V/us, 2 ms hold), `tt`, 1.20 V. **Junctio
 
 - DUT netlist: `design/ptat_ctat_core.spice`, sha256 `0f9621e996aa9d3c383f77f1b9fae0cc4c117ac9607192eec49f00206f76d59c`
 - Temperatures [-40, 27, 125] C; nominal is rerun in the same job as half and twice, so all three columns describe one run.
-- `klt sim` deck-list runs and backend: chopsweep: `batch`; retry1/chopsweep: `local-parallel`; retry2/chopsweep: `local-parallel`
+- `klt sim` deck-list runs and backend: chopsweep: `batch`; control2/chopsweep: `local-parallel`; retry1/chopsweep: `local-parallel`; retry2/chopsweep: `local-parallel`
 - Solver options, tried in order until the transient finishes; units finished per setting: `rshunt=1e12 cshunt=1e-15 itl4=100 method=gear`: 8; `rshunt=1e12 cshunt=1e-15 itl4=100`: 0; `rshunt=1e12 cshunt=1e-14 itl4=100 method=gear`: 1; `rshunt=1e12 cshunt=1e-15 itl4=500 method=gear reltol=1e-4`: 0; `rshunt=1e11 cshunt=2e-15 itl4=100 method=gear`: 0.
 
 | clock | chop frequency | chop period (us) | cancellation sequence (us) | step cap (ns) | averaging window (us) | settling observed for (us) |
@@ -67,9 +72,11 @@ Ideal, rail-referenced clocks; the three DEM rotation phases scale with the chop
 
 | T (C) | PTAT half / nominal / twice (V) | E half / nominal / twice (K) | E shift half / twice (K) | CTAT half / nominal / twice (V) | CTAT shift half / twice (mV) |
 |---|---|---|---|---|---|
-| -40 | 0.4680/0.4682/0.4686 | -0.25/-0.16/0.05 | -0.09/0.21 | 0.8251/0.8251/0.8250 | 0.04/-0.03 |
+| -40 | 0.4680/0.4682/0.4686 | -0.25/-0.16/0.05 | -0.10†/0.21 | 0.8251/0.8251/0.8250 | 0.02†/-0.03 |
 | 27 | 0.6029/0.6032/0.6037 | -0.12/0.00/0.28 | -0.12/0.28 | 0.7196/0.7196/0.7196 | 0.01/0.00 |
 | 125 | 0.8007/0.8007/0.8007 | 0.29/0.28/0.28 | 0.01/-0.00 | 0.5607/0.5607/0.5607 | 0.01/-0.01 |
+
+† -40 C, half: the 100 kHz unit ran on `rshunt=1e12 cshunt=1e-14 itl4=100 method=gear`, the nominal column on `rshunt=1e12 cshunt=1e-15 itl4=100 method=gear`. Both shifts are taken against a matched control, the 200 kHz unit rerun on `rshunt=1e12 cshunt=1e-14 itl4=100 method=gear`, which gives PTAT `0.468209 V` and CTAT `0.825092 V`.
 
 Nominal rerun against `2026-12-25-tt-local` (its record states this netlist sha256):
 
