@@ -139,10 +139,11 @@ tools/ carries repo-level checks that CI runs on every push and pull request —
 The clock-gen bench saves the whole transient as an ngspice binary raw
 file and grades the steady windows in Python. It bounds the sample spacing
 and interpolates state transitions at the two hysteresis thresholds. The
-last 10 us of every steady window carries a breakpoint every 0.5 ns (0.25 ns
+last 20 us of every steady window carries a breakpoint every 0.5 ns (0.25 ns
 at the half step) by an isolated PULSE tick that touches neither the DUT
 nor its supply, which is what resolves the handover overlap and dead time
-at VDD/2.
+at VDD/2. The grader requires a resolved measurement of p1 → p2, p2 → p3,
+and p3 → p1 in each steady window.
 
 `python3 sim/clock-gen/run.py submit OUT [REGEX]` writes the decks and runs
 them through `klt sim` (`--wait-for-capacity 600`; `--local` for the local

@@ -134,13 +134,16 @@ reach their stop time, and both miss the current budget.
   for the loaded generator (-0.95 %), **over the 1.0 uA budget by 109 and
   99 nA: a miss**.
 - **Handover timing at VDD/2** (0.5 ns and 0.25 ns ticks over the last
-  10 us, samples 0.25 and 0.11 ns apart at the handovers): no overlap at
-  all, and a **dead time of 3.98 ns at 20 ns against 3.62 ns at 10 ns**.
+  10 us, samples 0.25 and 0.11 ns apart at the handovers): each run sampled
+  two handovers. Across those observations the worst overlap was zero
+  and the **worst dead time was 3.98 ns at 20 ns against 3.62 ns at 10 ns**.
   That is inside the first cut's 5 ns candidate but the two steps disagree
   by 0.36 ns, more than the declared 0.2 ns tolerance: the dead time is
   real, its second digit is not resolved. The new phase rises only after
   the old one is below VDD/2: the slave latches turn on more slowly than
-  they turn off, or the output drivers' rise lags their fall.
+  they turn off, or the output drivers' rise lags their fall. These samples
+  leave the third transition unassessed. Subsequent decks sample the last
+  20 us and the grader requires all three transitions in each steady window.
 - **100 ms ramp (`slow100ms`).** At a 100 ns maximum step the transient
   aborts at 42.49 ms (`xdut.ro2`), at 50 ns at 50.80 ms (`xdut.oscb`),
   `Timestep too small` both times, past the region where the 200 ns runs

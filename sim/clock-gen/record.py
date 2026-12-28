@@ -82,14 +82,40 @@ def control_text(r: dict) -> str:
     if not r.get("completed"):
         return (f"**Inconclusive:** it did not finish ({r.get('solver_message')}). A simulator abort "
                 "shows neither a stopped nor an illegal state.")
+    if r.get("control_reason"):
+        return f"**{outcome.capitalize()} response:** {r['control_reason']}."
     if outcome == "expected":
-        return ("**Expected response:** no chop period in any steady window counts (clocks stopped "
-                "or in an illegal state).")
+        return "The earlier grader found no counting period. The cause was not recorded."
     if outcome == "unexpected":
         start = r.get("first_valid") or {}
         return ("**Unexpected response:** chop periods count with the startup path removed"
                 + (f", from {_s(start.get('t_valid_s'))}" if start.get("pass") else "") + ".")
     return "**Inconclusive:** the waveform does not cover the run, or this result has no control grade."
+
+
+def replay_commands(results: dict) -> list[str]:
+    """Recreate the selected units with their recorded solver and execution method."""
+    runner = "python3 sim/clock-gen/run.py"
+    root = "sim/clock-gen/_build/replay"
+    commands, submissions = [], {}
+    for u in run.ALL_UNITS:
+        if u.uid not in results:
+            continue
+        r = results[u.uid]
+        solver, backend = r.get("solver"), r.get("backend")
+        if not solver:
+            commands.append(f"# {u.uid}: solver unavailable; use the archived deck.")
+        elif backend is None and u.variant == "full":
+            commands.append(f"CLOCK_GEN_SOLVER={shlex.quote(solver)} {runner} local {root} {u.wave} {u.step}")
+        elif backend in ("batch", "local", "local-parallel"):
+            submissions.setdefault((backend, solver, r.get("job_id")), []).append(u.uid)
+        else:
+            commands.append(f"# {u.uid}: use the archived deck for this execution method.")
+    for n, ((backend, solver, _), ids) in enumerate(submissions.items(), start=1):
+        selection = shlex.quote("^(" + "|".join(ids) + ")$")
+        local = "" if backend == "batch" else " --local"
+        commands.append(f"CLOCK_GEN_SOLVER={shlex.quote(solver)} {runner} submit {root}-{n} {selection}{local}")
+    return commands
 
 
 def markdown(results: dict, record_id: str, unreturned: list[str] = ()) -> str:
@@ -164,15 +190,13 @@ def markdown(results: dict, record_id: str, unreturned: list[str] = ()) -> str:
         f"from the first cut's candidates: overlap <= {run.OVERLAP_MAX_S * 1e9:g} ns and dead time "
         f"<= {run.DEAD_MAX_S * 1e9:g} ns. A handover counts as resolved only if no two of its samples "
         f"are further apart than the unit's tick ({run.TIMING_TICK_S['max'] * 1e9:g} ns at `max`, "
-        f"{run.TIMING_TICK_S['half'] * 1e9:g} ns at `half`), which an isolated PULSE source enforces "
+        f"{run.TIMING_TICK_S['half'] * 1e9:g} ns at `half`). New decks apply an isolated PULSE "
         f"over the last {run.TIMING_S * 1e6:g} us of every steady window. The worst values are over "
         "the handovers in that stretch only (the `handovers` column), not the whole window. A window "
-        "with no handover measured, or a handover interval without exactly one phase high at both "
-        "of its ends, fails the unit.",
+        "must resolve p1 -> p2, p2 -> p3 and p3 -> p1, with exactly one phase high at each endpoint.",
         f"- Steps: the maximum step is {run.STEPS['max'] * 1e9:g} ns at `max` and "
         f"{run.STEPS['half'] * 1e9:g} ns at `half` on the fast ramp and the brownout, and "
-        f"{run.SLOW_STEPS['max'] * 1e9:g} ns and {run.SLOW_STEPS['half'] * 1e9:g} ns on the slow ramp; "
-        "nothing else differs between the two steps of a waveform.",
+        f"{run.SLOW_STEPS['max'] * 1e9:g} ns and {run.SLOW_STEPS['half'] * 1e9:g} ns on the slow ramp.",
         f"- Convergence tolerances between `max` and `half`: |df|/f <= {run.FREQ_TOL * 100:g} %, "
         f"|dI|/I <= {run.CURRENT_TOL * 100:g} % and |d overlap|, |d dead time| <= {run.TIMING_TOL_S * 1e9:g} ns.",
         f"- Solver settings from the archived decks: {solver_text(results)}.",
@@ -182,14 +206,16 @@ def markdown(results: dict, record_id: str, unreturned: list[str] = ()) -> str:
         f"within {run.RAIL_V * 1e3:g} mV.",
         "",
         "## Run inputs", "",
-        "| unit | backend | job | instance | ngspice | IHP-Open-PDK | max step (ns) | tick (ns) |",
-        "|---|---|---|---|---|---|---|---|"]
-    for u in units:
+        "| unit | backend | job | instance | ngspice | IHP-Open-PDK | max step (ns) | tick (ns) | fine interval (us) |",
+        "|---|---|---|---|---|---|---|---|---|"]
+    for u in run.ALL_UNITS:
+        if u.uid not in results:
+            continue
         r = results[u.uid]
         lines.append(f"| `{u.uid}` | {r.get('backend') or 'local'} | {r.get('job_id') or '-'} | "
                      f"{r.get('instance_type') or '-'} | {r.get('ngspice_version', 'unknown')} | "
                      f"{r.get('pdk_version', 'unknown')} | {_f(r.get('tmax_s'), 1e9, fmt='{:g}')} | "
-                     f"{_f(r.get('tick_s'), 1e9, fmt='{:g}')} |")
+                     f"{_f(r.get('tick_s'), 1e9, fmt='{:g}')} | {_f(r.get('timing_span_s'), 1e6)} |")
     lines += ["", "| unit | generator netlist SHA-256 | core netlist SHA-256 | deck SHA-256 |",
               "|---|---|---|---|",
               *[f"| `{u.uid}` | `{results[u.uid].get('netlist_sha256') or 'unknown'}` | "
@@ -226,14 +252,15 @@ def markdown(results: dict, record_id: str, unreturned: list[str] = ()) -> str:
 
     lines += ["### Handover timing", "",
               "| unit | window | handovers | resolved | worst overlap (ns) | worst dead time (ns) | "
-              "max sample gap at a handover (ns) |",
-              "|---|---|---|---|---|---|---|"]
+              "max sample gap at a handover (ns) | transitions without a resolved measurement |",
+              "|---|---|---|---|---|---|---|---|"]
     for u in units:
         r = results[u.uid]
         for name, h in (r.get("timing") or {}).items():
             lines.append(f"| `{u.uid}` | {name} | {h['n']} | {h['n_resolved']} | "
                          f"{_f(h['worst_overlap_s'], 1e9)} | {_f(h['worst_dead_s'], 1e9)} | "
-                         f"{_f(h['max_gap_s'], 1e9, fmt='{:.3f}')} |")
+                         f"{_f(h['max_gap_s'], 1e9, fmt='{:.3f}')} | "
+                         f"{', '.join(h.get('missing_transitions', ['not recorded'])) or 'none'} |")
     lines.append("")
 
     lines += ["### Maximum step against half", "",
@@ -248,17 +275,21 @@ def markdown(results: dict, record_id: str, unreturned: list[str] = ()) -> str:
             continue
         windows = list(run.Unit(w, "max").windows)
         c = run.convergence(a, b, windows)
+        decision = {None: "-", True: "yes", False: "no"}[c["within"]]
+        if c["conditions"]:
+            decision = "unassessed (" + ", ".join(c["conditions"]) + ")"
         for name in windows:
             ta, tb = (a.get("timing") or {}).get(name) or {}, (b.get("timing") or {}).get(name) or {}
             lines.append(f"| `{w}` | {name} | {_f(a.get('f_osc_hz'), 1e-3, fmt='{:.2f}')} | {_f(b.get('f_osc_hz'), 1e-3, fmt='{:.2f}')} | "
                          f"{_f(c['f_rel'], 100, '%', '{:+.2f}')} | {_f(a.get('iclk_a'), 1e6)} | {_f(b.get('iclk_a'), 1e6)} | "
                          f"{_f(c['i_rel'], 100, '%', '{:+.2f}')} | {_f(ta.get('worst_overlap_s'), 1e9)} / {_f(tb.get('worst_overlap_s'), 1e9)} | "
                          f"{_f(ta.get('worst_dead_s'), 1e9)} / {_f(tb.get('worst_dead_s'), 1e9)} | "
-                         f"{'-' if c['within'] is None else 'yes' if c['within'] else 'no'} |")
+                         f"{decision} |")
     lines += ["", "The last column is one decision per wave over every window. `yes` means every "
                "comparison was made and passed; `no` means the two steps disagree by more than a "
                "declared tolerance; `-` means evidence is missing (a unit did not pass, or a window "
-               "lacks a handover time) and none of the comparisons made failed. The frequency and "
+               "lacks timing for all three transitions) and none of the comparisons made failed. "
+               "A pair with different or unknown run conditions is unassessed. The frequency and "
                "current columns are those of the measurement window.", ""]
 
     brown = [u for u in units if u.wave == "brownout"]
@@ -302,15 +333,9 @@ def markdown(results: dict, record_id: str, unreturned: list[str] = ()) -> str:
                "alone at 1.20 V and 27 C. The load's gate charge is included, the load inverters' "
                "own current is not. A comparison, not a spec verdict.", "",
               "## Reproducing", "",
-              "Set `PDK_ROOT` to the installed IHP-Open-PDK root and use a fresh output directory. "
-              "The units ran through `klt sim`:", "", "```sh",
-              "python3 sim/clock-gen/run.py submit sim/clock-gen/_build/replay",
-              "python3 sim/clock-gen/run.py check sim/clock-gen/_build/replay",
-              "```", "",
-              "`--local` after the output directory runs the same decks with the local backend "
-              "instead. Single decks also run alone with "
-              "`python3 sim/clock-gen/run.py local OUT WAVE STEP`. The archived report carries the "
-              "fleet job, its instance type and the worker's PDK stamp.", "",
+              "With the recorded sources, simulator and PDK, set `PDK_ROOT` to the installed root. "
+              "Use fresh output directories to regenerate the recorded attempts.", "", "```sh",
+              *replay_commands(results), "```", "",
               f"The exact input decks and logs are in [`{record_id}/`]({record_id}/). "
               "To replay a deck directly, decompress it into a scratch directory and run "
               "`ngspice -b <deck>` from that directory.", ""]
@@ -338,6 +363,8 @@ def write_record(out: Path, record_id: str) -> None:
             result = result.copy()
             deck = source / f"{uid}.spice"
             if deck.is_file():
+                if result.get("deck_sha256") and run.sha256_of(deck) != result["deck_sha256"]:
+                    raise ValueError(f"{uid}: deck changed since the attempt")
                 result["deck"] = deck.name
                 result["solver"] = run.solver_of(deck)
             results[uid] = result

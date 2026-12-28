@@ -25,11 +25,13 @@ only; PVT sections come from sim/harness/corners.py.
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import json
 import math
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -70,7 +72,7 @@ STEPS = {"max": 20e-9, "half": 10e-9}
 SLOW_STEPS = {"max": 100e-9, "half": 50e-9}
 # Handover timing: the last TIMING_S of every steady window is sampled at
 # most TIMING_TICK_S apart by an isolated tick source (see tick_lines).
-TIMING_S = 10e-6
+TIMING_S = 20e-6  # at nominal frequency this includes all three phase changes
 # ngspice restarts with a small step at every breakpoint and doubles it, so
 # the samples come 0.03 to 0.5 ns apart at `max` (measured on the fleet).
 TIMING_TICK_S = {"max": 0.5e-9, "half": 0.25e-9}
@@ -86,6 +88,7 @@ OSC_RISES_PER_CHOP = 2
 PHASE_EDGES_PER_CHOP = 2
 PHASE_ORDER = {(1, 0, 0): 0, (0, 1, 0): 1, (0, 0, 1): 2}
 PHASES = ("p1", "p2", "p3")
+PHASE_TRANSITIONS = tuple(zip(PHASES, PHASES[1:] + PHASES[:1]))
 # Handover limits, adopted from the first cut's candidates: at VDD/2, no two
 # phases high for longer than OVERLAP_MAX_S and no phase high for no longer
 # than DEAD_MAX_S around a handover.
@@ -635,21 +638,32 @@ def first_valid_crossing(t, y, u: Unit, t_from: float, t_until: float, covered_f
             "sequence": [], "pass": False, "problems": problems}
 
 
-def control_outcome(t, y, u: Unit) -> str:
-    """The negative control's own grade, from a completed run: `expected` if
-    no chop period in any steady window counts (clocks stopped or in an
-    illegal state), `unexpected` if one does, `inconclusive` if the waveform
-    does not cover the run. An aborted run is `inconclusive` too."""
-    if coverage(t, y, u, 0.0, u.stop):
-        return "inconclusive"
-    counts = any(g["ok"] and not g["order_problem"]
-                 for window in u.windows.values() for g in period_grades(t, y, *window))
-    return "unexpected" if counts else "expected"
+def control_outcome(t, y, u: Unit, counting: dict) -> tuple[str, str]:
+    """Look for sustained stopped clocks or illegal levels in the control window."""
+    problems = coverage(t, y, u, 0.0, u.stop)
+    if problems:
+        return "inconclusive", problems[0]
+    lo, hi = u.window
+    # Include both bracketing samples so a constant state covers the endpoints.
+    span = slice(max(0, bisect_right(t, lo) - 1), bisect_left(t, hi) + 1)
+    for name in ("osc", "chop"):
+        values = y[name][span]
+        if max(values) <= V_LO or min(values) >= V_HI:
+            return "expected", f"{name} stayed at one logic level throughout the steady window"
+    phase_samples = zip(*(y[name][span] for name in PHASES))
+    if all(max(levels) <= V_LO or sum(v >= V_HI for v in levels) >= 2 for levels in phase_samples):
+        return "expected", "every steady-window sample has all phases low or at least two high"
+    if counting["pass"]:
+        return "unexpected", "chop periods count with the startup path removed"
+    if counting["f_osc_hz"] and counting["f_chop_hz"]:
+        return "unexpected", "both clocks run with counting or timing errors: " + counting["problems"][0]
+    return "inconclusive", "the trace establishes neither a stopped clock nor a sustained illegal state"
 
 
 def handovers(t, y, window: tuple[float, float], tick_s: float, since: float | None = None) -> dict:
     """Overlap and dead time at every handover of a steady window.
 
+    Each of p1 -> p2, p2 -> p3 and p3 -> p1 must be resolved at least once.
     A handover is the interval from GUARD_S before a chop rising crossing to
     HANDOVER_S after it. Each phase's crossings of V_MID are interpolated
     between samples; overlap is the time two or more phases are above V_MID
@@ -675,7 +689,9 @@ def handovers(t, y, window: tuple[float, float], tick_s: float, since: float | N
         left, right = a - GUARD_S, a + HANDOVER_S
         if left < lo or right > hi or (since is not None and left < since):
             continue
-        high = sum(1 for name in PHASES if _level_at(t, y[name], left) >= V_MID)
+        before = [name for name in PHASES if _level_at(t, y[name], left) >= V_MID]
+        after = [name for name in PHASES if _level_at(t, y[name], right) >= V_MID]
+        high = len(before)
         if high == 0:
             out["n_no_predecessor"] += 1
             out["problems"].append(f"chop rise at {a:.6g} s has no phase above {V_MID:g} V before it, "
@@ -686,7 +702,6 @@ def handovers(t, y, window: tuple[float, float], tick_s: float, since: float | N
             events += [(x, 1) for x in rises[bisect_right(rises, left):bisect_left(rises, right)]]
             events += [(x, -1) for x in falls[bisect_right(falls, left):bisect_left(falls, right)]]
         events.sort()
-        start_high = high
         cursor, overlap, dead, peak = left, 0.0, 0.0, high
         for when, change in events:
             if high >= 2:
@@ -699,16 +714,21 @@ def handovers(t, y, window: tuple[float, float], tick_s: float, since: float | N
             overlap += right - cursor
         elif high == 0:
             dead += right - cursor
-        for end, count_high in (("start", start_high), ("end", high)):
+        outgoing = before[0] if len(before) == 1 else None
+        incoming = after[0] if len(after) == 1 else None
+        for end, count_high in (("start", len(before)), ("end", len(after))):
             if count_high != 1:
                 out["problems"].append(f"handover at {a:.6g} s has {count_high} phases above {V_MID:g} V "
                                        f"at the {end} of its interval")
+        if outgoing and incoming and (outgoing, incoming) not in PHASE_TRANSITIONS:
+            out["problems"].append(f"handover at {a:.6g} s goes from {outgoing} to {incoming}")
         out["n"] += 1
         i0, i1 = bisect_right(t, left), bisect_left(t, right)
         gap = max((t[i] - t[i - 1] for i in range(max(i0, 1), i1 + 1)), default=0.0)
         resolved = gap <= tick_s + TIME_EPS_S
         out["max_gap_s"] = max(out["max_gap_s"] or 0.0, gap)
         out["list"].append({"rise_s": a, "overlap_s": overlap, "dead_s": dead,
+                            "outgoing": outgoing, "incoming": incoming,
                             "phases_high_max": peak, "max_gap_s": gap, "resolved": resolved})
         if not resolved:
             out["problems"].append(f"handover at {a:.6g} s is sampled {gap * 1e9:.3f} ns apart, "
@@ -719,9 +739,14 @@ def handovers(t, y, window: tuple[float, float], tick_s: float, since: float | N
             out.update(worst_overlap_s=overlap, overlap_rise_s=a)
         if out["worst_dead_s"] is None or dead > out["worst_dead_s"]:
             out.update(worst_dead_s=dead, worst_rise_s=a)
+    measured = {(h["outgoing"], h["incoming"]) for h in out["list"] if h["resolved"]}
+    out["missing_transitions"] = [f"{src} -> {dst}" for src, dst in PHASE_TRANSITIONS
+                                  if (src, dst) not in measured]
     if not out["n"]:
         out["problems"].append(f"no handover measured between {lo if since is None else max(lo, since):.6g} "
                                f"and {hi:.6g} s")
+    elif out["missing_transitions"]:
+        out["problems"].append("no resolved handover for " + ", ".join(out["missing_transitions"]))
     return out
 
 
@@ -755,8 +780,25 @@ def convergence(a: dict, b: dict, windows) -> dict:
     made (frequency, current, and overlap and dead time in each of `windows`)
     and passed, and None when evidence is missing.
     """
-    out = {"f_rel": None, "i_rel": None, "timing": {}, "within": None}
-    if not (a.get("pass") and b.get("pass") and a.get("f_osc_hz") and a.get("iclk_a")):
+    out = {"f_rel": None, "i_rel": None, "timing": {}, "within": None, "conditions": []}
+    for field in ("solver", "netlist_sha256", "core_netlist_sha256", "load_sha256",
+                  "ngspice_version", "pdk_version", "corner", "temperature_c", "supply", "windows_s",
+                  "timing_span_s"):
+        values = a.get(field), b.get(field)
+        if any(v in (None, "", "unknown") for v in values):
+            out["conditions"].append(f"{field} unavailable")
+        elif values[0] != values[1]:
+            out["conditions"].append(f"{field} differs")
+    for field in ("pdk_install_sha256", "cpu_model", "backend"):
+        if a.get(field) != b.get(field):
+            out["conditions"].append(f"{field} differs")
+    for field in ("tmax_s", "tick_s"):
+        if not (a.get(field) and b.get(field) and a[field] == 2 * b[field]):
+            out["conditions"].append(f"{field} lacks a max/half pair")
+    if out["conditions"] or not (a.get("pass") and b.get("pass")):
+        return out
+    if not (a.get("f_osc_hz") and a.get("iclk_a")) or any(
+            b.get(key) is None for key in ("f_osc_hz", "iclk_a")):
         return out
     out["f_rel"] = (b["f_osc_hz"] - a["f_osc_hz"]) / a["f_osc_hz"]
     out["i_rel"] = (b["iclk_a"] - a["iclk_a"]) / a["iclk_a"]
@@ -767,7 +809,7 @@ def convergence(a: dict, b: dict, windows) -> dict:
         tb = (b.get("timing") or {}).get(window) or {}
         deltas = out["timing"][window] = {}
         for key, delta in (("worst_overlap_s", "overlap_delta_s"), ("worst_dead_s", "dead_delta_s")):
-            if ta.get(key) is None or tb.get(key) is None:
+            if any(t.get(key) is None or t.get("missing_transitions") != [] for t in (ta, tb)):
                 deltas[delta] = None
                 missing = True
             else:
@@ -798,7 +840,8 @@ def check_result(result: dict, raw_path: Path) -> dict:
                 verdict["windows"][name] = count(t, y, w, u.window_step)
                 problems.extend(verdict["windows"][name]["problems"])
                 n_problems += verdict["windows"][name]["n_problems"]
-                verdict["timing"][name] = handovers(t, y, w, u.tick_s, since=w[1] - TIMING_S)
+                span = result.get("timing_span_s") or TIMING_S
+                verdict["timing"][name] = handovers(t, y, w, u.tick_s, since=w[1] - span)
                 problems.extend(verdict["timing"][name]["problems"])
                 n_problems += len(verdict["timing"][name]["problems"])
                 misses.extend({**m, "window": name} for m in timing_misses(verdict["timing"][name]))
@@ -808,7 +851,8 @@ def check_result(result: dict, raw_path: Path) -> dict:
         else:
             until = u.stop if u.dip is None else u.dip[0]
             if u.variant == "nostartup":
-                verdict["control"] = control_outcome(t, y, u)
+                verdict["control"], verdict["control_reason"] = control_outcome(
+                    t, y, u, verdict["windows"]["steady"])
             verdict["startup"] = first_valid_crossing(t, y, u, u.ramp, until, 0.0)
             verdict["first_valid"] = first_valid_crossing(t, y, u, 0.0, until, 0.0)
             if u.dip is not None:
@@ -901,9 +945,15 @@ def sha256_of(path: Path) -> str | None:
     return hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else None
 
 
-def source_identities(netlist: str) -> dict[str, str]:
+def run_inputs(u: Unit, netlist: str) -> dict:
+    """Freeze the source identities and run conditions when generating a deck."""
     return {"netlist_sha256": hashlib.sha256(netlist.encode()).hexdigest(),
-            "core_netlist_sha256": hashlib.sha256(CORE_NETLIST.read_bytes()).hexdigest()}
+            "core_netlist_sha256": hashlib.sha256(CORE_NETLIST.read_bytes()).hexdigest(),
+            "load_sha256": hashlib.sha256("\n".join(load_lines()).encode()).hexdigest(),
+            "temperature_c": TEMP, "corner": CORNER, "timing_span_s": TIMING_S,
+            "tmax_s": u.tmax, "tick_s": u.tick_s,
+            "windows_s": {k: list(v) for k, v in u.windows.items()},
+            "supply": [list(point) for point in u.supply]}
 
 
 def base_result(u: Unit, deck_path: Path, stdout: str, stderr: str, exit: int,
@@ -911,11 +961,11 @@ def base_result(u: Unit, deck_path: Path, stdout: str, stderr: str, exit: int,
                 sources: dict | None = None) -> dict:
     """What a run's files say about it, before its waveform is graded.
 
-    `sources` holds the netlist identities saved when the deck was written;
+    `sources` holds the source identities and conditions saved with the deck;
     without it (a run here and now) they are read from the checkout.
     """
     if sources is None:
-        sources = source_identities(netlist_text(u))
+        sources = run_inputs(u, netlist_text(u))
     points, tlast = printed(stdout, "n"), printed(stdout, "tlast")
     raw_path = raw_path or deck_path.parent / f"{u.uid}.raw"
     if (points is None or tlast is None) and raw_path.is_file():
@@ -943,11 +993,14 @@ def base_result(u: Unit, deck_path: Path, stdout: str, stderr: str, exit: int,
         "deck_sha256": sha256_of(deck_path),
         "netlist_sha256": sources.get("netlist_sha256"),
         "core_netlist_sha256": sources.get("core_netlist_sha256"),
-        "solver": solver_of(deck_path) if deck_path.is_file() else None, "tmax_s": u.tmax, "tick_s": u.tick_s,
-        "window_step_s": u.window_step, "ngspice_version": ngspice_version(),
-        "pdk_version": pdk_version(), "stop_s": u.stop, "window_s": list(u.window),
-        "windows_s": {k: list(v) for k, v in u.windows.items()}, "ramp_s": u.ramp,
-        "supply": [list(p) for p in u.supply], "dip_s": list(u.dip) if u.dip else None,
+        "load_sha256": sources.get("load_sha256"),
+        "temperature_c": sources.get("temperature_c"), "corner": sources.get("corner"),
+        "solver": solver_of(deck_path) if deck_path.is_file() else None,
+        "tmax_s": sources.get("tmax_s"), "tick_s": sources.get("tick_s"),
+        "timing_span_s": sources.get("timing_span_s"),
+        "window_step_s": u.window_step, "stop_s": u.stop, "window_s": list(u.window),
+        "windows_s": sources.get("windows_s"), "ramp_s": u.ramp,
+        "supply": sources.get("supply"), "dip_s": list(u.dip) if u.dip else None,
         "exit": exit, "wall_s": wall, "points": points, "tlast": tlast,
         **parse_measurements(stdout),
         "solver_message": solver_message(stderr) if problems else None,
@@ -969,7 +1022,9 @@ def run_local(out: Path, u: Unit) -> dict:
     directory = Path(tempfile.mkdtemp(prefix="attempt-", dir=unit_dir))
     link_latest(unit_dir, directory)
     deck_path = directory / f"{u.uid}.spice"
-    deck_path.write_text(deck(u, f"{u.uid}.raw"))
+    netlist = netlist_text(u)
+    sources = run_inputs(u, netlist)
+    deck_path.write_text(deck(u, f"{u.uid}.raw", text=netlist))
     t0 = time.monotonic()
     with (directory / "stdout.txt").open("w") as so, (directory / "stderr.txt").open("w") as se:
         try:
@@ -979,7 +1034,8 @@ def run_local(out: Path, u: Unit) -> dict:
             code = 127
     wall = time.monotonic() - t0
     result = base_result(u, deck_path, (directory / "stdout.txt").read_text(errors="replace"),
-                         (directory / "stderr.txt").read_text(errors="replace"), code, wall)
+                         (directory / "stderr.txt").read_text(errors="replace"), code, wall, sources=sources)
+    result.update(ngspice_version=ngspice_version(), pdk_version=pdk_version())
     verdict = check_result(result, directory / f"{u.uid}.raw")
     write_json(directory / "verdict.json", verdict)
     write_json(directory / "result.json", result)
@@ -1014,7 +1070,7 @@ def submit(out: Path, pattern: str = "", backend: str = "batch") -> int:
         netlist = netlist_text(u)
         deck_path = out / "decks" / f"{u.uid}.spice"
         deck_path.write_text(deck(u, f"{u.uid}.raw", text=netlist))
-        sources[u.uid] = {"deck_sha256": sha256_of(deck_path), **source_identities(netlist)}
+        sources[u.uid] = {"deck_sha256": sha256_of(deck_path), **run_inputs(u, netlist)}
         entries.append({"id": u.uid, "deck": f"decks/{u.uid}.spice", "outputs": [f"{u.uid}.raw"],
                         "timeout_s": UNIT_TIMEOUT_S})
     write_json(out / "sources.json", sources)
@@ -1032,15 +1088,78 @@ def submit(out: Path, pattern: str = "", backend: str = "batch") -> int:
     return code
 
 
+def artifact_path(directory: Path, reported: str, filename: str, optional: bool = False) -> Path:
+    """Accept klt's basename and unit-prefixed spellings for this exact input."""
+    if reported not in (filename, f"{directory.name}/{filename}"):
+        raise ValueError(f"unexpected artifact path for {filename}")
+    path = (directory / filename).resolve()
+    if path.parent != directory:
+        raise ValueError(f"{filename} resolves outside {directory.name}")
+    if not path.is_file() and not (optional and not path.exists()):
+        raise ValueError(f"missing or unreadable {directory.name}/{filename}")
+    return path
+
+
+def stage_fleet_unit(out: Path, directory: Path, u: Unit, entry: dict, sent: dict):
+    """Keep the unit's readable inputs and diagnose file errors before grading it."""
+    artifacts = out / "artifacts" / u.uid
+    problems, logs = [], {}
+    for stream in ("stdout", "stderr"):
+        try:
+            path = artifact_path(artifacts, entry.get(stream), f"{stream}.bin")
+            logs[stream] = path.read_text(errors="replace")
+        except (OSError, RuntimeError, ValueError) as exc:
+            problems.append(str(exc))
+            logs[stream] = ""
+
+    deck_name = f"{u.uid}.spice"
+    digest = sent.get("deck_sha256")
+    try:
+        submitted = artifact_path(out / "decks", deck_name, deck_name)
+        staged = directory / deck_name
+        shutil.copyfile(submitted, staged)
+        if not digest:
+            problems.append("sources.json has no record of this unit's submitted deck")
+        elif sha256_of(staged) != digest:
+            problems.append("the submitted deck changed since submit")
+        if entry.get("deck_sha256") != digest:
+            problems.append("the fleet report's deck digest is not the submitted deck's")
+        returned = artifact_path(artifacts, entry.get("deck", deck_name), deck_name, optional=True)
+        if returned.exists() and sha256_of(returned) != digest:
+            problems.append("the returned deck is not the submitted deck")
+    except (OSError, RuntimeError, ValueError) as exc:
+        problems.append(str(exc))
+
+    raw_name = f"{u.uid}.raw"
+    outputs = entry.get("outputs")
+    if outputs:
+        try:
+            if not isinstance(outputs, list) or len(outputs) != 1:
+                raise ValueError(f"expected one raw output for {u.uid}")
+            raw = artifact_path(artifacts, outputs[0], raw_name)
+            # Pin the verified input for later regrades, even if klt replaces its path.
+            try:
+                os.link(raw, directory / raw_name)
+            except OSError as exc:
+                if exc.errno != errno.EXDEV:
+                    raise
+                shutil.copyfile(raw, directory / raw_name)
+        except (OSError, RuntimeError, ValueError) as exc:
+            problems.append(str(exc))
+    return logs["stdout"], logs["stderr"], problems
+
+
 def collect(out: Path) -> dict[str, dict]:
     """Grade each unit of a submitted run from the files klt sim brought back."""
+    out = out.resolve()
     report_path = out / "report.json"
     if not report_path.is_file():
         raise SystemExit(f"no {report_path}; run submit first")
     report = json.loads(report_path.read_text())
-    remote = report.get("environment", {}).get("remote") or {}
+    environment = report.get("environment") or {}
+    remote = environment.get("remote") or {}
     worker = remote.get("worker_environment") or {}
-    pdk = ((worker.get("pdk") or {}).get("install") or {}).get("version") or "unknown"
+    pdk = (worker.get("pdk") or {}).get("install") or {}
     sources_path = out / "sources.json"
     sources = json.loads(sources_path.read_text()) if sources_path.is_file() else {}
     results = {}
@@ -1048,57 +1167,34 @@ def collect(out: Path) -> dict[str, dict]:
         u = next((x for x in ALL_UNITS if x.uid == entry["id"]), None)
         if u is None:
             continue
-        artifacts = out / "artifacts"
-        deck_path = out / "decks" / f"{u.uid}.spice"
-        returned = artifacts / entry["id"] / entry.get("deck", f"{u.uid}.spice")
-        sent = sources.get(u.uid) or {}
-        unmatched = []
-        if not sent:
-            unmatched.append("sources.json has no record of this unit's submitted deck")
-        else:
-            if sha256_of(deck_path) != sent["deck_sha256"]:
-                unmatched.append("the submitted deck is missing or changed since the submit")
-            if entry.get("deck_sha256") != sent["deck_sha256"]:
-                unmatched.append("the fleet report's deck digest is not the submitted deck's")
-            if returned.is_file() and sha256_of(returned) != sent["deck_sha256"]:
-                unmatched.append("the returned deck is not the submitted deck")
-        stdout = (artifacts / entry["stdout"]).read_text(errors="replace") if entry.get("stdout") else ""
-        stderr = (artifacts / entry["stderr"]).read_text(errors="replace") if entry.get("stderr") else ""
-        exit = entry.get("exit_code")
-        problems = []
-        if entry.get("timed_out"):
-            stderr += f"\nngspice was killed at the {UNIT_TIMEOUT_S:g} s timeout\n"
-            exit = exit or 124
-        raw = None
-        for name in entry.get("outputs") or []:
-            # klt reports outputs relative to the artifacts directory
-            for candidate in (artifacts / name, artifacts / entry["id"] / Path(name).name):
-                if candidate.is_file():
-                    raw = candidate
-        if raw is None:
-            stderr += "\nngspice wrote no raw file\n"
-        result = base_result(u, deck_path, stdout, stderr, exit, entry.get("duration_s"),
-                             raw_path=raw or out / "no-raw-file", sources=sent)
-        if unmatched:
-            result["completed"] = False
-            result["problems"] = unmatched + result["problems"]
-        result.update(backend=report.get("backend"), job_id=remote.get("job_id"),
-                      instance_type=remote.get("instance_type"), cpu_model=worker.get("cpu_model"),
-                      pdk_version=pdk,
-                      ngspice_version=entry.get("engine_version") or result["ngspice_version"],
-                      runner_klt_version=remote.get("runner_klt_version"),
-                      capacity_wait_s=((remote.get("capacity_wait") or {}).get("waited_s")),
-                      diagnostics=[d.get("code") for d in entry.get("diagnostics", [])])
-        verdict = check_result(result, raw or out / "no-raw-file")
         unit_dir = out / u.uid
         unit_dir.mkdir(parents=True, exist_ok=True)
         directory = Path(tempfile.mkdtemp(prefix="batch-", dir=unit_dir))
+        deck_path = directory / f"{u.uid}.spice"
+        sent = sources.get(u.uid) or {}
+        stdout, stderr, problems = stage_fleet_unit(out, directory, u, entry, sent)
+        exit = entry.get("exit_code")
+        if entry.get("timed_out"):
+            stderr += f"\nngspice was killed at the {UNIT_TIMEOUT_S:g} s timeout\n"
+            exit = exit or 124
+        raw = directory / f"{u.uid}.raw"
+        if not raw.is_file():
+            stderr += "\nngspice wrote no raw file\n"
+        result = base_result(u, deck_path, stdout, stderr, exit, entry.get("duration_s"),
+                             raw_path=raw, sources=sent)
+        if problems:
+            result["completed"] = False
+            result["problems"] = problems + result["problems"]
+        result.update(backend=report.get("backend") or "unknown", job_id=remote.get("job_id"),
+                      instance_type=remote.get("instance_type"), cpu_model=worker.get("cpu_model"),
+                      pdk_version=pdk.get("version") or "unknown", pdk_install_sha256=pdk.get("sha256"),
+                      ngspice_version=entry.get("engine_version") or environment.get("engine_version") or "unknown",
+                      runner_klt_version=remote.get("runner_klt_version"),
+                      capacity_wait_s=((remote.get("capacity_wait") or {}).get("waited_s")),
+                      diagnostics=[d.get("code") for d in entry.get("diagnostics", [])])
+        verdict = check_result(result, raw)
         for name, text in (("stdout.txt", stdout), ("stderr.txt", stderr)):
             (directory / name).write_text(text)
-        if deck_path.is_file():
-            (directory / deck_path.name).write_bytes(deck_path.read_bytes())
-        if raw:
-            (directory / raw.name).symlink_to(raw.resolve())
         write_json(directory / "verdict.json", verdict)
         write_json(directory / "result.json", result)
         link_latest(unit_dir, directory)
@@ -1173,7 +1269,7 @@ def regrade(out: Path) -> int:
         v = check_result(r, raw)
         write_json(directory / "verdict.json", v)
         if "control" in v:
-            print(uid, "CONTROL", v["control"])
+            print(uid, "CONTROL", v["control"], v.get("control_reason", ""))
             if v["control"] != "expected":
                 print(r.get("solver_message") or "; ".join(v["problems"]))
                 passed = False

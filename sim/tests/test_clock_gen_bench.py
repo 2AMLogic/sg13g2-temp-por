@@ -40,6 +40,12 @@ def _square(t, period, first, duty=0.5, lo=0.0, hi=1.2):
     return array("d", (hi if ((x - first) % period) < duty * period else lo for x in t))
 
 
+def conditions(step, wave="fast10us"):
+    u = run.Unit(wave, step)
+    return {**run.run_inputs(u, run.netlist_text(u)), "solver": run.SOLVER,
+            "ngspice_version": "47", "pdk_version": "0.3.0"}
+
+
 def synth(start, stop, dt=20e-9, f_osc=F_OSC, handover=20e-9, skew=0.0, edge=2e-9,
           bad_first=0, fine=None, fine_from=None, supply=None):
     """(time, signals) of a generator from a discharged rail: the ring starts
@@ -305,8 +311,8 @@ class HandoverTests(unittest.TestCase):
     window = (0.0, 15e-6)
 
     def test_overlap_and_dead_time_are_read_at_vdd_over_two(self):
-        t, y = synth(0.0, 15e-6, dt=0.1e-9, skew=-1e-9)
-        h = run.handovers(t, y, self.window, 0.2e-9, since=FIRST_RISE + CHOP / 2)
+        t, y = synth(0.0, 21e-6, dt=0.1e-9, skew=-1e-9)
+        h = run.handovers(t, y, (0.0, 21e-6), 0.2e-9, since=FIRST_RISE + CHOP / 2)
         self.assertEqual(h["n_resolved"], h["n"])
         self.assertGreaterEqual(h["n"], 2)
         self.assertEqual(h["n_no_predecessor"], 0)
@@ -359,7 +365,8 @@ class HandoverTests(unittest.TestCase):
         h = run.handovers(t, y, self.window, 0.2e-9, since=FIRST_RISE + CHOP / 2)
         self.assertEqual(h["n_resolved"], 0)
         self.assertIsNone(h["worst_overlap_s"])
-        self.assertTrue(all("more than the 0.2 ns tick" in p for p in h["problems"]), h["problems"])
+        self.assertEqual(sum("more than the 0.2 ns tick" in p for p in h["problems"]), h["n"])
+        self.assertEqual(len(h["missing_transitions"]), 3)
 
     def test_a_fine_stretch_resolves_only_the_handovers_inside_it(self):
         t, y = synth(0.0, 15e-6, skew=-1e-9, fine=0.1e-9, fine_from=10e-6)
@@ -380,10 +387,12 @@ class HandoverTests(unittest.TestCase):
         self.assertEqual(m[1]["value_s"], 6e-9)
 
     def test_convergence_applies_the_declared_tolerances(self):
-        base = {"pass": True, "f_osc_hz": 380e3, "iclk_a": 1.1e-6, "within_limits": True,
-                "timing": {"steady": {"worst_overlap_s": 0.8e-9, "worst_dead_s": 1.0e-9}}}
-        near = {**base, "f_osc_hz": 378e3, "iclk_a": 1.09e-6,
-                "timing": {"steady": {"worst_overlap_s": 0.9e-9, "worst_dead_s": 1.1e-9}}}
+        base = {**conditions("max"), "pass": True, "f_osc_hz": 380e3, "iclk_a": 1.1e-6,
+                "timing": {"steady": {"worst_overlap_s": 0.8e-9, "worst_dead_s": 1.0e-9,
+                                     "missing_transitions": []}}}
+        near = {**base, **conditions("half"), "f_osc_hz": 378e3, "iclk_a": 1.09e-6,
+                "timing": {"steady": {"worst_overlap_s": 0.9e-9, "worst_dead_s": 1.1e-9,
+                                     "missing_transitions": []}}}
         c = run.convergence(base, near, ["steady"])
         self.assertTrue(c["within"])
         self.assertAlmostEqual(c["f_rel"], -2e3 / 380e3)
@@ -430,7 +439,7 @@ class DeckTests(unittest.TestCase):
             u = run.Unit("brownout", step)
             card = next(ln for ln in run.tick_lines(u) if ln.startswith("Vtickpredip"))
             _, _, delay, _, _, _, period, count = card.split("PULSE(")[1].rstrip(")").split()
-            self.assertAlmostEqual(float(delay), 300e-6, places=12)
+            self.assertAlmostEqual(float(delay), u.dip[0] - run.TIMING_S, places=12)
             self.assertAlmostEqual(float(delay) + float(period) * int(count), u.dip[0], places=12)
             self.assertLess(u.dip[0], u.windows["recovered"][1] - run.TIMING_S)
 
@@ -460,7 +469,8 @@ class DeckTests(unittest.TestCase):
             a, b = run.deck(run.Unit(wave, "max")), run.deck(run.Unit(wave, "half"))
             a = a.replace(f"{run.Unit(wave, 'max').tmax:g}", "X").replace("1e-09", "2T").replace("5e-10", "T")
             b = b.replace(f"{run.Unit(wave, 'half').tmax:g}", "X").replace("2.5e-10", "T").replace("5e-10", "2T")
-            a, b = a.replace(" 10000)", " N)"), b.replace(" 20000)", " N)")    # pulses per train
+            pulses = round(run.TIMING_S / (2 * run.TIMING_TICK_S["max"]))
+            a, b = a.replace(f" {pulses})", " N)"), b.replace(f" {2 * pulses})", " N)")
             self.assertEqual(a.replace(f"{wave}_max", "U"), b.replace(f"{wave}_half", "U"))
         self.assertIn("tran 2e-08 0.00111 0 2e-08 uic", run.deck(run.Unit("fast10us", "max")))
         self.assertIn("tran 1e-07 0.1011 0 1e-07 uic", run.deck(run.Unit("slow100ms", "max")))
@@ -686,7 +696,7 @@ class RawTests(unittest.TestCase):
         sources = out / "sources.json"
         known = json.loads(sources.read_text()) if sources.is_file() else {}
         known[unit.uid] = {"deck_sha256": run.sha256_of(path),
-                           **run.source_identities(run.netlist_text(unit))}
+                           **run.run_inputs(unit, run.netlist_text(unit))}
         sources.write_text(json.dumps(known))
 
     def _fleet_run(self, out: Path, unit, fine=True):
@@ -775,10 +785,10 @@ class RawTests(unittest.TestCase):
 
 
 class EvidenceTests(unittest.TestCase):
-    def _trace(self, unit, supply=None, start=0.0):
+    def _trace(self, unit, supply=None, start=0.0, **kwargs):
         """A good run of `unit`; the ends of both steady windows at the tick."""
         t, y = synth(start, unit.stop, dt=unit.window_step, fine=unit.tick_s,
-                     fine_from=unit.stop - run.TIMING_S, supply=supply or unit.supply)
+                     fine_from=unit.stop - run.TIMING_S, supply=supply or unit.supply, **kwargs)
         return t, y
 
     def _check(self, unit, t, y):
@@ -825,6 +835,37 @@ class EvidenceTests(unittest.TestCase):
         self.assertEqual(self._check(unit, t, stopped)["control"], "expected")
         self.assertEqual(run.check_result({"wave": unit.wave, "step": unit.step, "variant": unit.variant,
                                            "completed": False}, Path("none"))["control"], "inconclusive")
+
+    def test_control_requires_observed_stopped_or_illegal_state(self):
+        unit = run.CONTROL
+        t, y = self._trace(unit, handover=1.1e-6)
+        late = self._check(unit, t, y)
+        self.assertEqual(late["control"], "unexpected")
+        self.assertIn("both clocks run", late["control_reason"])
+        for phase in run.PHASES:
+            y[phase] = array("d", bytes(8 * len(t)))
+        illegal = self._check(unit, t, y)
+        self.assertEqual(illegal["control"], "expected")
+        self.assertIn("all phases low", illegal["control_reason"])
+
+    def test_timing_limits_require_the_handover_into_each_phase(self):
+        unit = run.Unit("fast10us", "max")
+        t, y = self._trace(unit)
+        _, delayed = self._trace(unit, skew=40e-9)
+        y["p3"] = delayed["p3"]
+        with mock.patch.object(run, "TIMING_S", 10e-6):
+            partial = self._check(unit, t, y)
+        self.assertEqual(partial["timing"]["steady"]["missing_transitions"], ["p2 -> p3"])
+        self.assertFalse(partial["pass"])
+        self.assertIsNone(partial["within_limits"])
+        full = self._check(unit, t, y)
+        self.assertTrue(full["pass"], full["problems"])
+        self.assertFalse(full["within_limits"])
+        timing = full["timing"]["steady"]
+        self.assertEqual(timing["missing_transitions"], [])
+        worst = max(timing["list"], key=lambda h: h["dead_s"])
+        self.assertEqual((worst["outgoing"], worst["incoming"]), ("p2", "p3"))
+        self.assertAlmostEqual(worst["dead_s"], 40e-9, delta=1e-12)
 
 
 class ProvenanceTests(unittest.TestCase):
@@ -881,27 +922,117 @@ class ProvenanceTests(unittest.TestCase):
             self.assertIn("INCOMPLETE FLEET CAMPAIGN. Requested but not in the fleet report: `fast10us_half`",
                           (out / "records" / "partial.md").read_text())
 
+    def test_collect_keeps_intact_peer_when_first_log_is_missing(self):
+        with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()):
+            out = Path(tmp)
+            first, second = run.Unit("fast10us", "max"), run.Unit("fast10us", "half")
+            entries = [RawTests()._fleet_run(out, u) for u in (first, second)]
+            # klt also reports raw files by basename.
+            entries[1]["outputs"] = [f"{second.uid}.raw"]
+            (out / "artifacts" / entries[0]["stdout"]).unlink()
+            (out / "report.json").write_text(json.dumps({"backend": "batch", "units": entries}))
+            self.assertEqual(run.main(["collect", tmp]), 1)
+            attempts = run.completed_attempts(out)
+            self.assertFalse(attempts[first.uid][1]["completed"])
+            self.assertIn("stdout.bin", " ".join(attempts[first.uid][1]["problems"]))
+            self.assertTrue(attempts[second.uid][1]["pass"])
+            self.assertEqual(run.main(["check", tmp]), 1)
+            with mock.patch.object(record, "HERE", out):
+                record.write_record(out, "partial")
+            self.assertIn("stdout.bin", (out / "records" / "partial.md").read_text())
+
+    def test_collect_only_accepts_the_units_expected_artifacts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            unit_dir = self._campaign(out)
+            report = json.loads((out / "report.json").read_text())
+            entry = report["units"][0]
+            other = out / "artifacts" / "other"
+            other.mkdir()
+            (other / "stdout.bin").write_text("other unit's output")
+            for field, wrong in (("stdout", "other/stdout.bin"), ("stderr", str(other / "stdout.bin")),
+                                 ("outputs", [f"other/{self.unit.uid}.raw"]), ("deck", "other.spice")):
+                with self.subTest(field=field):
+                    (out / "report.json").write_text(json.dumps({"units": [{**entry, field: wrong}]}))
+                    r = run.collect(out)[self.unit.uid]
+                    self.assertFalse(r["completed"])
+                    self.assertIn("unexpected artifact path", " ".join(r["problems"]))
+            # A correctly named entry must also resolve within this unit.
+            (out / "report.json").write_text(json.dumps(report))
+            (unit_dir / "stdout.bin").unlink()
+            (unit_dir / "stdout.bin").symlink_to(other / "stdout.bin")
+            r = run.collect(out)[self.unit.uid]
+            self.assertFalse(r["completed"])
+            self.assertIn("resolves outside", " ".join(r["problems"]))
+            saved = run.attempt_dirs(out)[self.unit.uid] / "stdout.txt"
+            self.assertEqual(saved.read_text(), "")
+
+    def test_record_of_local_step_pair_with_different_solvers(self):
+        with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()):
+            out = Path(tmp)
+            for step, solver in (("max", "method=gear maxord=1"), ("half", "method=gear maxord=2")):
+                u = run.Unit("fast10us", step)
+                with mock.patch.dict(run.os.environ, CLOCK_GEN_SOLVER=solver), \
+                        mock.patch.object(run, "pdk_version", return_value="0.3.0"), \
+                        mock.patch.object(run, "ngspice_version", return_value="47"), \
+                        mock.patch.object(run.subprocess, "call", side_effect=RawTests()._finished(u)):
+                    self.assertEqual(run.main(["local", tmp, u.wave, u.step]), 0)
+            with mock.patch.object(record, "HERE", out):
+                record.write_record(out, "steps")
+            text = (out / "records" / "steps.md").read_text()
+            self.assertIn("unassessed (solver differs)", text)
+            replay = text.split("## Reproducing")[1]
+            self.assertNotIn(" submit ", replay)
+            for step, order in (("max", 1), ("half", 2)):
+                self.assertIn(f"CLOCK_GEN_SOLVER='method=gear maxord={order}' python3 "
+                              f"sim/clock-gen/run.py local sim/clock-gen/_build/replay fast10us {step}", replay)
+
 
 class ConvergenceTests(unittest.TestCase):
-    base = {"pass": True, "f_osc_hz": 380e3, "iclk_a": 1.1e-6,
-            "timing": {w: {"worst_overlap_s": 0.0, "worst_dead_s": 1e-9} for w in ("predip", "recovered")}}
+    def setUp(self):
+        self.base = {**conditions("max", "brownout"), "pass": True, "f_osc_hz": 380e3, "iclk_a": 1.1e-6,
+                     "timing": {w: {"worst_overlap_s": 0.0, "worst_dead_s": 1e-9, "missing_transitions": []}
+                                for w in ("predip", "recovered")}}
+        self.half = {**self.base, **conditions("half", "brownout")}
 
     def test_every_window_is_compared(self):
-        other = {**self.base, "timing": {**self.base["timing"],
-                                         "predip": {"worst_overlap_s": 0.0, "worst_dead_s": 4e-9}}}
+        other = {**self.half, "timing": {**self.half["timing"],
+                                         "predip": {**self.half["timing"]["predip"], "worst_dead_s": 4e-9}}}
         self.assertFalse(run.convergence(self.base, other, ["predip", "recovered"])["within"])
 
     def test_missing_timing_is_not_a_pass(self):
-        other = {**self.base, "timing": {}}
+        other = {**self.half, "timing": {}}
         self.assertIsNone(run.convergence(self.base, other, ["predip", "recovered"])["within"])
-        self.assertTrue(run.convergence(self.base, self.base, ["predip", "recovered"])["within"])
+        self.assertTrue(run.convergence(self.base, self.half, ["predip", "recovered"])["within"])
+
+    def test_convergence_requires_matching_recorded_conditions(self):
+        for field in ("solver", "netlist_sha256", "core_netlist_sha256", "load_sha256", "pdk_version",
+                      "ngspice_version", "temperature_c", "corner", "supply", "windows_s", "tmax_s", "timing_span_s"):
+            with self.subTest(field=field):
+                other = {**self.half, field: self.base[field] if field == "tmax_s" else "different"}
+                c = run.convergence(self.base, other, ["predip", "recovered"])
+                self.assertIsNone(c["within"])
+                self.assertIsNone(c["f_rel"])
+                self.assertIn(field, c["conditions"][0])
+        unknown = {**self.base, "pdk_version": "unknown"}
+        c = run.convergence(unknown, {**self.half, "pdk_version": "unknown"}, ["predip", "recovered"])
+        self.assertIn("pdk_version unavailable", c["conditions"])
+        self.assertIsNone(c["within"])
 
 
 class RecordTests(unittest.TestCase):
+    def test_fleet_replay_selects_only_recorded_units_and_backend(self):
+        entries = {uid: {"backend": "local-parallel", "solver": "method=gear maxord=1"}
+                   for uid in ("fast10us_half", run.CONTROL.uid)}
+        commands = record.replay_commands(entries)
+        self.assertEqual(commands, ["CLOCK_GEN_SOLVER='method=gear maxord=1' python3 sim/clock-gen/run.py "
+                                    "submit sim/clock-gen/_build/replay-1 "
+                                    "'^(fast10us_half|nostartup_fast10us_max)$' --local"])
+
     def _results(self):
         fast = run.Unit("fast10us", "max")
         t, y = synth(0.0, fast.stop, dt=20e-9, fine=0.2e-9, fine_from=fast.stop - run.TIMING_S)
-        good = {"uid": fast.uid, "wave": "fast10us", "step": "max", "variant": "full", "completed": True,
+        good = {**conditions("max"), "uid": fast.uid, "wave": "fast10us", "step": "max", "variant": "full", "completed": True,
                 "pass": True, "within_limits": False, "points": 100000, "wall_s": 120.5,
                 "idd_a": 1.09e-6, "ild_a": 4.5e-8, "iclk_a": 1.045e-6, "ngspice_version": "47",
                 "pdk_version": "0.3.0", "tmax_s": 20e-9, "tick_s": 0.2e-9, "solver": run.SOLVER,
@@ -913,7 +1044,7 @@ class RecordTests(unittest.TestCase):
                 "recovery": None, "dip": None,
                 "timing": {"steady": {"n": 3, "n_resolved": 3, "worst_overlap_s": 0.6e-9,
                                       "worst_dead_s": 1.2e-9, "max_gap_s": 0.2e-9, "overlap_rise_s": 1e-3,
-                                      "worst_rise_s": 1e-3, "problems": []}},
+                                      "worst_rise_s": 1e-3, "problems": [], "missing_transitions": []}},
                 "misses": [{"what": "current", "value_a": 1.045e-6, "limit_a": 1e-6}],
                 "problems": []}
         bad = {"uid": "fast10us_half", "wave": "fast10us", "step": "half", "variant": "full",
@@ -954,6 +1085,7 @@ class RecordTests(unittest.TestCase):
     def test_step_comparison_and_brownout_tables(self):
         good, _, t, y = self._results()
         half = {**good, "uid": "fast10us_half", "step": "half", "f_osc_hz": 396.0e3, "iclk_a": 1.04e-6,
+                "tmax_s": good["tmax_s"] / 2, "tick_s": good["tick_s"] / 2,
                 "timing": {"steady": {**good["timing"]["steady"], "worst_overlap_s": 0.7e-9}}}
         text = record.markdown({"fast10us_max": good, "fast10us_half": half}, "cmp")
         self.assertIn("| `fast10us` | steady | 397.91 | 396.00 | -0.48% | 1.045 | 1.040 | -0.48% | 0.600 / 0.700 | "
