@@ -3,7 +3,9 @@
 A loaded clock generator for `ptat_ctat_core` that counts by two on the
 10 us ramp in ngspice: `osc` near 400 kHz, `chop` at half of it, and the
 one-hot phases `p1 -> p2 -> p3` advancing once per chop period. **tt
-feasibility only** (27 C, 1.20 V): the results are in `sim/clock-gen/records/`,
+feasibility only** (27 C, 1.20 V): the results are in `sim/clock-gen/records/`
+(the 10 us ramp counts and misses the current budget; the 100 ms ramp and
+the brown-out do not complete),
 nothing here is optimised or laid out, no spec row is claimed, and mismatch
 was not sampled. The ring alone runs at 397.9 kHz; in the bench deck, whose
 solver adds 10 fF to every node, it runs at 381 kHz (20 ns step) and 379 kHz
@@ -52,10 +54,10 @@ labelled, no wires), so the netlist is one device per line in a fixed order.
 
 ## Start-up
 
-The ring's only DC solution is every node at the one input that equals its
-own output, which is unstable once the stage gain exceeds 1.238
-(`1 / cos(pi / 5)`), and the ramp itself lifts the ring through it; the
-first-stage asymmetry decides which way it leaves. On the 10 us ramp the first
+The ring has a DC operating point (with the unequal first stage its five node
+voltages need not be equal). For identical stages that point is unstable once
+the stage gain exceeds 1.238 (`1 / cos(pi / 5)`); the asymmetric ring's
+stability has not been analysed (see below). On the 10 us ramp the first
 full oscillator period ends about 1 us after the rail is reached. The
 divider latches are dynamic, so they hold no state to start from: `chop`
 toggles from its first clock and the counter leaves its all-zero state on
@@ -95,13 +97,88 @@ and divider alone; this cut is **over it by about 0.1 uA** before the core
 load's own current. The first places to look are three stages with larger
 capacitors, and a weaker `chop` driver.
 
-## The 100 ms ramp does not complete
+## The 100 ms ramp
 
-The [original feasibility record](../sim/clock-gen/records/2026-12-28-tt-feasibility.md)
-reports a low-rail solver abort before the full-rail counting window. The
-loaded rerun with a 200 ns cap also showed switching below 0.43 V before
-aborting. The full-rail thresholds used to grade the clock cannot identify
-those low-voltage transitions.
+With a 200 ns maximum step the slow ramp aborts with `Timestep too small`
+between 29 and 39 ms, where VDD is 0.35 to 0.47 V and the ring first
+starts: the loaded rerun of the feasibility record at 35.6 ms
+(`xdut.ob1`), and on the fleet at 31.8 ms (`xdut.osc`), 32.4 ms
+(`xdut.ob0`), 30.3 ms (`xdut.oscb`, with 1 GOhm of `rshunt`) and 56.4 ms
+(`xdut.oscb`, with 100 fF of `cshunt`). Each time the last samples show
+the buffer or the divider taking its first transitions at that supply,
+where the devices draw tens of nA: the whole generator toggles
+rail to rail at 0.35 V, slowly. No quiet stretch of ramp before the ring
+runs ever failed. Tried on the fleet, none of it helps: `rshunt=1e10`,
+`reltol=1e-2 vntol=1e-4 abstol=1e-8`, `reltol=1e-4`, `cshunt=1e-13`,
+`lvltim=1`, high-Vth (`sg13_hv`, 0.45 um) inverters for `osc` and `oscb`,
+100 fF at every buffer node, both together, and 0.5 um low-Vth buffer
+devices; every one aborts between 30.3 and 39.2 ms. A finer maximum step
+is what passes: 20 ns, 100 ns and 50 ns all reach 40 ms. The 20 ns run
+took 1713 s for 1.8 M points on a c6i.4xlarge, which is not affordable
+over the whole ramp, so the campaign runs the slow ramp at a 100 ns
+maximum step (`max`) and 50 ns (`half`); the fast ramp and the brownout
+stay at 20 ns and 10 ns. These are unrecorded probes, named here only to
+save the next reader the round trips; the record is `sim/clock-gen/records/`.
+
+## Three supply waveforms at tt (issue #88)
+
+The record is `sim/clock-gen/records/2026-12-28-tt-three-waveforms.md`
+(`sim/clock-gen/run.py`, run through `klt sim` on the fleet, m6i.4xlarge,
+ngspice-47, IHP-Open-PDK 0.3.0). It is a **failure record**: 2 of 6 units
+reach their stop time, and both miss the current budget.
+
+- **10 us ramp (`fast10us`), the only waveform that completes.** At 20 ns
+  and 10 ns maximum steps the clocks first count 21.2 us from 0 s, 11.2 us
+  after the rail; from there every chop period counts to the end. 381.19
+  and 379.18 kHz (halving the step moves f by -0.53 %), 1.109 and 1.099 uA
+  for the loaded generator (-0.95 %), **over the 1.0 uA budget by 109 and
+  99 nA: a miss**.
+- **Handover timing at VDD/2** (0.5 ns and 0.25 ns ticks over the last
+  10 us, samples 0.25 and 0.11 ns apart at the handovers): each run sampled
+  two handovers. Across those observations the worst overlap was zero
+  and the **worst dead time was 3.98 ns at 20 ns against 3.62 ns at 10 ns**.
+  That is inside the first cut's 5 ns candidate but the two steps disagree
+  by 0.36 ns, more than the declared 0.2 ns tolerance: the dead time is
+  real, its second digit is not resolved. The new phase rises only after
+  the old one is below VDD/2: the slave latches turn on more slowly than
+  they turn off, or the output drivers' rise lags their fall. These samples
+  leave the third transition unassessed. Subsequent decks sample the last
+  20 us and the grader requires all three transitions in each steady window.
+  It also reports, as a miss, any longer violation the samples of the rest
+  of a window show, and counts a window as inside the limits only if all of
+  it is sampled at the tick. The current decks tick only the last 20 us, so
+  a unit with no miss is reported as not shown within the timing limits.
+- **100 ms ramp (`slow100ms`).** At a 100 ns maximum step the transient
+  aborts at 42.49 ms (`xdut.ro2`), at 50 ns at 50.80 ms (`xdut.oscb`),
+  `Timestep too small` both times, past the region where the 200 ns runs
+  died and still short of the rail. Nothing is measured: no startup time,
+  no frequency, no current.
+- **Brown-out.** Both decks were killed at the 3300 s deck timeout: the
+  20 ns run had reached 541 us and the 10 ns run 421 us of the 1518 us
+  stop time, with no waveform returned. **These timeouts do not locate a
+  circuit or solver problem at the dip.** In the archived decks the pre-dip
+  sampling pulse train, meant to cover 10 us from 300 us, had no pulse count
+  and kept forcing sub-ns steps through the dip and the recovery. `run.py`
+  now ends each train at its window; the brown-out has not been rerun with
+  it, and a rerun is recorded under a new ID.
+- **Negative control.** With the first ring stage made like the other four
+  (`nostartup_fast10us_max`, netlist `d5eea93b...`), the transient aborts
+  at 186 us (`xdut.ro2`) with the clocks never having run: the symmetric
+  clocks had not started when the solver gave up. `run.py` grades this
+  `inconclusive`: the expected response is a completed run in which the
+  clocks stay stopped or illegal, and a solver abort is not evidence that
+  the circuit would stay stuck.
+- **What is shown about startup.** The asymmetric generator started and
+  counted on the 10 us ramp, at `tt`, 27 C, in both runs, and that is all.
+  There is no universal no-stuck-state argument: at DC each ring node is its
+  inverter's transfer function of the preceding node, the five voltages may
+  differ, and the composition of five continuous transfers maps the supply
+  interval into itself, so a DC point exists even with unequal trip points.
+  Whether the ring leaves it depends on that point's stability and on the
+  trajectory through the ramp, neither of which has been analysed. The
+  counter's eight states all reach the one-hot cycle within two clocks
+  (above), which the brown-out check would have exercised had those decks
+  finished.
 
 ## Known limits
 
@@ -110,7 +187,13 @@ those low-voltage transitions.
 - The latches hold on 30 fF with no keeper: the low level drifts about
   0.1 V/s at 27 C (pA leakage), which the 2.5 us half periods do not see,
   but 125 C is not shown. A keeper is regenerative and was left out on
-  purpose; #88 measures the dead time and overlap this cut hands over.
+  purpose; the measured handover has 3.6 to 4.0 ns of dead time and no
+  overlap (above).
+- On a 100 ms supply ramp and through a brown-out dip the loaded deck
+  did not finish (the brown-out decks with the unbounded sampling train
+  above, so its solvability is open). Until the runs finish the slow-ramp
+  and brown-out results of #88 are failures, not
+  measurements.
 - `chop` changes at `osc` falling edges and the phases at `chop` rising
   edges, a few ns after the crossing; the core's ideal clocks change all four
   at one instant.

@@ -15,7 +15,7 @@ generic sim-harness-core, extended in place for this block -- see
 | `por-vref-startup/` | Startup, negative-control and DC benches for `design/por_vref` (issue #24); run through `klt sim` on the batch fleet, see `run.py` |
 | `por-vref-brownout/` | Brown-out, restart and mismatch benches for `design/por_vref` (issue #86): the section 3 waveforms plus 0 V dips and partly discharged restarts on the reference alone, the `nostartup` copy, and 200 seeded `*_mismatch` draws at `tt` / `ss` / `ff`; run through `klt sim`, see `run.py` |
 | `temp-core/` | PTAT/CTAT temperature, startup and inserted-offset benches for `design/ptat_ctat_core` with `design/por_vref` supplying its bias (issues #26, #85); `first-cut/` freezes the `a72ccdf` core and `breakdown.py` its 1.08 V error breakdown; run through `klt sim`, see `run.py` |
-| `clock-gen/` | `tt` feasibility bench of `design/clock_gen` (issue #97): a loaded generator on a 10 us and a 100 ms ramp, counted period by period over a 1 ms window at two steps; single decks run locally, see `run.py` |
+| `clock-gen/` | bench of `design/clock_gen` at `tt` (issues #97, #88): a loaded generator on the 10 us ramp, the 100 ms ramp and a brown-out dip, counted period by period over 1 ms steady windows at two steps, with startup, handover overlap and dead time; run through `klt sim`, see `run.py` |
 | `reset-path/` | Trip, dip, fault, 0.4 V and negative-control benches for `design/por_reset` (issue #25) with an ideal reference; run through `klt sim`, see `run.py` |
 | `smoke-*/` | The two smoke testbenches (slow ramp, PTAT transfer) |
 
@@ -136,13 +136,24 @@ sample interval.
 
 tools/ carries repo-level checks that CI runs on every push and pull request — `python3 sim/tools/repo_hygiene.py` keeps tracked files free of unfilled scaffold FILL placeholders, the flow's JSON parseable, and the README status fence on the five-rung ladder — and tests/ carries their unit tests: `python3 -m unittest discover -s sim/tests -t sim/tests`. Both are standard library only.
 
-The clock-gen bench saves the whole transient as an ngspice binary raw file
-and grades the last millisecond in Python. It bounds the sample spacing and
-interpolates state transitions at the two hysteresis thresholds. The slow-ramp
-deck sets a 200 ns global cap and uses an isolated XSPICE triangle source to
-schedule steps of at most 50 ns from 80 ms onward.
+The clock-gen bench saves the whole transient as an ngspice binary raw
+file and grades the steady windows in Python. It bounds the sample spacing
+and interpolates state transitions at the two hysteresis thresholds. The
+last 20 us of every steady window carries a breakpoint every 0.5 ns (0.25 ns
+at the half step) by an isolated PULSE tick that touches neither the DUT
+nor its supply, which is what resolves the handover overlap and dead time
+at VDD/2. The grader requires a resolved measurement of p1 → p2, p2 → p3,
+and p3 → p1 in each steady window. A clock is idle after more than two
+nominal periods without a rising crossing (5 µs for the oscillator, 10 µs
+for chop). An idle interval fails the steady window and moves the
+startup or recovery search past the pause. The clocks must remain active
+through the next dip or the end of the run for that search to report a time.
 
-Each invocation of `python3 sim/clock-gen/run.py local OUT WAVE STEP` keeps
-the deck, raw waveform, logs and grade in a new attempt directory.
-`python3 sim/clock-gen/run.py check OUT` regrades the latest attempt for
-each unit and exits with a failure status if any attempt fails.
+`python3 sim/clock-gen/run.py submit OUT [REGEX]` reserves a fresh campaign
+directory, runs the decks through `klt sim` with `--wait-for-capacity 600`
+by default, and grades the results into `OUT/<uid>/latest`. Pass `--local`
+for the local backend. Local submissions save the launch-time version from
+`$PDK_ROOT/ihp-sg13g2/.fetched-version` with the deck identities. `collect OUT`
+grades that report again, `check OUT` regrades the latest attempt of each
+unit and exits with a failure status if any unit fails, `record OUT ID`
+appends `records/ID*`, and `local OUT WAVE STEP` runs one deck here.
