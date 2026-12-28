@@ -2,11 +2,12 @@
 """Compare deglitch filter candidates at the limiting grid points (issue #83).
 
     python3 sim/reset-path/compare.py submit OUT ID [--only CANDIDATE,...]
-    python3 sim/reset-path/compare.py record OUT ID [--campaign RECORD_ID]
+    python3 sim/reset-path/compare.py record OUT ID [--campaign ID] [--baseline ID]
 
 Each candidate is a complete `por_reset` subckt under candidates/ that differs
 from the first cut only in the deglitch filter and the output inverter it
-drives. Every candidate runs the trips, dips and cold benches of
+drives, except `combined`, the exported design netlist, which also carries the
+CSN/CSP comparator. Every candidate runs the trips, dips and cold benches of
 run.py at the five points of POINTS, on the decks of `run.py` except that the
 dips transient neither traces the 12 V/s return at 10 ns nor brackets its
 crossing: row 4d's slow return is measured by the full campaign, not here.
@@ -42,6 +43,7 @@ CHANGES = {
     "split": "`RF` 270 kΩ, the capacitor split into 3.04 pF to `vss` and 2.06 pF to `vdd`, output inverter 1 µm / 3 µm",
     "split-wide": "`split` with the output inverter widened to 4 µm / 12 µm at 0.5 µm",
     "split-sc": "`split` with the output inverter widened to 10 µm / 30 µm at 0.15 µm",
+    "combined": "the exported design netlist: `split-wide`'s filter and output inverter with the CSN/CSP comparator of #82",
 }
 #: The points the comparison runs: TT, and the four that bind the first cut.
 POINTS = {
@@ -131,16 +133,20 @@ def deck(cand: str, corner: str, temp: int, vc: float) -> str:
     return "\n".join(lines)
 
 
+def verified(name: str, entry: dict, stream: str) -> bool:
+    """A passing attempt of the deck this generator writes today, with its own
+    complete transcript."""
+    expected = deck(*split(name))
+    marker = next(line[5:] for line in expected.splitlines() if line.startswith("echo reset_path_complete "))
+    return (entry.get("status") == "pass"
+            and entry.get("deck_sha256") == hashlib.sha256(expected.encode()).hexdigest()
+            and entry.get("stdout_sha256") in (None, hashlib.sha256(stream.encode()).hexdigest())
+            and marker in stream.splitlines())
+
+
 def passed(directory: Path) -> set[str]:
-    """Units with a passing report entry for the deck this generator writes today."""
-    done = set()
-    for path in directory.glob("[0-9][0-9]/report.json"):
-        for entry in json.loads(path.read_text()).get("units", []):
-            if entry.get("status") == "pass":
-                cand, corner, temp, supply = split(entry["id"])
-                if entry.get("deck_sha256") == hashlib.sha256(deck(cand, corner, temp, supply).encode()).hexdigest():
-                    done.add(entry["id"])
-    return done
+    """Units that need no rerun: the ones `collect` accepts."""
+    return set(collect(directory)[0]) if directory.is_dir() else set()
 
 
 def submit(out: Path, record_id: str, only: tuple[str, ...] = ()) -> int:
@@ -200,13 +206,11 @@ def collect(directory: Path) -> tuple[dict, dict, dict]:
             if entry is None or not data.is_file():
                 continue
             stream = data.read_bytes().decode("utf-8", errors="replace")
-            streams[name] = stream
-            cand, corner, temp, supply = split(name)
-            expected = deck(cand, corner, temp, supply)
-            marker = next(line[5:] for line in expected.splitlines() if line.startswith("echo reset_path_complete "))
-            if (entry.get("status") == "pass" and entry.get("deck_sha256") == hashlib.sha256(expected.encode()).hexdigest()
-                    and marker in stream):
-                results[name] = record.parse(stream)
+            # A later failed attempt never replaces a verified transcript.
+            if verified(name, entry, stream):
+                streams[name], results[name] = stream, record.parse(stream)
+            elif name not in results:
+                streams[name] = stream
     return results, streams, jobs
 
 
@@ -262,14 +266,15 @@ def verdict_tables(results: dict) -> list[str]:
         ("4d, 10 µs paused startup", lambda v, vc: record.release_score(v, vc, "cold2")),
         ("Bisected rising trip, 0.92 to 1.06 V", lambda v, vc: record.rising_score(v)),
     )
-    tallies = {cand: Counter() for cand in ORDER}
+    order = [c for c in ORDER if any(name.startswith(f"{c}_") for name in results)]
+    tallies = {cand: Counter() for cand in order}
     tables = []
     for index, (label, check) in enumerate(timing_checks + other_checks):
-        tables += [f"### {label}", "", "| Point | " + " | ".join(f"`{c}`" for c in ORDER) + " |",
-                   "|---|" + "---|" * len(ORDER)]
+        tables += [f"### {label}", "", "| Point | " + " | ".join(f"`{c}`" for c in order) + " |",
+                   "|---|" + "---|" * len(order)]
         for corner, temp, supply in points():
             scores = []
-            for cand in ORDER:
+            for cand in order:
                 v = results.get(uid(cand, corner, temp, supply))
                 verdict = "no run" if v is None else LABEL[check(v, supply)]
                 scores.append(verdict)
@@ -290,19 +295,26 @@ def verdict_tables(results: dict) -> list[str]:
 
 
 def markdown(results: dict, streams: dict, jobs: dict, record_id: str) -> str:
-    us = {name: unit_of(name) for name in results}
     f = record.fmt
+    order = [c for c in ORDER if any(name.startswith(f"{c}_") for name in results)]
+    if "combined" in order:
+        sha = hashlib.sha256((CANDIDATES / "combined.spice").read_bytes()).hexdigest()
+        circuits = (f"`combined.spice` (SHA-256 `{sha}`) is the exported `design/por_reset.spice` with the "
+                    "CSN/CSP comparator; `split-wide` has the same filter and output inverter with the "
+                    "first-cut comparator. ")
+    else:
+        circuits = ("Each candidate is the first cut with only its deglitch filter and output inverter "
+                    "changed (`candidates/*.spice`); the comparator, divider and reference bench are those of "
+                    "`design/por_reset.spice` at `a72ccdf`. ")
     out = [f"# Record {record_id}: por_reset deglitch filter candidates (issue #83)", "",
-           f"**{len(results)} of {len(ORDER) * len(POINTS)} units have verified results.** "
-           "Each candidate is the first cut with only its deglitch filter and output inverter "
-           "changed (`candidates/*.spice`); the comparator, divider and reference bench are those of "
-           "`design/por_reset.spice` at `a72ccdf`. Every unit runs the trips, dips and cold "
+           f"**{len(results)} of {len(order) * len(POINTS)} units have verified results.** "
+           f"{circuits}Every unit runs the trips, dips and cold "
            "benches of `run.py`, but the dips transient does not trace the 12 V/s return "
            "at 10 ns or bracket its crossing, so row 4d is scored for the fast returns and the "
            "paused startups only. Scores compare with proposed rows 2 to 4; nothing is graded "
            "against a ratified bound.", "",
            "## Candidates", ""]
-    out += [f"- `{cand}`: {CHANGES[cand]} (`{cand}.spice`)." for cand in ORDER]
+    out += [f"- `{cand}`: {CHANGES[cand]} (`{cand}.spice`)." for cand in order]
     out += ["", "## Points", ""]
     out += [f"- `{name}`: {why}." for name, why in POINTS.items()]
     out += ["", "## Jobs", ""]
@@ -365,7 +377,26 @@ def from_campaign(results: dict, streams: dict, campaign_id: str, cand: str = "s
     return added
 
 
-def write_record(out: Path, record_id: str, campaign: str | None = None) -> None:
+def from_candidates(results: dict, streams: dict, record_id: str, cand: str = "split-wide") -> int:
+    """Fill a candidate's missing points from the verified runs of an earlier
+    candidates record."""
+    bundle = HERE / "records" / record_id
+    transcripts = json.loads(gzip.decompress((bundle / "stdout.json.gz").read_bytes()))
+    passes = record.archived_passes(bundle)
+    added = 0
+    for corner, temp, supply in points():
+        name = uid(cand, corner, temp, supply)
+        stream = transcripts.get(name, "")
+        if name not in results and any(verified(name, entry, stream) for entry in passes.get(name, ())):
+            results[name], streams[name] = record.parse(stream), stream
+            added += 1
+    if not added:
+        raise SystemExit(f"{record_id} has no verified runs of {cand} to add")
+    return added
+
+
+def write_record(out: Path, record_id: str, campaign: str | None = None,
+                 baseline: str | None = None) -> None:
     directory = out / record_id
     md, bundle = HERE / "records" / f"{record_id}.md", HERE / "records" / record_id
     if md.exists() or bundle.exists():
@@ -374,7 +405,12 @@ def write_record(out: Path, record_id: str, campaign: str | None = None) -> None
     if not results:
         raise SystemExit(f"no verified candidate results in {directory}")
     borrowed = from_campaign(results, streams, campaign) if campaign else 0
+    compared = from_candidates(results, streams, baseline) if baseline else 0
     text = markdown(results, streams, jobs, record_id)
+    if compared:
+        text = text.replace("## Jobs", f"The {compared} `split-wide` units are the verified runs of the "
+                            f"[`{baseline}`]({baseline}.md) record, on the same bench; they are not rerun "
+                            f"here.\n\n## Jobs", 1)
     if borrowed:
         text = text.replace("## Jobs", f"The `{campaign}` record's `full` units supply {borrowed} of the "
                             f"`split-wide` points: it ran the circuit in `split-wide.spice` "
@@ -396,10 +432,11 @@ def main(argv: list[str]) -> int:
     parser.add_argument("record_id")
     parser.add_argument("--only", default="", help="comma-separated candidates to run")
     parser.add_argument("--campaign", default=None, help="full-campaign record that measured split-wide")
+    parser.add_argument("--baseline", default=None, help="candidates record whose split-wide runs are compared")
     args = parser.parse_args(argv)
     if args.command == "submit":
         return submit(args.out, args.record_id, tuple(c for c in args.only.split(",") if c))
-    write_record(args.out, args.record_id, args.campaign)
+    write_record(args.out, args.record_id, args.campaign, args.baseline)
     return 0
 
 

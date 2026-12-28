@@ -8,7 +8,9 @@ against the first-cut filter: how long the comparator and the loaded output
 take without the deglitch capacitor (the `nocap` control at the same corner and
 temperature), how much time the 3 µs deadline leaves for the filter, and how
 long the filter must take to reject the 1 µs dip, from the filter node's
-minimum in that dip. A window is empty when the rejection delay reaches the
+minimum in that dip. The two response levels of that filter model are fixed
+across supply, temperature and MOS corner, so the time constants and windows
+are model estimates, not bounds. A window is empty when the rejection delay reaches the
 latest allowable assertion delay; a point whose inputs are missing is listed
 as insufficient. Standard library only.
 """
@@ -16,15 +18,13 @@ as insufficient. Standard library only.
 from __future__ import annotations
 
 import argparse
-import gzip
-import json
 import math
 import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-if __name__ == "__main__":
-    sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(HERE))
+import differences  # noqa: E402
 import record  # noqa: E402
 import run  # noqa: E402
 
@@ -55,13 +55,13 @@ RC_SKEW = {"res_bcs": 0.9 * 0.9, "bcs": 0.9 * 0.9, "res_wcs": 1.1 * 1.1, "wcs": 
 
 
 def latest(records: tuple[str, ...]) -> dict[str, tuple[str, dict]]:
-    """Unit -> (record, measurements) from the last record that measured it."""
+    """Unit -> (record, measurements) from the last record with a verified run of it.
+
+    A failed or timed-out attempt's partial output never displaces an earlier result."""
     out: dict[str, tuple[str, dict]] = {}
     for record_id in records:
-        path = HERE / "records" / record_id / "stdout.json.gz"
-        if path.is_file():
-            for uid, stream in json.loads(gzip.decompress(path.read_bytes())).items():
-                values = record.parse(stream)
+        if (record.HERE / "records" / record_id / "stdout.json.gz").is_file():
+            for uid, values in differences.load(record_id).items():
                 if values:
                     out[uid] = (record_id, values)
     return out
@@ -213,7 +213,7 @@ def main(argv: list[str]) -> int:
     out, empty, insufficient, need, allow, common = markdown(results)
     print("\n".join(out))
     print(f"\nEmpty windows: {len(empty)} ({', '.join(empty)}). Insufficient: {len(insufficient)} ({', '.join(insufficient)}). "
-          f"A single-pole filter typical-RC time constant must be at least {need * 1e6 if need else float('nan'):.3f} µs "
+          f"Model estimate: a single-pole filter typical-RC time constant must be at least {need * 1e6 if need else float('nan'):.3f} µs "
           f"and at most {allow * 1e6 if allow else float('nan'):.3f} µs: {common}.", file=sys.stderr)
     return 0
 

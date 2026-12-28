@@ -4,7 +4,9 @@ Divider, comparator with hysteresis, deglitch filter and push-pull `RST_N`
 driver on `sg13_lv` devices, for the 1.2 V core rail. The schematic combines
 the `CSN`/`CSP` comparator from #82 with the split-capacitor filter and wider
 inverter from #83. The dated records measure the first cut or one revision at
-a time. PVT characterization of the combined netlist is pending. No spec
+a time. The combined netlist is measured at five points only (see *The
+combined circuit at the same five points*), where its step to 0.4 V is slower
+than the filter comparison's; the wider PVT characterization is pending. No spec
 row is claimed.
 Schematic: `por_reset.sch`; netlist: `por_reset.spice` (regenerate or check
 from `design/`):
@@ -153,15 +155,22 @@ measured quantities bound the filter at each point:
 | `bcs` | 9 | 0.97 to 1.07 | 0.26 to 0.28 | 2.72 to 2.74 | 1.67 | 2.24 | 2.08 | 0.34 to 0.48 | 2.52 to 2.66 |
 | `wcs` | 9 | 1.02 to 1.10 | 0.31 to 0.39 | 2.61 to 2.69 | 1.51 | 1.55 | 1.34 | 0.50 to 1.72 | 1.28 to 2.50 |
 
-Every point but one has an open window of at least 1.51 µs between the pulse
-it must outlast and the delay it may add. The windows do not overlap once the
-R·C spread is applied: rejecting the dip at `bcs` and `res_bcs`, −40 °C and
-1.08 V, where the node starts at 0.98 V and falls fastest, needs a typical
-time constant of at least 2.27 µs, while asserting the 0.60 V fault in time at
-`wcs`, −40 °C, allows at most 1.34 µs. **No single-RC sizing satisfies rows 4a
-and 4b over this grid**, which is what the first cut's records show: its own
-τ↓ sits inside its window at 28 of the 99 points, and 4a is within at 56, 4b
-at 0.60 V at 76 and 4c at 5. `full_wcs_m40_108` has an empty window on its
+In this model every point but one has an open window of at least 1.51 µs
+between the pulse it must outlast and the delay it may add, and the windows do
+not overlap once the R·C spread is applied: rejecting the dip at `bcs` and
+`res_bcs`, −40 °C and 1.08 V needs a typical time constant of at least 2.27 µs,
+while asserting the 0.60 V fault in time at `wcs`, −40 °C, allows at most
+1.34 µs. **These limits and the empty windows are model estimates, not bounds.**
+The model applies one recovery response level (0.545 V) and one fault response
+level (0.24 V) at every supply, temperature and MOS corner. Checked against the
+first cut's own nominal τ↓ (1.51 µs), its rejection bound disagrees with the
+recorded 4a verdict at 20 of the 99 points: in the appendix
+`full_sf_125_132` needs only 1.27 µs by the model yet asserts (−659 mV), while
+`full_fs_m40_108` needs 1.86 µs and holds (+291 mV). The estimate is that no
+single-RC sizing satisfies rows 4a and 4b over this grid; it has not been shown.
+What the first cut's records do show is that its own τ↓ sits inside its modelled
+window at 28 of the 99 points, and 4a is within at 56, 4b at 0.60 V at 76 and 4c
+at 5. `full_wcs_m40_108` has an empty modelled window on its
 own. The three `ff`, 125 °C points are insufficient: without a falling
 decision they have no overdrive entry for the control. The 0.4 V step is
 bound before the filter at the cold slow corners, where the comparator and
@@ -277,6 +286,33 @@ corners). Both the recovery-edge race and the fast-return release point at the
 same next step: hysteresis in the output stage, so that it releases only once
 the node has recharged well past the level it asserts at. That was not
 designed or verified here.
+
+**The combined circuit at the same five points.** The figures above, and the
+choice between filters, were measured with the first-cut comparator. The design
+that merges has the `CSN`/`CSP` comparator of #82, and on the same bench it does
+not keep them
+([`2026-12-28-combined-filter`](../sim/reset-path/records/2026-12-28-combined-filter.md);
+`split-wide` is the chosen filter with the first-cut comparator). Rows 4a to 4c
+and the cold starts are within in 22 of 30 checks, against 24.
+
+| Point | Step to 0.4 V from overdrive entry (µs): first-cut comparator → combined | Loaded pin maximum after 3 µs (V) | 4c step | Cold 100 µs ramp max pin (V) | 0.60 V fault (µs) |
+|---|---|---|---|---|---|
+| `tt`, 27 °C, 1.20 V | 2.96 → 3.07 | 0.085 → 0.334 | within → **outside** | 0.001 → 0.001 | 1.91 → 1.93 |
+| `bcs`, −40 °C, 1.08 V | 2.40 → 2.49 | 0.000 → 0.000 | within → within | 0.000 → 0.000 | 1.46 → 1.47 |
+| `res_wcs`, 27 °C, 1.20 V | 3.47 → 3.58 | 0.400 → 0.400 | outside → outside | 0.001 → 0.001 | 2.26 → 2.29 |
+| `wcs`, −40 °C, 1.20 V | 7.60 → **43.85** | 0.401 → 0.400 | outside → outside | 0.003 → **0.222** | 2.62 → 2.65 |
+| `ss`, −40 °C, 1.20 V | 6.76 → **36.93** | 0.401 → 0.400 | outside → outside | 0.003 → 0.127 | 2.22 → 2.26 |
+
+4a is unchanged (outside at `bcs` only), and every 3 µs fault to 0.60 V and to
+trip − 50 mV still asserts in time, so the split capacitor still does what it
+was chosen for on those faults. The step to 0.4 V does not carry over: the
+combined circuit meets its deadline only at `bcs`, is just outside at TT, and
+takes tens of microseconds at `wcs` and `ss`, −40 °C, where it also leaves the
+pin at 0.22 V on the cold 100 µs ramp at `wcs`, above the 0.20 V limit. The
+filter candidates were not re-compared with this comparator. The cold slow
+corners are now a comparator-and-filter problem to solve together with the
+output-stage hysteresis in #83, and the rest of the grid is unmeasured on the
+combined circuit.
 
 ## Output at 0.4 V
 
@@ -900,10 +936,12 @@ record lists the units still unmeasured on that circuit.
   eight (at most 0.86 mV); the cold 10 µs ramp reaches 0.280 V at `res_wcs`,
   −40 °C, as it does in the first cut at `ss` and `wcs`, −40 °C: the
   comparator releases for a moment on that ramp before the filter matters.
-  Without the pull-up all eight release and recover. **Lowest supply at which
-  the loaded path meets the step deadline:** 1.08 V at 125 °C and 1.32 V at
-  125 °C only; at −40 and 27 °C no supply of the grid met it in this slice, so
-  no valid floor is established below the corners measured.
+  Without the pull-up all eight release and recover. **Step deadline:** all
+  eight steps bottom at 0.4 V, and the 1.08, 1.20 and 1.32 V of the unit names
+  are the supplies before the step. The deadline is met in the two 125 °C units
+  (from 1.08 V at `res_wcs` and from 1.32 V at `bcs`) and missed in the six
+  −40 and 27 °C units. At the corners that miss, this test establishes no other
+  valid-low floor.
 - **4d.** After the fast returns the pin leaves valid low 0.42 to 0.85 µs
   after the edge, outside the 1 µs minimum in all eight (the first cut:
   0.98 to 1.16 µs at `res_wcs`). The 12 V/s recovery from 0.4 V is within in
@@ -922,19 +960,24 @@ record lists the units still unmeasured on that circuit.
 mismatch is sampled). Timing: the smallest 4b margin on the 0.60 V fault is
 0.55 µs (`res_wcs`, −40 °C, 1.32 V, 2.45 µs) and on the trip − 50 mV fault
 1.12 µs; the smallest 4c step margin is 0.03 µs (`res_wcs`, 125 °C, 1.08 V).
-Pin voltage: the smallest 4a margin is 0.286 V, and the pin holds at or below
-0.14 mV through every 0.4 V hold measured. The grid's limiting point for 4a,
-`bcs`, −40 °C, 1.08 V, is outside and carries no headroom.
+Pin voltage: the smallest 4a margin is 0.286 V. From the step deadline to the
+end of the 0.4 V hold, against the 200 mV limit, the two passing units reach at
+most 99.80 mV (`full_res_wcs_125_108`, 100 mV of headroom) and 0.19 mV
+(`full_bcs_125_132`); the six that miss reach up to 400.37 mV and have none. The
+grid's limiting point for 4a, `bcs`, −40 °C, 1.08 V, is outside and carries no
+headroom.
 
 **Area, same basis as above** (resistor bodies `l × w`, MIM plates `w × l`,
-no spacing, contacts or dummies; pre-layout estimates). Filter and output
-inverter of the first cut: `RF` 1,280 µm², `CF` 3,364 µm², inverter 2 µm²,
-7,650 µm². Revised: `RF` 1,044 µm², `CF` 2,025 µm², `CF2` 1,369 µm²,
-inverter 8 µm², 6,450 µm², 16 % less. `RPD` (3,200 µm²) is common to both.
+MOS gates `w × l`, no spacing, contacts or dummies; pre-layout estimates).
+`RF`, the MIM plates and the output-inverter gates of the first cut: `RF`
+1,276.6 µm², `CF` 3,364 µm², inverter 2 µm², 4,642.6 µm². Revised: `RF`
+1,044 µm², `CF` 2,025 µm², `CF2` 1,369 µm², inverter 8 µm², 4,446.0 µm², 4.23 %
+less. Including `RPD` (3,211.05 µm², common to both): 7,853.65 to 7,657.05 µm²,
+2.50 % less.
 
 ## Appendix: timing budget of the first cut at every point (#83)
 
-`python3 sim/reset-path/budget.py` at `a72ccdf`'s records. Times in µs from the start of the fall unless stated; the comparator and loaded output times are measured at 1.20 V by the `nocap` control and read from overdrive entry. *Window* is whether a single-pole filter with a typical-R·C time constant between *τ to reject* and *τ to assert* exists at that point.
+`python3 sim/reset-path/budget.py` at `a72ccdf`'s records. Times in µs from the start of the fall unless stated; the comparator and loaded output times are measured at 1.20 V by the `nocap` control and read from overdrive entry. *Window* is whether the model puts a typical-R·C time constant between *τ to reject* and *τ to assert* at that point. Its response levels are fixed across the grid, so these three columns are estimates (see *Timing budget and the filter choice*).
 
 | Unit | R·C skew | τ↓ (µs) | Comparator pulse to outlast (µs) | 0.60 V: comparator and loaded output without CF (µs) | 0.60 V: latest allowable filter delay (µs) | 0.60 V: window (µs) | τ typical to reject at least (µs) | τ typical to assert at most (µs) | Filter node minimum in the dip (V) | Min pin − VDD/2 (V) | 4a | 0.60 V fault: assertion from overdrive entry (µs) | 4b | trip − 50 mV fault: assertion (µs) | 4b | 0.4 V: comparator and loaded output without CF (µs) | 0.4 V: latest allowable filter delay (µs) | 0.4 V step: assertion (µs) | 4c | Window |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|---:|---|---:|---|---:|---:|---:|---|---|

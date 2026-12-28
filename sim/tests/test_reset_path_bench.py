@@ -876,6 +876,58 @@ class BenchTests(unittest.TestCase):
         self.assertIn("| `split-wide` | 24 | 6 | 0 | 0 |", verdict_tables)
         self.assertIn("| `split-sc` | 14 | 10 | 0 | 6 |", verdict_tables)
 
+    def test_candidate_replay_keeps_the_verified_attempt_over_a_timeout(self):
+        name = compare.uid("split-wide", "tt", 27, 1.2)
+        deck = compare.deck("split-wide", "tt", 27, 1.2)
+        marker = next(line[5:] for line in deck.splitlines() if line.startswith("echo reset_path_complete "))
+        good = f"m_4a_flt = 4.29e-01\n{marker}\n"
+        partial = "m_4a_flt = 9.99e-01\n"
+        deck_sha = hashlib.sha256(deck.encode()).hexdigest()
+
+        def attempt(root, part, status, stream):
+            directory = root / part
+            (directory / "artifacts" / name).mkdir(parents=True)
+            (directory / "request.json").write_text(json.dumps({"decks": [{"id": name}]}))
+            (directory / "report.json").write_text(json.dumps(
+                {"units": [{"id": name, "status": status, "deck_sha256": deck_sha}]}))
+            if stream is not None:
+                (directory / "artifacts" / name / "stdout.bin").write_text(stream)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            attempt(root, "00", "pass", good)
+            attempt(root, "01", "timeout", partial)
+            results, streams, _ = compare.collect(root)
+            self.assertEqual(streams[name], good)
+            self.assertEqual(results[name], record.parse(good))
+            self.assertEqual(compare.passed(root), {name})
+
+        with tempfile.TemporaryDirectory() as tmp:
+            # A pass whose transcript is missing is run again.
+            attempt(Path(tmp), "00", "pass", None)
+            self.assertEqual(compare.passed(Path(tmp)), set())
+
+    def test_budget_ignores_the_partial_output_of_a_timed_out_run(self):
+        uid = run.unit("full", "tt", 27, 1.2).uid
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(record, "HERE", Path(tmp)):
+            records = Path(tmp) / "records"
+            for name, status, value in (("earlier", "pass", 0.5), ("later", "timeout", 0.9)):
+                (records / name).mkdir(parents=True)
+                (records / name / "stdout.json.gz").write_bytes(gzip.compress(
+                    json.dumps({uid: f"m_4a_flt = {value}\n"}).encode()))
+                (records / name / "full-report.json.gz").write_bytes(gzip.compress(
+                    json.dumps({"units": [{"id": uid, "status": status}]}).encode()))
+                verified = [uid] if status == "pass" else []
+                (records / f"{name}.md").write_text(record.verified_unit_line(verified))
+            latest = budget.latest(("earlier", "later"))
+            self.assertEqual(latest[uid], ("earlier", {"m_4a_flt": 0.5}))
+            self.assertEqual(budget.latest(("later",)), {})
+
+    def test_candidate_baseline_borrowing_reads_the_archived_split_wide_runs(self):
+        results, streams = {}, {}
+        self.assertEqual(compare.from_candidates(results, streams, "2026-12-28-filter-candidates"), 5)
+        self.assertEqual({compare.split(name)[0] for name in results}, {"split-wide"})
+
     def test_candidate_campaign_borrowing_uses_the_archived_deck(self):
         results, streams = {}, {}
         self.assertEqual(compare.from_campaign(results, streams, "2026-12-28-split-capacitor-filter"), 1)
