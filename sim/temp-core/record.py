@@ -39,12 +39,23 @@ def find_stdout(out_dir: Path, u: run.Unit) -> bytes:
 
 
 def find_stderr(out_dir: Path, u: run.Unit) -> bytes:
+    """One unit's ngspice stderr; the report's diagnostics for it when the
+    file is empty (a unit killed at its time limit writes nothing there)."""
     path = out_dir / u.group / "artifacts" / u.uid / "stderr.bin"
-    return path.read_bytes() if path.is_file() else b""
+    text = path.read_bytes() if path.is_file() else b""
+    if text.strip():
+        return text
+    report = out_dir / u.group / "report.json"
+    if not report.is_file():
+        return b""
+    for entry in json.loads(report.read_text() or "{}").get("units", []):
+        if entry.get("id") == u.uid:
+            return "\n".join(d.get("message", "") for d in entry.get("diagnostics", [])).encode()
+    return b""
 
 
-#: what an ngspice stderr says when a transient gave up
-ABORT_RE = re.compile(r"timestep too small|aborted|error", re.I)
+#: what an ngspice stderr or a unit's diagnostics say when it stopped early
+ABORT_RE = re.compile(r"timestep too small|aborted|error|did not complete|killed|timed out", re.I)
 
 
 def solver_message(stderr: str) -> str:
@@ -414,6 +425,16 @@ def sweep_markdown(out_dir: Path, values: dict, record_id: str) -> str:
         out.append(f"| {names[c]} | {hz[c]:.0f} kHz | {c * 1e6:g} | {seq * 1e6:g} "
                    f"| {c / 10 * 1e9:.7g} | {run.AVG_SEQS * seq * 1e6:g} "
                    f"| {run.SETTLE_CYCLES * seq * 1e6:g} |")
+    trim = by.get((run.CHOP_S, 27), {}).get("ptat")
+    base = baseline_values()
+    record = BASELINE.parent / f"{BASELINE.name}.md"
+    same = bool(base) and record.is_file() and sha in record.read_text()
+    trim_from = "this run"
+    if trim is None and same:
+        # The baseline is this netlist on this waveform at the nominal clock,
+        # so its 27 C PTAT is the nominal-clock trim when the rerun has none.
+        trim, trim_from = base[27].get("ptat"), f"`{BASELINE.name}`, whose record " \
+            "states this netlist sha256 (the rerun's nominal-clock 27 C unit has no result)"
     out += [
         "",
         f"Ideal, rail-referenced clocks; the three DEM rotation phases scale with "
@@ -423,8 +444,8 @@ def sweep_markdown(out_dir: Path, values: dict, record_id: str) -> str:
         "",
         "## PTAT error and CTAT at each temperature",
         "",
-        f"**Gain trim: the nominal-clock ({hz[run.CHOP_S]:.0f} kHz) 27 C PTAT of this "
-        f"run, `{fmt(by.get((run.CHOP_S, 27), {}).get('ptat'), 1, 4)} V`, held at every "
+        f"**Gain trim: the nominal-clock ({hz[run.CHOP_S]:.0f} kHz) 27 C PTAT, "
+        f"`{fmt(trim, 1, 4)} V` from {trim_from}, held at every "
         "frequency**: `E(T) = 300.15 * V(T) / V_nom(27 C) - T`. Redoing the trim at "
         "each frequency would make the 27 C error zero by construction, so the "
         "nominal column's 27 C error is the reference. *E shift* is the error at "
@@ -436,24 +457,36 @@ def sweep_markdown(out_dir: Path, values: dict, record_id: str) -> str:
         "| E shift half / twice (K) | CTAT half / nominal / twice (V) "
         "| CTAT shift half / twice (mV) |",
         "|---|---|---|---|---|---|"]
-    trim = by.get((run.CHOP_S, 27), {}).get("ptat")
 
     def shift(items, scale=1.0):
         """Each non-nominal entry less the nominal one, in the sweep's order."""
         return "/".join(fmt(diff(x, items[k]), scale, 2)
                         for i, x in enumerate(items) if i != k)
 
+    borrowed = set()
+
+    def column(c, t, name):
+        """One cell; the nominal column may borrow the baseline's value."""
+        x = by.get((c, t), {}).get(name)
+        if x is None and c == run.CHOP_S and same:
+            x = base[t].get(name)
+            if x is not None:
+                borrowed.add((t, name))
+        return x
+
+    def cells(items, t, name, digits):
+        return "/".join(fmt(x, 1, digits) + ("*" if i == k and (t, name) in borrowed else "")
+                       for i, x in enumerate(items))
+
     for t in run.TEMPS:
-        pt = [by.get((c, t), {}).get("ptat") for c in chops]
-        ct = [by.get((c, t), {}).get("ctat") for c in chops]
+        pt = [column(c, t, "ptat") for c in chops]
+        ct = [column(c, t, "ctat") for c in chops]
         e = [error_k(x, trim, t) for x in pt]
-        out.append(f"| {t} | {'/'.join(fmt(x, 1, 4) for x in pt)} "
-                   f"| {'/'.join(fmt(x, 1, 2) for x in e)} | {shift(e)} "
-                   f"| {'/'.join(fmt(x, 1, 4) for x in ct)} | {shift(ct, 1e3)} |")
-    base = baseline_values()
+        out.append(f"| {t} | {cells(pt, t, 'ptat', 4)} | {cells(e, t, 'ptat', 2)} "
+                   f"| {shift(e)} | {cells(ct, t, 'ctat', 4)} | {shift(ct, 1e3)} |")
+    if borrowed:
+        out += ["", f"`*` nominal-clock value from `{BASELINE.name}`, the rerun having none."]
     if base:
-        record = BASELINE.parent / f"{BASELINE.name}.md"
-        same = record.is_file() and sha in record.read_text()
         out += ["", f"Nominal rerun against `{BASELINE.name}` (its record "
                 + ("states" if same else "does not state") + " this netlist sha256):", "",
                 "| T (C) | PTAT rerun (V) | PTAT baseline (V) | difference (mV) "

@@ -3,6 +3,7 @@
 import contextlib
 import importlib.util
 import io
+import json
 import re
 import sys
 import tempfile
@@ -283,10 +284,40 @@ class BenchTests(unittest.TestCase):
         self.assertIn("| `full_fast10us_tt_125_120_400k` | ran, did not finish "
                       "| `doAnalyses: TRAN:  Timestep too small; time = 5.7e-06` |", text)
         self.assertIn("| `full_fast10us_tt_m40_120_100k` | not run | - |", text)
-        self.assertIn("Gain trim: the nominal-clock (200 kHz) 27 C PTAT of this run, "
-                      "`0.6000 V`, held at every frequency", text)
+        self.assertIn("Gain trim: the nominal-clock (200 kHz) 27 C PTAT, `0.6000 V` "
+                      "from this run, held at every frequency", text)
         self.assertIn("| 100 kHz | 10 | 30 | 1000 | 120 | 1200 |", text)
         self.assertIn("| 400 kHz | 2.5 | 7.5 | 250 | 30 | 300 |", text)
+
+    def test_sweep_record_falls_back_to_the_baseline_trim_and_names_a_timeout(self):
+        twice = run.SWEEP_CHOPS[2]
+        u = run.unit(run.SWEEP_GROUP, "full", "fast10us", "tt", 125, 1.2, twice)
+        end = run.stop_time(u.wave, u.vdd)
+        lines = f"m_ptat  =  8.0e-01 from=  1.0e-03 to=  {end:.10e}\n" \
+                f"m_ctat  =  5.6e-01 from=  1.0e-03 to=  {end:.10e}\n"
+        nom = run.unit(run.SWEEP_GROUP, "full", "fast10us", "tt", 27, 1.2)
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            _place(out, u, lines.encode())
+            # the nominal-clock 27 C unit: killed at its time limit, stderr empty
+            _place(out, nom, b"Reference value :  1.0e-04\n")
+            (out / nom.group / "report.json").write_text(json.dumps({"backend": "batch", "units": [
+                {"id": nom.uid, "status": "timeout", "diagnostics": [{"severity": "error", "code": "timeout", "message": "ngspice did not complete within 2400s, killed -- partial streams preserved"}]}]}))
+            values, _ = record.collect(out, run.sweep_units())
+            text = record.sweep_markdown(out, values, "t")
+        base = record.baseline_values()[27]["ptat"]
+        self.assertIn(f"27 C PTAT, `{base:.4f} V` from `2026-12-25-tt-local`, whose record "
+                      "states this netlist sha256 (the rerun's nominal-clock 27 C unit has "
+                      "no result), held at every frequency", text)
+        # the nominal column borrows the baseline's value, marked, so shifts exist
+        b125 = record.baseline_values()[125]
+        e_nom, e_twice = run.T0 * b125["ptat"] / base - 398.15, run.T0 * 0.8 / base - 398.15
+        self.assertIn(f"| 125 | n/a/{b125['ptat']:.4f}*/0.8000 | n/a/{e_nom:.2f}*/{e_twice:.2f} "
+                      f"| n/a/{e_twice - e_nom:.2f} | n/a/{b125['ctat']:.4f}*/0.5600 "
+                      f"| n/a/{(0.56 - b125['ctat']) * 1e3:.2f} |", text)
+        self.assertIn("`*` nominal-clock value from `2026-12-25-tt-local`, the rerun having none.", text)
+        self.assertIn(f"| `{nom.uid}` | ran, did not finish | `ngspice did not complete "
+                      "within 2400s, killed -- partial streams preserved` |", text)
 
 
 if __name__ == "__main__":
