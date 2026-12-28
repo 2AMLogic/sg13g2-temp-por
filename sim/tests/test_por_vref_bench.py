@@ -79,6 +79,15 @@ class BenchTests(unittest.TestCase):
         self.assertEqual(decks[0], [deck.replace(device.decode(), "") for deck in decks[1]])
         self.assertTrue(all(device.decode() in deck for deck in decks[1]))
 
+    def test_request_pins_one_simulator_thread_without_touching_a_deck(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for capacity in ("spot", "on-demand"):
+                request = run.write_campaign(Path(tmp) / capacity, capacity)
+                spec = json.loads(request.read_text())
+                self.assertEqual(spec["options"], {"ngspice_init": ["set num_threads=1"]})
+                self.assertNotIn("num_threads", "".join(
+                    (request.parent / d["deck"]).read_text() for d in spec["decks"]))
+
     def test_record_prints_the_hash_of_the_export_it_verified_the_decks_against(self):
         uid = "full_slow100ms_tt_m40_108"
         with tempfile.TemporaryDirectory() as tmp:
