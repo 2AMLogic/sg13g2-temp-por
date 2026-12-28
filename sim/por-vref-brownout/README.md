@@ -1,0 +1,59 @@
+# por-vref-brownout — brown-out, restart and mismatch benches for `por_vref`
+
+Issue #86. Every result is a characterization against **proposed** spec rows:
+no pass or fail, no spec row or bound is claimed, and the section 4 coverage
+ladder is not claimed. The DUT is `design/por_vref.spice` as exported; this
+bench never edits it.
+
+```
+python3 sim/por-vref-brownout/run.py submit sim/por-vref-brownout/_build/OUT [REGEX] [--capacity on-demand]
+python3 sim/por-vref-brownout/run.py retry   sim/por-vref-brownout/_build/OUT --attempt N
+python3 sim/por-vref-brownout/run.py record  sim/por-vref-brownout/_build/OUT ID --part waves|mm
+python3 sim/por-vref-brownout/run.py local   OUT UNIT         # one-unit probe only
+```
+
+## Units
+
+- **`wave`**: one supply waveform at 1.20 V on the reference alone. The 37
+  section 3 waveforms of `sim/harness/supply.py` (`vfall` = 0.90 V for the
+  `od` bottoms) plus the ones the catalogue lacks: 0 V dips held 1 µs, 3 µs
+  and 100 µs with a 100 ns return, 1 µs and 100 µs with a 0.12 V/µs return,
+  10 ms with a 12 V/s return (`added_waveforms()`); and 0.40 V holds of 3 µs
+  and 1 ms with a 0.12 V/µs return. Each runs on the `full` circuit at `tt` / `ss` / `ff` and -40 / 27 /
+  125 C, and on the `nostartup` copy (every dip and restart, not the plain
+  ramps). One deck prints scalars only: the released state 1 µs before the
+  fall, the state at the bottom, the end state with every DUT node, the last
+  instant `vref` is outside the band, its largest and smallest values after
+  the recovery, and the largest time step inside and outside the fine window.
+- **`dc`**: the full circuit swept from 1.32 V down, the band centre of every
+  verdict.
+- **`mm`**: a mismatch draw under the PDK `*_mismatch` sections. `.options
+  seed=<k>` sits on line 2, after the title: line 1 is the title, and a seed
+  there is silently ignored. `full` draws k = 1..200 at `tt_mm`, `ss_mm`,
+  `ff_mm` and three temperatures on two ramps; `mm_off` is the same deck with
+  `mm_ok=0` on every instance (the mismatch-off control) at seeds 1..10;
+  `plain` is the same transient under the plain sections.
+
+## Time step
+
+The reference has no comparator edge to resolve, so the fine step is spent
+only where something is fast: a dip keeps its section 3 step (a tenth of the
+falling edge) from 100 ns before the fall through the bottom hold and the
+first 200 µs of the return; a fast ramp keeps its section 3 step over the
+ramp and the first 50 µs of the hold. Elsewhere the step is at most 1 µs, or
+5 µs on a deck with a 12 V/s segment (the mismatch `slow100ms` deck uses
+20 µs, as the start-up bench does). An unconnected `PULSE` source schedules
+the fine window (`harness.supply.tick_source`); the deck prints the largest
+step it took in each region, and the record states both.
+
+## Records
+
+`record --part waves` writes the brown-out, restart and partly discharged
+restart record; `--part mm` the mismatch record. Both read every job under
+OUT (group directories, their numbered slices, and `retry*`), bind each
+unit's deck hash to this generator, and refuse to overwrite. Records are
+append-only; a unit with no result stays visible as such.
+
+`_build/` is git-ignored scratch. Run grids on the Spot fleet
+(`--wait-for-capacity` is set); `--capacity on-demand` runs outside the Spot
+vCPU budget at on-demand rates and is recorded in the record's fleet line.
