@@ -35,6 +35,8 @@ sys.modules["run"] = run
 _saved_record = sys.modules.get("record")
 sys.modules["record"] = record = _load("reset_path_record", "record.py")
 differences = _load("reset_path_differences", "differences.py")
+budget = _load("reset_path_budget", "budget.py")
+compare = _load("reset_path_compare", "compare.py")
 if _saved_record is None:
     del sys.modules["record"]
 else:
@@ -46,6 +48,11 @@ else:
 
 
 class BenchTests(unittest.TestCase):
+    def setUp(self):
+        modules = mock.patch.dict(sys.modules, {"differences": differences})
+        modules.start()
+        self.addCleanup(modules.stop)
+
     def test_campaign_coverage_matches_archived_reports(self):
         records = SIM / "reset-path" / "records"
         retry = "2026-12-26-retry-ladder-rerun-and-res-wcs"
@@ -98,11 +105,7 @@ class BenchTests(unittest.TestCase):
 
     def test_every_unit_has_a_passing_report_entry(self):
         records = SIM / "reset-path" / "records"
-        passed = set()
-        for report in records.glob("*/*-report.json.gz"):
-            for unit in json.loads(gzip.decompress(report.read_bytes()))["units"]:
-                if unit["status"] == "pass":
-                    passed.add(unit["id"])
+        passed = {uid for rid in budget.FIRST_CUT_RECORDS for uid in record.archived_passes(records / rid)}
         self.assertEqual(passed, {u.uid for u in run.units()})
 
         record_id = "2026-12-26-remaining-corners-and-nohys"
@@ -178,7 +181,8 @@ class BenchTests(unittest.TestCase):
         text = run.NETLIST.read_text()
         full = run.dut_netlist("full", text)
         cut = run.dut_netlist("nocap", text)
-        self.assertEqual(set(full) - set(cut), {"XCF flt vss cap_cmim w=58u l=58u m=1"})
+        self.assertEqual(set(full) - set(cut), {"XCF flt vss cap_cmim w=54u l=54u m=1",
+                                               "XCF2 flt vdd cap_cmim w=6u l=6u m=1"})
         self.assertFalse(set(cut) - set(full))
         plain = run.dut_netlist("nohys", text)
         self.assertEqual(set(full) - set(plain),
@@ -791,17 +795,202 @@ class BenchTests(unittest.TestCase):
                           if line.startswith("| full_")}, {"full_bcs_125_120"})
 
     def test_sizing_note_counts_the_units_with_the_10_ns_return(self):
-        fine = differences.with_fine_return()
+        fine = differences.with_fine_return(differences.load(rid) for rid in budget.FIRST_CUT_RECORDS)
         sizing = " ".join((SIM.parent / "design" / "por_reset-sizing.md").read_text().split())
         self.assertIn(f"The 10 ns return is measured at {len(fine['full'])} of the 99 `full` units.", sizing)
 
-    def test_every_full_and_nocap_unit_carries_a_traced_10_ns_return(self):
-        fine = differences.with_fine_return()
+    def test_every_first_cut_full_and_nocap_unit_carries_a_traced_10_ns_return(self):
+        fine = differences.with_fine_return(differences.load(rid) for rid in budget.FIRST_CUT_RECORDS)
         for variant in ("full", "nocap"):
             with self.subTest(variant=variant):
                 self.assertEqual(fine[variant], {u.uid for u in run.units() if u.variant == variant})
         # The nohys deck runs no dip bench, so it measures no return.
         self.assertEqual(fine["nohys"], set())
+
+    def test_split_filter_coverage_matches_its_own_archive(self):
+        record_id = "2026-12-28-split-capacitor-filter"
+        report = differences.section(record_id)
+        self.assertIn("measured in 8 of the 99 `full` units: 8 in this record and 0 in earlier records.",
+                      report[2])
+        self.assertIn("91 have no verified run on this DUT", report[2])
+        self.assertIn("`nocap` 8 of 33, `nohys` 0 of 33", report[2])
+        committed = (record.HERE / "records" / f"{record_id}.md").read_text()
+        self.assertIn("\n".join(report) + "\n\n## Measurement criteria", committed)
+
+    def test_record_discovers_only_verified_coverage_for_its_dut(self):
+        first = run.unit("full", "tt", 27, 1.08)
+        second = run.unit("full", "tt", 27, 1.2)
+        third = run.unit("full", "tt", 27, 1.32)
+        values = {"vrise_rel4_lo": .98, "m_rel4_step": 9.9e-9}
+        transcript = "".join(f"{key} = {value}\n" for key, value in values.items())
+        netlist = hashlib.sha256(run.NETLIST.read_bytes()).hexdigest()
+
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(record, "HERE", Path(tmp)):
+            records = Path(tmp) / "records"
+            cases = (
+                ("prior", netlist, [first, second], [first]),
+                ("candidate", None, [second], [second]),
+                ("other-dut", "1" * 64, [third], [third]),
+            )
+            for name, sha, reported, verified in cases:
+                bundle = records / name
+                bundle.mkdir(parents=True)
+                (bundle / "stdout.json.gz").write_bytes(gzip.compress(json.dumps(
+                    {u.uid: transcript for u in reported}).encode()))
+                (bundle / "full-report.json.gz").write_bytes(gzip.compress(json.dumps(
+                    {"units": [{"id": u.uid, "status": "pass"} for u in reported]}).encode()))
+                if sha:
+                    (records / f"{name}.md").write_text(
+                        f"- DUT `design/por_reset.spice`, SHA-256 `{sha}`.\n"
+                        + record.verified_unit_line([u.uid for u in verified]))
+
+            with mock.patch.object(record, "collect", return_value=({third: values}, {}, {}, {}, {}, {})):
+                record.write_record(Path(tmp), "new", "Single point.")
+            md = (records / "new.md").read_text()
+            self.assertEqual(md.count("## Campaign coverage"), 1)
+            self.assertIn("measured in 2 of the 99 `full` units: 1 in this record and 1 in earlier records.", md)
+            self.assertIn(record.verified_unit_line([third.uid]), md)
+
+    def test_candidate_tally_is_generated_from_verified_archive(self):
+        record_id = "2026-12-28-filter-candidates"
+        records = record.HERE / "records"
+        bundle = records / record_id
+        streams = json.loads(gzip.decompress((bundle / "stdout.json.gz").read_bytes()))
+        with tempfile.TemporaryDirectory() as tmp:
+            for path in bundle.glob("*-report.json.gz"):
+                part = Path(tmp) / path.name.split("-", 1)[0]
+                part.mkdir()
+                report = gzip.decompress(path.read_bytes())
+                (part / "report.json").write_bytes(report)
+                units = json.loads(report)["units"]
+                (part / "request.json").write_text(json.dumps({"decks": [{"id": u["id"]} for u in units]}))
+                for u in units:
+                    artifact = part / "artifacts" / u["id"] / "stdout.bin"
+                    artifact.parent.mkdir(parents=True)
+                    artifact.write_text(streams[u["id"]])
+            results, _, _, expected = compare.collect(Path(tmp))
+        self.assertEqual(len(results), 24)
+        verdict_tables = "\n".join(compare.verdict_tables(results, expected))
+        committed = (records / f"{record_id}.md").read_text()
+        self.assertIn(verdict_tables, committed)
+        self.assertIn("| `split-wide` | 24 | 6 | 0 | 0 |", verdict_tables)
+        self.assertIn("| `split-sc` | 14 | 10 | 0 | 6 |", verdict_tables)
+
+    def test_export_holds_reset_on_both_cold_ramps_and_asserts_on_faults(self):
+        bundle = compare.HERE / "records" / "2026-12-28-cold-start"
+        streams = json.loads(gzip.decompress((bundle / "stdout.json.gz").read_bytes()))
+        passes = record.archived_passes(bundle)
+        points = compare.points(startup=True)
+        self.assertIn(("tt", -40, 1.2), points)
+        self.assertIn(("res_wcs", -40, 1.2), points)
+        for point in points:
+            name = compare.uid("export", *point)
+            with self.subTest(name=name):
+                stream = streams[name]
+                self.assertTrue(any(compare.verified(name, unit, stream) for unit in passes[name]))
+                values = record.parse(stream)
+                self.assertIs(record.cold_score(values, 1), True)
+                self.assertIs(record.cold_score(values, 2), True)
+                self.assertIs(record.fault_score(values, point[2], "4b60"), True)
+                self.assertIs(record.fault_score(values, point[2], "4bod"), True)
+
+    def test_candidate_coverage_counts_complete_failures_and_refusals_once(self):
+        names = [compare.uid("split", *point) for point in compare.points()]
+        for timeout in (True, False):
+            with self.subTest(timeout=timeout), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                for attempt in ("00", "01"):
+                    part = root / "retry" / attempt
+                    part.mkdir(parents=True)
+                    (part / "request.json").write_text(json.dumps({"decks": [{"id": n} for n in names]}))
+                    if timeout:
+                        (part / "report.json").write_text(json.dumps(
+                            {"units": [{"id": n, "status": "timeout"} for n in names]}))
+                records = root / "records"
+                records.mkdir()
+                baseline = "2026-12-28-filter-candidates"
+                (records / baseline).symlink_to(compare.HERE / "records" / baseline)
+                with mock.patch.object(compare, "HERE", root):
+                    compare.write_record(root, "retry", baseline=baseline)
+                text = (root / "records/retry.md").read_text()
+                self.assertIn("5 of 10 units have verified results", text)
+                archived = json.loads(gzip.decompress((records / "retry/expected.json.gz").read_bytes()))
+                self.assertEqual(len(archived), 10)
+                self.assertTrue(set(names).issubset(archived))
+                self.assertIn("| `split` | 0 | 0 | 0 | 30 |", text)
+                self.assertIn("| `split-wide` | 24 | 6 | 0 | 0 |", text)
+
+    def test_refused_request_without_any_report_records_zero_coverage(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            with mock.patch.object(compare.subprocess, "run", return_value=subprocess.CompletedProcess([], 1)) as sim:
+                self.assertEqual(compare.submit(root, "empty", ("export",), local=True), 1)
+                self.assertEqual(sim.call_count, 7)
+            with mock.patch.object(compare, "HERE", root):
+                compare.write_record(root, "empty")
+            text = (root / "records/empty.md").read_text()
+            self.assertIn("0 of 7 units have verified results", text)
+            self.assertIn("| `export` | 0 | 0 | 0 | 42 |", text)
+            self.assertIn("| `res_wcs_-40_1.2` | no run |", text)
+
+    def test_candidate_replay_keeps_the_verified_attempt_over_a_timeout(self):
+        name = compare.uid("split-wide", "tt", 27, 1.2)
+        deck = compare.deck("split-wide", "tt", 27, 1.2)
+        marker = next(line[5:] for line in deck.splitlines() if line.startswith("echo reset_path_complete "))
+        good = f"m_4a_flt = 4.29e-01\n{marker}\n"
+        partial = "m_4a_flt = 9.99e-01\n"
+        deck_sha = hashlib.sha256(deck.encode()).hexdigest()
+
+        def attempt(root, part, status, stream):
+            directory = root / part
+            (directory / "artifacts" / name).mkdir(parents=True)
+            (directory / "request.json").write_text(json.dumps({"decks": [{"id": name}]}))
+            (directory / "report.json").write_text(json.dumps(
+                {"units": [{"id": name, "status": status, "deck_sha256": deck_sha}]}))
+            if stream is not None:
+                (directory / "artifacts" / name / "stdout.bin").write_text(stream)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            attempt(root, "00", "pass", good)
+            attempt(root, "01", "timeout", partial)
+            results, streams, _, _ = compare.collect(root)
+            self.assertEqual(streams[name], good)
+            self.assertEqual(results[name], record.parse(good))
+            self.assertEqual(compare.passed(root), {name})
+
+        with tempfile.TemporaryDirectory() as tmp:
+            # A pass whose transcript is missing is run again.
+            attempt(Path(tmp), "00", "pass", None)
+            self.assertEqual(compare.passed(Path(tmp)), set())
+
+    def test_budget_ignores_the_partial_output_of_a_timed_out_run(self):
+        uid = run.unit("full", "tt", 27, 1.2).uid
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(record, "HERE", Path(tmp)):
+            records = Path(tmp) / "records"
+            for name, status, value in (("earlier", "pass", 0.5), ("later", "timeout", 0.9)):
+                (records / name).mkdir(parents=True)
+                (records / name / "stdout.json.gz").write_bytes(gzip.compress(
+                    json.dumps({uid: f"m_4a_flt = {value}\n"}).encode()))
+                (records / name / "full-report.json.gz").write_bytes(gzip.compress(
+                    json.dumps({"units": [{"id": uid, "status": status}]}).encode()))
+                verified = [uid] if status == "pass" else []
+                (records / f"{name}.md").write_text(record.verified_unit_line(verified))
+            latest = budget.latest(("earlier", "later"))
+            self.assertEqual(latest[uid], ("earlier", {"m_4a_flt": 0.5}))
+            self.assertEqual(budget.latest(("later",)), {})
+
+    def test_candidate_baseline_borrowing_reads_the_archived_split_wide_runs(self):
+        results, streams = {}, {}
+        self.assertEqual(compare.from_candidates(results, streams, "2026-12-28-filter-candidates"), 5)
+        self.assertEqual({compare.split(name)[0] for name in results}, {"split-wide"})
+
+    def test_candidate_campaign_borrowing_uses_the_archived_deck(self):
+        results, streams = {}, {}
+        self.assertEqual(compare.from_campaign(results, streams, "2026-12-28-split-capacitor-filter"), 1)
+        self.assertEqual(set(results), {"split-wide_res_wcs_27_120"})
+        with self.assertRaisesRegex(SystemExit, "no passing full decks matching"):
+            compare.from_campaign({}, {}, "2026-12-28-comparator-second-stage")
 
     def test_campaign_coverage_replays_the_historical_counts_and_coarse_verdicts(self):
         records = SIM / "reset-path" / "records"

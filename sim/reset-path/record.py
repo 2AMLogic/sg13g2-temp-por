@@ -35,6 +35,32 @@ RELEASE_STEPS = {"rel2": ("m_dip2_step",), "rel3": ("m_dip3_step",),
                  "rel4": ("m_4c_hold_step", "m_rel4_step")}
 #: The falling decision is interpolated on the sweep's 10 µs time step.
 FALL_STEP_V = run.QS_RATE * 10e-6
+DUT_SHA = re.compile(r"^- DUT `design/por_reset\.spice`, SHA-256 `([0-9a-f]{64})`\.$", re.MULTILINE)
+VERIFIED_UNITS = re.compile(r"^<!-- reset-path-verified-units: (\[.*\]) -->$", re.MULTILINE)
+
+
+def dut_sha(markdown_path: Path) -> str | None:
+    """The archived campaign's exported-netlist identity, if recorded."""
+    if markdown_path.is_file():
+        match = DUT_SHA.search(markdown_path.read_text())
+        if match:
+            return match[1]
+    return None
+
+
+def archived_passes(bundle: Path) -> dict[str, list[dict]]:
+    """Passing report entries from a campaign bundle, grouped by unit ID."""
+    passed = {}
+    for report in sorted(bundle.glob("*-report.json.gz")):
+        for entry in json.loads(gzip.decompress(report.read_bytes()))["units"]:
+            if entry["status"] == "pass":
+                passed.setdefault(entry["id"], []).append(entry)
+    return passed
+
+
+def verified_unit_line(ids: list[str]) -> str:
+    """Persist the writer's verification decisions for later coverage replays."""
+    return f"<!-- reset-path-verified-units: {json.dumps(sorted(ids))} -->"
 
 
 def job_label(out_dir: Path, directory: Path) -> str:
@@ -98,12 +124,14 @@ def fleet_refusals(out_dir: Path) -> dict:
     return out
 
 
-def collect(out_dir: Path) -> tuple[dict, dict, dict, dict, dict, dict]:
+def collect(out_dir: Path, *, netlist: str | None = None) -> tuple[dict, dict, dict, dict, dict, dict]:
     """Accept only a completed transcript named by a unique, matching report entry.
 
     A group split into slice jobs is read slice by slice. A verified result from
     an earlier slice stands; a unit that failed there is read again from a
     later slice that re-ran it."""
+    if netlist is None:
+        netlist = run.NETLIST.read_text()
     units = run.units()
     results = {u: {} for u in units}
     streams, unfinished, backends, jobs, aborted = {}, {}, {}, {}, {}
@@ -130,7 +158,7 @@ def collect(out_dir: Path) -> tuple[dict, dict, dict, dict, dict, dict]:
                 if entry.get("status") != "pass":
                     unfinished[u.uid] = entry
                     continue
-                expected = run.deck(u)
+                expected = run.deck(u, netlist=netlist)
                 digest = hashlib.sha256(expected.encode()).hexdigest()
                 marker = next(line[5:] for line in expected.splitlines() if line.startswith("echo reset_path_complete "))
                 transcript = stream.splitlines()
@@ -647,8 +675,10 @@ def job_lines(jobs: dict) -> list[str]:
 
 def markdown(results: dict, unfinished: dict, backends: dict, record_id: str,
              refusals: dict | None = None, subset_reason: str | None = None,
-             jobs: dict | None = None, aborted: dict | None = None) -> str:
-    netlist_sha = hashlib.sha256(run.NETLIST.read_bytes()).hexdigest()
+             jobs: dict | None = None, aborted: dict | None = None,
+             *, netlist_sha: str | None = None, coverage: tuple[str, ...] = ()) -> str:
+    if netlist_sha is None:
+        netlist_sha = hashlib.sha256(run.NETLIST.read_bytes()).hexdigest()
     ran = sum(bool(v) for v in results.values())
     total = len(results)
     out = [f"# Record {record_id}: por_reset reset-path characterization", ""]
@@ -670,6 +700,7 @@ def markdown(results: dict, unfinished: dict, backends: dict, record_id: str,
         "no mismatch or layout parasitics.",
         "",
         f"- DUT `design/por_reset.spice`, SHA-256 `{netlist_sha}`.",
+        verified_unit_line([u.uid for u, values in results.items() if values]),
         f"- Ideal reference {run.VREF_V:g} V, starts at {run.T_REF_S:g} s and rises over "
         f"{run.T_REF_RISE_S*1e6:g} µs. The comparator bias comes from the DUT.",
         "- Each transient starts discharged (`uic`). The standard pin load is 10 pF to ground "
@@ -679,6 +710,7 @@ def markdown(results: dict, unfinished: dict, backends: dict, record_id: str,
         "- ngspice via `klt sim`: " + ", ".join(f"{g} ({b})" for g, b in backends.items()),
         *job_lines(jobs or {}),
         "",
+        *coverage,
         "## Measurement criteria",
         "",
         "- Trips use a 12 V/s ramp. The low endpoint must stay below half-rail and the high endpoint "
@@ -719,7 +751,7 @@ def markdown(results: dict, unfinished: dict, backends: dict, record_id: str,
         "1 ms less 1 µs from leaving 0.20 V to half-rail is outside. A pin that reaches half-rail with VDD below "
         f"{RISE_MIN:g} V is outside whatever the trip uncertainty. Reaching half-rail more than "
         f"1 ms after VDD reaches {RISE_MAX:g} V also misses the independent row 2 deadline.",
-        "- The nocap control removes CF. A negative 4a margin from a released state shows a "
+        "- The nocap control removes both deglitch capacitors, CF and CF2. A negative 4a margin from a released state shows a "
         "false assertion. The nohys control bypasses RB2 permanently; compare its paired "
         "difference with the 5 mV resolution.",
         "- An analysis ngspice aborts is retried on " + ", ".join(f"`{o}`" for o in run.RECOVERY) +
@@ -740,13 +772,16 @@ def markdown(results: dict, unfinished: dict, backends: dict, record_id: str,
 
 
 def write_record(out_dir: Path, record_id: str, subset_reason: str | None = None) -> None:
+    from differences import campaign_section
+
     records = HERE / "records"
     md, bundle = records / f"{record_id}.md", records / record_id
     if md.exists() or bundle.exists():
         raise SystemExit(f"record {record_id} already exists; records are append-only")
     if not out_dir.is_dir():
         raise SystemExit(f"campaign directory does not exist: {out_dir}")
-    results, streams, unfinished, backends, jobs, aborted = collect(out_dir)
+    netlist = run.NETLIST.read_bytes()
+    results, streams, unfinished, backends, jobs, aborted = collect(out_dir, netlist=netlist.decode())
     refusals = fleet_refusals(out_dir)
     ran = sum(bool(v) for v in results.values())
     failed = any(entry.get("status") in ("error", "timeout") for entry in unfinished.values())
@@ -755,8 +790,11 @@ def write_record(out_dir: Path, record_id: str, subset_reason: str | None = None
     subset_reason = (subset_reason or "").strip()
     if ran < len(results) and not subset_reason:
         raise SystemExit(f"partial campaign ({ran} of {len(results)} units): provide --subset-reason")
+    netlist_sha = hashlib.sha256(netlist).hexdigest()
+    now = {u.uid: v for u, v in results.items() if v}
+    coverage = campaign_section(record_id, now, netlist_sha)
     text = markdown(results, unfinished, backends, record_id, refusals, subset_reason,
-                    jobs, aborted)
+                    jobs, aborted, netlist_sha=netlist_sha, coverage=(*coverage, ""))
     paths = [directory / "report.json" for group in backends
              for directory in run.job_dirs(out_dir, group) if (directory / "report.json").is_file()]
     paths += [detail["path"] for detail in refusals.values()]

@@ -8,8 +8,9 @@ Prints markdown: how each unit of RECORD_ID differs from the latest earlier
 record that measured it (by default the three fleet records whose decks
 predate the 10 ns return). Every proposed-target verdict that changed, the
 measurements taken before the 12 V/s return that moved, and the return itself
-with its bracket, step and 4d verdict. Pass any additional prior records in
-commit order with --prior-coverage to include them in the coverage totals.
+with its bracket, step and 4d verdict. The coverage totals discover archived
+campaigns with the same DUT SHA-256. Pass --prior-coverage to replay a historical
+snapshot using only the comparison records and the named campaigns.
 Standard library only.
 """
 
@@ -17,6 +18,7 @@ from __future__ import annotations
 
 import argparse
 import gzip
+import hashlib
 import json
 import re
 import sys
@@ -95,10 +97,19 @@ def gloss(key: str) -> str:
 
 
 def load(record_id: str) -> dict[str, dict]:
-    """Unit -> measurements, from a record's archived ngspice output."""
+    """Unit -> measurements, from the passing entries of an archived campaign."""
     path = record.HERE / "records" / record_id / "stdout.json.gz"
+    passed = record.archived_passes(path.parent)
+    md = path.parent.parent / f"{record_id}.md"
+    verified = record.VERIFIED_UNITS.search(md.read_text()) if md.is_file() else None
+    if verified:
+        # A report can pass even when the writer rejects its deck or transcript.
+        passed = {uid: passed[uid] for uid in json.loads(verified[1]) if uid in passed}
     return {uid: record.parse(stream)
-            for uid, stream in json.loads(gzip.decompress(path.read_bytes())).items()}
+            for uid, stream in json.loads(gzip.decompress(path.read_bytes())).items()
+            if any(not entry.get("stdout_sha256")
+                   or entry["stdout_sha256"] == hashlib.sha256(stream.encode()).hexdigest()
+                   for entry in passed.get(uid, ()))}
 
 
 def traces_return(v: dict) -> bool:
@@ -107,11 +118,8 @@ def traces_return(v: dict) -> bool:
     return "vrise_rel4_lo" in v and record.resolved(v, "m_rel4_step")
 
 
-def with_fine_return(results: Iterable[dict[str, dict]] | None = None) -> dict[str, set[str]]:
-    """Variant -> units with a 10 ns return in the supplied results or the whole archive."""
-    if results is None:
-        results = (load(path.parent.name)
-                   for path in sorted((record.HERE / "records").glob("*/stdout.json.gz")))
+def with_fine_return(results: Iterable[dict[str, dict]]) -> dict[str, set[str]]:
+    """Variant -> units with a 10 ns return in the supplied results."""
     out: dict[str, set[str]] = {variant: set() for variant in run.VARIANTS}
     for measurements in results:
         for uid, v in measurements.items():
@@ -223,7 +231,7 @@ def coverage(now: dict[str, dict], units: dict[str, run.Unit],
              prior: list[dict[str, dict]]) -> list[str]:
     """Report 10 ns coverage and grade the outstanding units from the archived measurements."""
     archives = [*prior, now]
-    fine = with_fine_return(archives)
+    fine = with_fine_return(({uid: v for uid, v in archive.items() if uid in units} for archive in archives))
     grid = {variant: sum(u.variant == variant for u in units.values()) for variant in run.VARIANTS}
     full = [u for u in units.values() if u.variant == "full"]
     here = sum(traces_return(now.get(u.uid, {})) for u in full)
@@ -233,13 +241,16 @@ def coverage(now: dict[str, dict], units: dict[str, run.Unit],
     outstanding = [u for u in full if u.uid not in fine["full"]]
     if outstanding:
         latest = {uid: v for archive in archives for uid, v in archive.items() if v}
-        scores = {u.uid: record.release_score(latest.get(u.uid, {}), u.vdd, "rel4")
-                  for u in outstanding}
+        scores = {u.uid: record.release_score(latest[u.uid], u.vdd, "rel4")
+                  for u in outstanding if u.uid in latest}
         verdicts = list(scores.values())
         counts = ", ".join(f"{verdicts.count(score)} {LABEL[score]}"
                            for score in (False, None, True) if score in verdicts)
-        summary += (f" The other {len(outstanding)} still need the 10 ns return. "
-                    f"Their archived row 4d results are {counts}.")
+        summary += f" The other {len(outstanding)} still need the 10 ns return."
+        if counts:
+            summary += f" Their archived row 4d results are {counts}."
+        if missing := len(outstanding) - len(scores):
+            summary += f" {missing} have no verified run on this DUT."
         misses = [f"`{uid}`" for uid, score in scores.items() if score is False]
         if misses:
             summary += f" The units already outside row 4d are {', '.join(misses)}."
@@ -248,26 +259,38 @@ def coverage(now: dict[str, dict], units: dict[str, run.Unit],
             "and brackets its return the same way, the `nohys` deck runs no dip bench and measures none."]
 
 
-def section(record_id: str, earlier: tuple[str, ...] = EARLIER,
-            *, prior_coverage: tuple[str, ...] = ()) -> list[str]:
-    """The campaign coverage of one record: the return, then the differences."""
+def campaign_section(record_id: str, now: dict[str, dict], netlist_sha: str | None,
+                     earlier: tuple[str, ...] | None = None,
+                     *, prior_coverage: tuple[str, ...] | None = None) -> list[str]:
+    """Render coverage for this DUT and differences from the comparison runs."""
+    records = record.HERE / "records"
+    if earlier is None:
+        earlier = tuple(rid for rid in EARLIER if (records / rid / "stdout.json.gz").is_file())
     comparisons = [load(rid) for rid in earlier]
-    baseline = {uid: v for results in comparisons for uid, v in results.items()}
-    prior = comparisons + [load(rid) for rid in prior_coverage]
-    now = load(record_id)
+    baseline = {uid: v for results in comparisons for uid, v in results.items() if v}
+    if prior_coverage is None:
+        candidates = tuple(path.parent.name for path in sorted(records.glob("*/stdout.json.gz")))
+    else:
+        candidates = (*earlier, *prior_coverage)
+    prior = [load(rid) for rid in dict.fromkeys(candidates)
+             if rid != record_id and netlist_sha and record.dut_sha(records / f"{rid}.md") == netlist_sha]
     units = {u.uid: u for u in run.units()}
-    ran = sorted(uid for uid, v in now.items() if v and units[uid].variant == "full")
+    ran = sorted(uid for uid, v in now.items() if v and uid in units and units[uid].variant == "full")
     changes = {uid: verdict_changes(baseline.get(uid, {}), now[uid], units[uid])
                for uid in ran if baseline.get(uid)}
     kept = [uid for uid in changes if not changes[uid]]
     flipped = [uid for uid in ran if changes.get(uid)]
     links = ", ".join(f"[{e}]({e}.md)" for e in reversed(earlier))
-    out = ["## Campaign coverage", "", *coverage(now, units, prior), "",
+    scope = ("Coverage counts use this record’s DUT SHA-256. The comparisons below can include earlier DUTs."
+             if netlist_sha else "This record predates DUT hashes, so the coverage counts reflect this run alone.")
+    out = ["## Campaign coverage", "", *coverage(now, units, prior), "", scope, "",
            "### The 12 V/s return in this record", "",
            "| Unit | Largest step over the return (ns) | Crossing bracket (V) | Leaving 0.20 V (µs) | "
            "Reaching half-rail (µs) | VDD at half-rail (V) | Within 4d |",
            "|---|---:|---|---|---|---|---|"]
     out += [f"| {uid} | " + " | ".join(return_cells(units[uid], now[uid])) + " |" for uid in ran]
+    if not earlier:
+        return out
     out += ["", f"### Differences before the return from the {links} records", "",
             f"{len(kept)} of the {len(changes)} units with an earlier result keep every verdict "
             f"before the return; {len(flipped)} change at least one.", "",
@@ -298,16 +321,25 @@ def section(record_id: str, earlier: tuple[str, ...] = EARLIER,
     return out
 
 
+def section(record_id: str, earlier: tuple[str, ...] | None = None,
+            *, prior_coverage: tuple[str, ...] | None = None) -> list[str]:
+    records = record.HERE / "records"
+    md = records / f"{record_id}.md"
+    if not md.is_file() or not md.read_text().startswith(f"# Record {record_id}: por_reset reset-path characterization"):
+        raise SystemExit(f"record {record_id} is not an archived reset-path campaign")
+    return campaign_section(record_id, load(record_id), record.dut_sha(md), earlier, prior_coverage=prior_coverage)
+
+
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("record_id")
     parser.add_argument("earlier", nargs="*", metavar="EARLIER_ID",
                         help="comparison records in commit order (defaults to the three fleet baselines)")
-    parser.add_argument("--prior-coverage", nargs="+", metavar="RECORD_ID", default=(),
-                        help="additional prior records in commit order for coverage only")
+    parser.add_argument("--prior-coverage", nargs="+", metavar="RECORD_ID",
+                        help="limit coverage to the comparison records and these additional records")
     args = parser.parse_args(argv)
-    print("\n".join(section(args.record_id, tuple(args.earlier) or EARLIER,
-                            prior_coverage=tuple(args.prior_coverage))))
+    print("\n".join(section(args.record_id, tuple(args.earlier) or None,
+                            prior_coverage=None if args.prior_coverage is None else tuple(args.prior_coverage))))
     return 0
 
 
