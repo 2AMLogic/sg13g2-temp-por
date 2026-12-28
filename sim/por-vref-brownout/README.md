@@ -23,10 +23,14 @@ python3 sim/por-vref-brownout/run.py local   OUT UNIT         # one-unit probe o
   125 C, and on the `nostartup` copy (every dip and restart, not the plain
   ramps). One deck prints scalars only: the released state 1 µs before the
   fall, the state at the bottom, the end state with every DUT node, the last
-  instant `vref` is outside the band, its largest and smallest values after
+  instant `vref` is outside the ±2% full-circuit DC band, its largest and smallest values after
   the recovery, and the largest time step inside and outside the fine window.
-- **`dc`**: the full circuit swept from 1.32 V down, the band centre of every
-  verdict.
+  Timed decks first run the full-circuit DC sweep at the same corner and
+  temperature. They reset before starting the transient with `uic`. The
+  `nostartup` deck removes its startup devices at that reset. The sampled DC
+  voltage at 1.20 V centres both the settling band and the end-state check.
+- **`dc`**: a separate full-circuit sweep from 1.32 V down for the DC table
+  and for classifying endpoints in earlier decks.
 - **`mm`**: a mismatch draw under the PDK `*_mismatch` sections. `.options
   seed=<k>` sits on line 2, after the title: line 1 is the title, and a seed
   there is silently ignored. `full` draws k = 1..200 at `tt_mm`, `ss_mm`,
@@ -52,7 +56,15 @@ step it took in each region, and the record states both.
 restart record; `--part mm` the mismatch record. Both read every job under
 OUT (group directories, their numbered slices, and `retry*`), bind each
 unit's deck hash to this generator, and refuse to overwrite. Records are
-append-only; a unit with no result stays visible as such.
+append-only. Attempt 3 (Q3 self-heating disabled) appears in its own section
+and bundle file. Requests awaiting results, refused launches and units with
+incomplete output are identified separately. `retry --dry-run` writes preview
+decks only. Collect the outstanding reports or inspect the refused requests
+before resubmitting them.
+
+The [correction to the December 28 records](records/2026-12-28-a1-correction.md)
+gives the whole-window undershoots and the settling times supported by the
+archived scalar measurements. It also corrects the fleet timing comparison.
 
 `_build/` is git-ignored scratch. Run grids on the Spot fleet
 (`--wait-for-capacity` is set); `--capacity on-demand` runs outside the Spot

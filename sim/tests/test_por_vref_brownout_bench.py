@@ -1,10 +1,18 @@
 """The por_vref brown-out and mismatch benches stay in step with the netlist and generator."""
 
+import contextlib
+import gzip
 import hashlib
 import importlib.util
+import io
+import json
+import shutil
+import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 SIM = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(SIM))
@@ -151,12 +159,42 @@ class BenchTests(unittest.TestCase):
     def test_each_dip_deck_samples_the_released_state_and_the_bottom(self):
         names = run.measurement_names(unit("full_4b-od-3us_tt_27"))
         for name in ("vref_predip", "ic1_predip", "vref_bottom", "ic1_bottom", "vdd_bottom",
-                     "v_na_bottom", "v_su_on_bottom", "t_last_out", "vmax_rec", "vmin_after",
+                     "v_na_bottom", "v_su_on_bottom", "t_last_out_dc", "vref_dc", "vmax_rec", "vmin_rec",
                      "step_window", "step_out", "t_active"):
             self.assertIn(name, names)
         ramp = run.measurement_names(unit("full_W-1ms_tt_27"))
         self.assertNotIn("vref_predip", ramp)
-        self.assertIn("t_last_out", ramp)
+        self.assertIn("t_last_out_dc", ramp)
+
+    @unittest.skipUnless(shutil.which("ngspice"), "ngspice is required for the transient probe")
+    def test_offset_endpoint_uses_dc_for_both_settling_and_state(self):
+        # Run the generated recovery measurements on a known voltage trajectory.
+        # The source has DC 0.500 V and spends the first millisecond of the
+        # recovery at 0.514 V before settling to 0.509 V (inside the DC band).
+        u = unit("full_W-1ms_tt_27")
+        w = run.WAVES[u.name]
+        t = w.t_recover
+        circuit = ["Offset endpoint", "Vdd vdd 0 1.2", "Rdd vdd 0 1k",
+                   f"Vref vref 0 DC 0.5 PWL(0 .514 {t + .001} .514 {t + .001001} .509)",
+                   ".control", "set numdgt=10"]
+        for line in run.wave_control(u, 0):
+            # The test source supplies vref directly, with no DUT internals.
+            if line.startswith("save "):
+                line = "save v(vref) v(vdd)"
+            if line.startswith("meas tran ") and "v(vref)" not in line:
+                continue
+            circuit.append(line)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "probe.spice"
+            path.write_text("\n".join([*circuit, ".endc", ".end", ""]))
+            result = subprocess.run(["ngspice", "-b", str(path)], capture_output=True,
+                                    text=True, check=True)
+        v = record.parse(result.stdout)
+        self.assertEqual(v["vref_dc"], 0.500)
+        self.assertAlmostEqual(v["vref_end"], 0.509)
+        self.assertAlmostEqual(record.settling(v, t)[0], 0.001, delta=2e-6)
+        self.assertTrue(record.started({**v, "ic1_end": 4e-7}, None))
+        self.assertFalse(record.started({**v, "ic1_end": 4e-7, "vref_end": 0.514}, None))
 
     def test_jobs_are_sliced_inside_the_fleet_ceiling(self):
         members = [u for u in run.units() if u.group == "mm-tt"]
@@ -197,12 +235,22 @@ class CriteriaTests(unittest.TestCase):
                          "active but out of band (+0.0 %)")
 
     def test_settling_time_is_measured_from_the_recovery(self):
-        v = {"t_last_out": 0.0022, "vref_end": 0.5, "vmax_rec": 0.52, "vmin_after": 0.495}
-        for got, want in zip(record.settling(v, 0.0021), (100e-6, 0.02, 0.005)):
+        v = {"t_last_out_dc": 0.0022, "vref_dc": 0.5, "vref_end": 0.5, "vmax_rec": 0.52,
+             "vmin_rec": 0.44, "vmin_after": 0.495}
+        for got, want in zip(record.settling(v, 0.0021), (100e-6, 0.02, 0.06)):
             self.assertAlmostEqual(got, want)
         self.assertEqual(record.settling(v, 0.0023)[0], 0.0)
         self.assertEqual(record.settling({"vref_end": 0.5}, 0.0021), (None, None, None))
         self.assertEqual(record.settling(v, None), (None, None, None))
+
+    def test_archived_extrema_can_establish_zero_settling_only(self):
+        v = {"vref_end": 0.509, "vmin_rec": 0.485, "vmax_rec": 0.514, "t_last_out": 0.0022}
+        time, over, under = record.settling(v, 0.002, 0.500)
+        self.assertIsNone(time)
+        self.assertAlmostEqual(over, 0.005)
+        self.assertAlmostEqual(under, 0.024)
+        self.assertEqual(record.settling({**v, "vmin_rec": 0.495, "vmax_rec": 0.509},
+                                         0.002, 0.500)[0], 0)
 
     def test_released_before_dip(self):
         self.assertEqual(record.released_before_dip({"ic1_predip": 4e-7, "vref_predip": 0.5}, 0.5),
@@ -238,6 +286,7 @@ class CampaignTests(unittest.TestCase):
         self.assertEqual(campaign.measured[dc]["vref_120"], 0.498)
         self.assertEqual(campaign.failures[dc][0][1], "doAnalyses: TRAN: Timestep too small")
         self.assertEqual(campaign.unfinished, {})
+        self.assertEqual(campaign.incomplete, {"full_dc_ss_27": ["positive vref_120"]})
         self.assertEqual(campaign.jobs[0][2]["units"][0]["id"], dc)
 
     def test_an_unfinished_unit_keeps_its_last_failure(self):
@@ -252,10 +301,9 @@ class CampaignTests(unittest.TestCase):
             record.Campaign([(0, Path("/a"), {"units": []}, lambda uid: "", lambda uid: "")])
 
     def test_a_record_part_keeps_only_its_groups(self):
-        import json
         ids = ["full_dc_tt_27", "full_fast10us_tt_mm_27_s001", "mm_off_fast10us_tt_mm_27_s001"]
         report = {"units": [{"id": i, "status": "pass", "deck_sha256": "x"} for i in ids]}
-        stdout = lambda uid: "vref_120 = 0.5\n" if uid.endswith("_dc_tt_27") else "vref_end = 0.5\n"
+        stdout = lambda uid: "vref_120 = 0.5\n" if uid.endswith("_dc_tt_27") else "reached = 1\nic1_end = 4e-7\nvref_end = 0.5\n"
         campaign = record.Campaign([(0, Path("/a"), report, stdout, lambda uid: "")])
         self.assertEqual(set(campaign.measured), set(ids))
         waves = record.filter_campaign(campaign, "waves")
@@ -291,15 +339,184 @@ class CampaignTests(unittest.TestCase):
         self.assertIn("degenerate: no Q1 current, vref held up by R3 current alone", md)
         self.assertIn("the same die `3` on the `slow100ms` ramp", md)
 
+    def test_incomplete_pass_can_be_recovered_by_a_later_schematic_attempt(self):
+        uid = "full_fast10us_tt_mm_27_s001"
+        report = {"units": [{"id": uid, "status": "pass"}]}
+        incomplete = (0, Path("/a"), report, lambda uid: "reached = 1", lambda uid: "")
+        finished = (2, Path("/b"), report, lambda uid: "reached = 1\nic1_end = 4e-7\nvref_end = 0.5",
+                    lambda uid: "")
+        campaign = record.Campaign([incomplete])
+        self.assertNotIn(uid, campaign.measured)
+        self.assertEqual(campaign.incomplete[uid], ["vref_end", "ic1_end"])
+        stats = "\n".join(record.mm_tables(campaign))
+        self.assertIn("started 0, **not started 0**; undetermined 1", stats)
+        self.assertNotIn("No draw failed", stats)
+        recovered = record.Campaign([incomplete, finished])
+        self.assertEqual(recovered.incomplete, {})
+        self.assertEqual(recovered.attempts[uid], 2)
+        self.assertIn(uid, recovered.measured)
+
+    def test_model_results_are_isolated_even_when_a_schematic_attempt_exists(self):
+        dip = "full_z-1us-100ns_tt_27"
+        twin = "nostartup_z-1us-100ns_tt_27"
+        mm = "full_fast10us_tt_mm_27_s001"
+        values = "reached = 1\nvref_end = 0.5\nic1_end = 4e-7\nvref_predip = 0.5\nic1_predip = 4e-7"
+        dc = "full_dc_tt_27"
+        entries = [{"id": dc, "status": "pass"}, {"id": dip, "status": "fail"},
+                   {"id": twin, "status": "pass"}]
+        runs = [(0, Path("/a"), {"units": entries},
+                 {dc: "vref_120 = 0.5", dip: "", twin: "reached = 1\nvref_end = 0.1\nic1_end = 0"}.get,
+                 lambda uid: ""),
+                (3, Path("/b"), {"units": [{"id": uid, "status": "pass"} for uid in (dip, mm, twin)]},
+                 lambda uid: values, lambda uid: "")]
+        campaign = record.Campaign(runs)
+        self.assertEqual(set(campaign.measured), {dc, twin})
+        self.assertIn(dip, campaign.unfinished)
+        self.assertEqual(campaign.measured[twin]["vref_end"], 0.1)
+        self.assertEqual(set(campaign.model_variants), {dip, mm, twin})
+        self.assertIn(dip, "\n".join(record.model_variant_lines(campaign)))
+        refs = {("tt", 27): {"vref_120": 0.5}}
+        self.assertIn("full**: 0 reported dip units", "\n".join(record.restart_summary(campaign, refs)))
+        self.assertIn("miss, not a restart): 0; undetermined: 1", "\n".join(record.restart_summary(campaign, refs)))
+        self.assertIn("no result", record.repair_of(campaign, unit(twin), refs)[1])
+        self.assertIn("No schematic mismatch draw", "\n".join(record.mm_tables(campaign)))
+        self.assertIn("| full | 405 | 0 |", record.coverage_lines(campaign, "waves"))
+
+    def test_end_voltage_range_and_activation_use_their_declared_populations(self):
+        uid = "full_fast10us_tt_mm_27_s"
+        draws = [(0.50, 4e-7, 20e-6), (0.51, 4e-7, 5e-6), (0.10, 1e-12, None)]
+        streams = {}
+        for seed, (vref, ic1, t) in enumerate(draws, 1):
+            streams[f"{uid}{seed:03d}"] = (f"reached = 1\nvref_end = {vref}\nic1_end = {ic1}\n"
+                                            + (f"t_active = {t}" if t else ""))
+        campaign = record.Campaign([(0, Path("/a"), {"units": [{"id": k, "status": "pass"} for k in streams]},
+                                     streams.get, lambda uid: "")])
+        lines = "\n".join(record.mm_tables(campaign))
+        self.assertIn("mean 0.5050 V", lines)
+        self.assertIn("min 0.1000 max 0.5100", lines)
+        self.assertIn("supply at activation mean 0.900 V sigma 424.3 mV", lines)
+
+    def test_append_only_correction_matches_all_archived_recovery_windows(self):
+        records = run.HERE / "records"
+        bundle = records / "2026-12-28-brownout-restart-a1"
+        correction = (records / "2026-12-28-a1-correction.md").read_text()
+        streams = json.loads(gzip.decompress((bundle / "stdout.json.gz").read_bytes()))
+        reports = json.loads(gzip.decompress((bundle / "reports.json.gz").read_bytes()))
+        runs = [(j["attempt"], Path(j["directory"]), j["report"], streams.get, lambda uid: "")
+                for j in reports]
+        campaign = record.Campaign(runs)
+        checked = 0
+        for uid, v in campaign.measured.items():
+            u = campaign.grid[uid]
+            if u.kind != "wave":
+                continue
+            _, corner, temp = uid.rsplit("_", 2)
+            dc = campaign.measured[f"full_dc_{corner}_{temp}"]
+            time, over, under = record.settling(v, run.WAVES[u.name].t_recover, dc["vref_120"])
+            self.assertIn(f"| `{uid}` | {v['vref_end']:.6f} | {v['vmin_rec']:.6f} | {v['vmax_rec']:.6f} "
+                          f"| {over * 1000:.1f} | {under * 1000:.1f} | "
+                          f"{'unavailable' if time is None else f'{time * 1e6:g}'} |", correction)
+            checked += 1
+        self.assertEqual(checked, 12)
+
     def test_deck_hashes_bind_to_the_generator(self):
         u = unit("full_4a-100ns_tt_27")
-        entry = {"id": u.uid, "status": "pass",
-                 "deck_sha256": hashlib.sha256(run.deck(u).encode()).hexdigest()}
-        campaign = record.Campaign([(0, Path("/a"), {"units": [entry]}, lambda uid: "", lambda uid: "")])
-        campaign.verify_decks(run.netlist_text(run.NETLIST.read_bytes()))
-        with self.assertRaises(SystemExit) as caught:
-            campaign.verify_decks(run.netlist_text(run.NETLIST.read_bytes().replace(b".ends", b"R x y 1\n.ends")))
-        self.assertIn("does not match this generator", str(caught.exception))
+        netlist = run.netlist_text(run.NETLIST.read_bytes())
+        for legacy in (False, True):
+            with self.subTest(legacy=legacy):
+                digest = hashlib.sha256(run.deck(u, legacy=legacy).encode()).hexdigest()
+                entry = {"id": u.uid, "status": "pass", "deck_sha256": digest}
+                campaign = record.Campaign([(0, Path("/a"), {"units": [entry]}, lambda uid: "", lambda uid: "")])
+                campaign.verify_decks(netlist)
+                with self.assertRaisesRegex(SystemExit, "does not match this generator"):
+                    campaign.verify_decks(netlist.replace(".ends", "R x y 1\n.ends"))
+
+
+class CommandTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.out = Path(tmp.name) / "campaign"
+        self.out.mkdir()
+        self.launch = self.enterContext(mock.patch.object(run, "launch"))
+        self.enterContext(mock.patch.dict(sys.modules, record=record))
+        self.enterContext(mock.patch.object(run, "capacity", "spot"))
+
+    def job(self, path, uid, *, status=None, stdout="", refused=False):
+        directory = self.out / path
+        directory.mkdir(parents=True)
+        (directory / "request.json").write_text(json.dumps({"decks": [{"id": uid}]}))
+        if refused:
+            (directory / "stdout.json").write_text('{"error": {"code": "batch_no_capacity"}}')
+        if status:
+            entry = {"id": uid, "status": status, "deck_sha256": hashlib.sha256(
+                     run.deck(unit(uid), record.attempt_of(directory)).encode()).hexdigest()}
+            (directory / "report.json").write_text(json.dumps({"units": [entry]}))
+            dest = directory / "artifacts" / uid
+            dest.mkdir(parents=True)
+            (dest / "stdout.bin").write_text(stdout)
+
+    def test_retry_preview_never_launches(self):
+        uid = "full_z-1us-100ns_tt_27"
+        self.job("full", uid, status="timeout")
+        with contextlib.redirect_stdout(io.StringIO()):
+            result = run.main(["retry", str(self.out), "--attempt", "1", "--dry-run",
+                               "--capacity", "on-demand"])
+        self.assertEqual(result, 0)
+        self.launch.assert_not_called()
+        request = json.loads((self.out / "retry1/preview/full/request.json").read_text())
+        self.assertEqual(request["decks"][0]["id"], uid)
+        self.assertEqual(request["batch"]["capacity"], "on-demand")
+        self.assertFalse((self.out / "retry1/full").exists())
+
+    def test_invalid_concurrency_is_rejected_at_parse_time(self):
+        for cmd in ("submit", "retry"):
+            for value in ("0", "-1"):
+                argv = [cmd, str(self.out), "--in-flight", value]
+                if cmd == "retry":
+                    argv.extend(["--attempt", "1"])
+                with self.subTest(cmd=cmd, value=value), contextlib.redirect_stderr(io.StringIO()):
+                    with self.assertRaises(SystemExit) as error:
+                        run.main(argv)
+                    self.assertEqual(error.exception.code, 2)
+        self.assertEqual(list(self.out.iterdir()), [])
+        self.launch.assert_not_called()
+
+    def test_pending_and_refused_requests_are_reported_without_duplicate_launch(self):
+        uid = "full_z-1us-100ns_tt_27"
+        self.job("full/00", uid)
+        self.job("full/01", "full_4a-100ns_tt_27", refused=True)
+        for directory in (None, "dc", "retry1/full"):
+            if directory == "dc":
+                self.job(directory, "full_dc_tt_27", status="pass", stdout="vref_120 = 0.5")
+            elif directory:
+                self.job(directory, uid, status="timeout")
+            output = io.StringIO()
+            with contextlib.redirect_stdout(output):
+                result = run.main(["retry", str(self.out), "--attempt", "2"])
+            self.assertNotEqual(result, 0)
+            self.assertIn("full/00 (no report collected", output.getvalue())
+            self.assertIn("full/01 (launch refused", output.getvalue())
+            self.assertNotIn("All units passed", output.getvalue())
+            self.launch.assert_not_called()
+
+    def test_record_only_cites_the_supplied_fleet_evidence(self):
+        self.job("dc", "full_dc_tt_27", status="pass", stdout="vref_120 = 0.5")
+        dest = self.out.parent / "bench"
+        supplied = self.out.parent / "probe.json"
+        supplied.write_text(json.dumps({"units": [{"id": "probe", "deck_sha256": "ab" * 32,
+                                                  "status": "pass", "duration_s": 1.25}]}))
+        with mock.patch.object(record, "HERE", dest), contextlib.redirect_stdout(io.StringIO()):
+            record.write_record(self.out, "without")
+            record.write_record(self.out, "with", bisect=supplied)
+        records = dest / "records"
+        self.assertNotIn("fleet-bisect", (records / "without.md").read_text())
+        text = (records / "with.md").read_text()
+        self.assertIn("with/fleet-bisect.json.gz", text)
+        self.assertIn("| pass | 1.250 |", text)
+        self.assertNotIn("42.3 s", text)
+        self.assertEqual(gzip.decompress((records / "with/fleet-bisect.json.gz").read_bytes()),
+                         supplied.read_bytes())
 
 
 if __name__ == "__main__":

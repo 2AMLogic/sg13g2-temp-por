@@ -31,7 +31,6 @@ Standard library only; waveforms and PVT sections come from sim/harness.
 from __future__ import annotations
 
 import argparse
-import hashlib
 import io
 import json
 import math
@@ -190,7 +189,7 @@ CONTROL_WAVES = tuple(wid for wid, w in WAVES.items() if w.kind not in ("ramp", 
 VARIANTS_WAVE = ("full", "nostartup")
 
 
-def dut_netlist(variant: str, text: str, cold_q3: bool = False) -> str:
+def dut_netlist(variant: str, text: str, cold_q3: bool = False, *, dc_first: bool = False) -> str:
     """The DUT netlist of one variant, derived from the exported netlist."""
     lines = [ln for ln in text.splitlines() if not ln.startswith(("**", "*."))]
     if cold_q3:
@@ -200,7 +199,13 @@ def dut_netlist(variant: str, text: str, cold_q3: bool = False) -> str:
         missing = [n for n in STARTUP if n not in names]
         if missing:
             raise SystemExit(f"startup instance(s) not in netlist: {missing}")
-        lines = [ln for ln in lines if not (ln.strip() and ln.split()[0] in STARTUP)]
+        startup = [ln for ln in lines if ln.strip() and ln.split()[0] in STARTUP]
+        lines = [ln for ln in lines if ln not in startup]
+        if dc_first:
+            # Enable the startup devices for the band calibration only. reset
+            # re-evaluates the conditional before the negative-control transient.
+            end = next(i for i, ln in enumerate(lines) if ln.lower().startswith(".ends"))
+            lines[end:end] = [".if (dc_calibration)", *startup, ".endif"]
     elif variant == "mm_off":
         lines = [f"{ln} mm_ok=0" if ln.startswith("X") else ln for ln in lines]
     elif variant not in ("full", "plain"):
@@ -300,10 +305,11 @@ def steps(window) -> list[str]:
 #: names `steps` prints
 STEP_NAMES = ("step_window", "step_out")
 #: names the settling block of `wave_control` prints
-SETTLE_NAMES = ("vmax_rec", "vmin_rec", "tpeak", "vmin_after", "t_last_out")
+SETTLE_NAMES = ("vmax_rec", "vmin_rec", "vref_dc", "t_last_out_dc",
+                "tpeak", "vmin_after", "t_last_out")
 
 
-def wave_control(u: Unit, attempt: int) -> list[str]:
+def wave_control(u: Unit, attempt: int, *, legacy: bool = False) -> list[str]:
     """The measurements of one waveform unit: the tran line, the abort guard,
     the meas commands, the vector reductions and one print of their names."""
     w = WAVES[u.name]
@@ -332,15 +338,29 @@ def wave_control(u: Unit, attempt: int) -> list[str]:
         lets += [f"let vdd_dropout = vecmax(v(vdd) * (abs(v(vref) / vref_hold - 1) gt {BAND}) "
                  f"* (time ge {_f(hold_end)}))"]
     if w.t_recover is not None:
-        lets += [f"let rec = (time ge {_f(w.t_recover)})",
-                 "let vrec = v(vref) * rec",
-                 "let vmax_rec = vecmax(vrec)",
-                 "let vmin_rec = vecmin(v(vref) + 100 * (1 - rec))",
-                 "let tpeak = vecmax(time * (vrec ge (vmax_rec - 1e-9)) * rec)",
-                 "let vmin_after = vecmin(v(vref) + 100 * (time lt tpeak))",
-                 f"let t_last_out = vecmax(time * (abs(v(vref) / vref_end - 1) gt {BAND}) * rec)"]
-    lines = [f"tran {_f(step)} {_f(stop)} 0 {_f(step)} uic", *guard(stop), *meas, *lets,
-             *steps(w.fine)]
+        lets.append(f"let rec = (time ge {_f(w.t_recover)})")
+        if legacy:  # Reproduce earlier deck hashes when recording mixed campaigns.
+            lets += ["let vrec = v(vref) * rec",
+                     "let vmax_rec = vecmax(vrec)",
+                     "let vmin_rec = vecmin(v(vref) + 100 * (1 - rec))",
+                     "let tpeak = vecmax(time * (vrec ge (vmax_rec - 1e-9)) * rec)",
+                     "let vmin_after = vecmin(v(vref) + 100 * (time lt tpeak))",
+                     f"let t_last_out = vecmax(time * (abs(v(vref) / vref_end - 1) gt {BAND}) * rec)"]
+        else:
+            meas += [f"meas tran vmax_rec MAX v(vref) from={_f(w.t_recover)} to={_f(stop)}",
+                     f"meas tran vmin_rec MIN v(vref) from={_f(w.t_recover)} to={_f(stop)}"]
+            lets += ["let vref_dc = dc1.vref_120",
+                     f"let outside_dc = (v(vref) lt vref_dc * {1 - BAND}) or (v(vref) gt vref_dc * {1 + BAND})",
+                     "let t_last_out_dc = vecmax(time * outside_dc * rec)"]
+    lines = []
+    if w.t_recover is not None and not legacy:
+        lines += ["save v(vref)", DC_SWEEP, "let vref_120 = 0", DC_REFERENCE,
+                  "if vref_120 le 0", "  echo Missing positive full-circuit DC reference", "  quit 1", "end"]
+        if u.variant == "nostartup":
+            lines.append("alterparam dc_calibration=0")
+        lines.append("reset")
+    lines += [save_line(u.variant), f"tran {_f(step)} {_f(stop)} 0 {_f(step)} uic", *guard(stop), *meas, *lets,
+              *steps(w.fine)]
     # Only scalars: a printed vector would write a line per time point.
     scalars = SETTLE_NAMES + STEP_NAMES + ("vdd_dropout",)
     names = [ln.split()[1] for ln in lets if ln.split()[1] in scalars]
@@ -348,10 +368,13 @@ def wave_control(u: Unit, attempt: int) -> list[str]:
     return lines
 
 
+DC_SWEEP = f"dc Vdd {DC_TOP} {DC_BOTTOM} -{DC_STEP}"
+DC_REFERENCE = f"meas dc vref_120 FIND v(vref) AT={VC}"
+
+
 def dc_control(u: Unit) -> list[str]:
     nom = round((DC_TOP - VC) / DC_STEP)
-    return [f"dc Vdd {DC_TOP} {DC_BOTTOM} -{DC_STEP}",
-            f"meas dc vref_120 FIND v(vref) AT={VC}",
+    return [DC_SWEEP, DC_REFERENCE,
             f"meas dc ic1_120 FIND {Q1} AT={VC}",
             f"meas dc idd_120 FIND i(vdd) AT={VC}",
             *[f"meas dc v_{n}_end FIND v(xdut.{n}) AT={VC}" for n in nodes("full")],
@@ -377,7 +400,7 @@ def mm_control(u: Unit, attempt: int) -> list[str]:
     return [f"tran {_f(step)} {_f(stop)} 0 {_f(step)} uic", *guard(stop), *meas]
 
 
-def deck(u: Unit, attempt: int = 0, netlist: str | None = None) -> str:
+def deck(u: Unit, attempt: int = 0, netlist: str | None = None, *, legacy: bool = False) -> str:
     """One complete ngspice deck; PDK paths resolve on the executing host."""
     pdk = "$PDK_ROOT/ihp-sg13g2/libs.tech/ngspice"
     options, _, cold_q3 = SOLVERS[attempt]
@@ -390,13 +413,16 @@ def deck(u: Unit, attempt: int = 0, netlist: str | None = None) -> str:
     lines.append(f".temp {u.temp}")
     if u.kind == "wave":
         w = WAVES[u.name]
+        dc_first = u.variant == "nostartup" and w.t_recover is not None and not legacy
+        if dc_first:
+            lines.append(".param dc_calibration=1")
         lines.append(pwl("dd", w.points, "vdd"))  # Vdd on vdd: its current is i(vdd)
         lines.append("Xdut vdd 0 vref por_vref")
         lines.append(dut_netlist(u.variant, NETLIST.read_text() if netlist is None else netlist,
-                                 cold_q3).rstrip("\n"))
+                                 cold_q3, dc_first=dc_first).rstrip("\n"))
         if w.fine:
             lines += supply.tick_source(w.fine)
-        control = wave_control(u, attempt)
+        control = wave_control(u, attempt, legacy=legacy)
     elif u.kind == "dc":
         lines.append(f"Vdd vdd 0 {DC_TOP}")
         lines.append("Xdut vdd 0 vref por_vref")
@@ -415,7 +441,9 @@ def deck(u: Unit, attempt: int = 0, netlist: str | None = None) -> str:
         lines.append(f".options {options}")
     lines += [".control", "set numdgt=10", "set measureprec=10"]
     lines += [f"pre_osdi {pdk}/osdi/{n}.osdi" for n in ("psp103", "psp103_nqs", "r3_cmc")]
-    lines += [save_line(u.variant), *control, ".endc", ".end", ""]
+    if u.kind != "wave":
+        lines.append(save_line(u.variant))
+    lines += [*control, ".endc", ".end", ""]
     return "\n".join(lines)
 
 
@@ -564,21 +592,27 @@ def failed(directory: Path) -> bool:
         return False
 
 
-def retry(out: Path, pattern: str, attempt: int, in_flight: int) -> int:
-    """Rerun at ``attempt`` every unit that has no result at an earlier one."""
+def retry(out: Path, pattern: str, attempt: int, in_flight: int, dry: bool = False) -> int:
+    """Retry reported units without usable schematic results. An uncollected
+    request may be live; leave recovery of that request to the operator."""
     from record import Campaign
+    if not 1 <= attempt < len(SOLVERS):
+        raise SystemExit(f"retry attempt must be between 1 and {len(SOLVERS) - 1}")
     campaign = Campaign.of_run(out)
-    pending = {uid for uid, entry in campaign.entries.items() if entry.get("status") != "pass"}
-    pending |= campaign.model_variants
-    pending = {uid for uid in pending if re.search(pattern, uid)}
-    if not pending:
-        print("All units passed. No retry needed.")
-        return 0
-    if attempt >= len(SOLVERS):
-        raise SystemExit(f"solver ladder exhausted after {len(SOLVERS)} attempts")
-    directory = out / f"retry{attempt}"
-    directory.mkdir(exist_ok=True)
-    return submit(directory, "", attempt, in_flight, pending)
+    uncollected = set()
+    for job in campaign.pending:
+        matching = {uid for uid in job.units if re.search(pattern, uid)}
+        if matching:
+            print(job.description(), flush=True)
+            uncollected.update(matching)
+    reported = campaign.entries.keys() | campaign.model_variants.keys()
+    retryable = reported - campaign.measured.keys() - uncollected
+    members = {uid for uid in retryable if re.search(pattern, uid)}
+    if not members:
+        print("No reported units to retry.")
+        return int(bool(uncollected))
+    status = submit(out / f"retry{attempt}", "", attempt, in_flight, members, dry=dry)
+    return status or int(bool(uncollected))
 
 
 def read_text(directory: Path, uid: str, name: str) -> str:
@@ -625,6 +659,8 @@ def main(argv: list[str]) -> int:
     p.add_argument("--part", choices=("waves", "mm"), default="waves")
     p.add_argument("--bisect", type=Path, help="the fleet-speed report the record cites")
     args = parser.parse_args(argv)
+    if args.command in ("submit", "retry") and args.in_flight < 1:
+        parser.error("--in-flight must be positive")
     out = args.out.resolve()
     if args.command == "local":
         return local(out, args.unit, args.attempt)
@@ -632,7 +668,7 @@ def main(argv: list[str]) -> int:
     if args.command == "submit":
         return submit(out, args.pattern, 0, args.in_flight, dry=args.dry_run)
     if args.command == "retry":
-        return retry(out, args.pattern, args.attempt, args.in_flight)
+        return retry(out, args.pattern, args.attempt, args.in_flight, dry=args.dry_run)
     from record import write_record
     write_record(out, args.id, args.part, args.bisect)
     return 0

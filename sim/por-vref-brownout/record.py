@@ -18,6 +18,7 @@ import re
 import statistics
 from collections import defaultdict
 from pathlib import Path
+from typing import NamedTuple
 
 import run
 from harness.measurements import read_measurements
@@ -41,6 +42,32 @@ def attempt_of(directory: Path) -> int:
     return 0
 
 
+class Experiment(NamedTuple):
+    attempt: int
+    entry: dict
+    stdout: str
+    stderr: str
+
+
+class Uncollected(NamedTuple):
+    directory: str
+    units: set[str]
+    refused: bool
+
+    def description(self) -> str:
+        state = "launch refused" if self.refused else "no report collected, job may be active"
+        return f"{self.directory} ({state}, {len(self.units)} requested units)"
+
+
+def missing_inputs(u: run.Unit, values: dict) -> list[str]:
+    if u.kind == "dc":
+        return [] if values.get("vref_120", 0) > 0 else ["positive vref_120"]
+    missing = [name for name in ("vref_end", "ic1_end") if name not in values]
+    if values.get("reached") != 1:
+        missing.append("reached = 1")
+    return missing
+
+
 class Campaign:
     """Every job under one output directory and its retries. A unit is read from
     the first attempt at which it passed with the schematic model, and an
@@ -54,62 +81,69 @@ class Campaign:
         self.streams: dict[str, str] = {}
         self.errors: dict[str, str] = {}
         self.failures: dict[str, dict[int, tuple[dict, str]]] = {}
-        self.model_variants: set[str] = set()
-        self.grid = {u.uid: u for u in run.units()}
-        self.names = {u.uid: run.measurement_names(u) for u in run.units()}
+        self.model_variants: dict[str, Experiment] = {}
+        self.pending: list[Uncollected] = []
+        self.grid = run.units_by_id()
+        self.measured: dict[str, dict] = {}
+        self.incomplete: dict[str, list[str]] = {}
         for attempt, directory, report, stdout, stderr in sorted(runs, key=lambda r: r[0]):
             units = report.get("units") if isinstance(report, dict) else None
             if not isinstance(units, list) or not units:
                 raise ValueError(f"{directory}: report contains no unit list")
-            if attempt >= len(run.SOLVERS):
+            if not 0 <= attempt < len(run.SOLVERS):
                 raise ValueError(f"unexpected solver attempt {attempt} in {directory}")
             self.jobs.append((attempt, directory, report))
             for entry in units:
                 uid = entry["id"]
                 if uid not in self.grid:
                     raise SystemExit(f"incompatible campaign: unknown unit {uid}")
+                if run.SOLVERS[attempt][2]:
+                    self.model_variants[uid] = Experiment(attempt, entry, stdout(uid), stderr(uid))
+                    continue
                 passed = entry.get("status") == "pass"
-                chosen = self.entries.get(uid, {}).get("status") == "pass"
-                if passed and chosen:
-                    continue  # the first result stands
+                error = stderr(uid)
                 if not passed:
-                    self.failures.setdefault(uid, {})[attempt] = (entry, stderr(uid))
-                    if chosen:
-                        continue
+                    self.failures.setdefault(uid, {})[attempt] = (entry, error)
+                if uid in self.measured:
+                    continue
+                if not passed and uid in self.incomplete:
+                    continue  # retain the partial measurements for diagnosis
+                stream = stdout(uid)
+                if passed:
+                    values = parse(stream, run.measurement_names(self.grid[uid]))
+                    missing = missing_inputs(self.grid[uid], values)
+                    if missing:
+                        self.incomplete[uid] = missing
+                    else:
+                        self.measured[uid] = values
+                        self.incomplete.pop(uid, None)
                 self.entries[uid], self.attempts[uid] = entry, attempt
-                self.streams[uid], self.errors[uid] = stdout(uid), stderr(uid)
+                self.streams[uid], self.errors[uid] = stream, error
         self.unfinished = {uid: e for uid, e in self.entries.items() if e.get("status") != "pass"}
-        self.measured: dict[str, dict] = {}
-        for uid, entry in self.entries.items():
-            if entry.get("status") != "pass":
-                continue
-            values = parse(self.streams.get(uid, ""), self.names[uid])
-            if values:
-                self.measured[uid] = values
-                if run.SOLVERS[self.attempts[uid]][2]:
-                    self.model_variants.add(uid)
-
-    #: job directories with no collected report at record time (still running, or refused)
-    pending: list[str] = []
 
     @classmethod
     def of_run(cls, out_dir: Path) -> Campaign:
         runs = []
         pending = []
         for directory in run.job_dirs(out_dir):
-            report = directory / "report.json"
-            if not report.is_file():
-                label = str(directory.relative_to(out_dir))
-                if run.failed(directory):
-                    pending.append(f"{label} (the fleet launched no job: {run.NOT_LAUNCHED and 'refused'})")
-                else:
-                    pending.append(f"{label} (no report collected)")
-                continue
-            runs.append((attempt_of(directory), directory, json.loads(report.read_text()),
-                         lambda uid, d=directory: read_text(d, uid, "stdout.bin"),
-                         lambda uid, d=directory: read_text(d, uid, "stderr.bin")))
-        if not runs:
-            raise SystemExit(f"no collected report under {out_dir}" + (f"; pending: {pending}" if pending else ""))
+            report_path = directory / "report.json"
+            request = directory / "request.json"
+            report = json.loads(report_path.read_text()) if report_path.is_file() else None
+            if request.is_file():
+                requested = {deck["id"] for deck in json.loads(request.read_text())["decks"]}
+                reported = {entry["id"] for entry in report["units"]} if report else set()
+                missing = requested - reported
+                if missing:
+                    pending.append(Uncollected(str(directory.relative_to(out_dir)), missing,
+                                               run.failed(directory)))
+            elif report is None:
+                raise ValueError(f"{directory}: missing request and report, cannot identify units")
+            if report is not None:
+                runs.append((attempt_of(directory), directory, report,
+                             lambda uid, d=directory: read_text(d, uid, "stdout.bin"),
+                             lambda uid, d=directory: read_text(d, uid, "stderr.bin")))
+        if not runs and not pending:
+            raise SystemExit(f"no requests or collected reports under {out_dir}")
         campaign = cls(runs)
         campaign.pending = pending
         return campaign
@@ -120,8 +154,10 @@ class Campaign:
         for attempt, directory, report in self.jobs:
             for entry in report["units"]:
                 uid = entry["id"]
-                expected = run.deck(self.grid[uid], attempt, netlist)
-                if entry.get("deck_sha256") != hashlib.sha256(expected.encode()).hexdigest():
+                u = self.grid[uid]
+                versions = (False, True) if u.kind == "wave" else (False,)
+                if not any(hashlib.sha256(run.deck(u, attempt, netlist, legacy=v).encode()).hexdigest()
+                           == entry.get("deck_sha256") for v in versions):
                     raise SystemExit(f"incompatible campaign: deck hash for {uid} at attempt "
                                      f"{attempt} does not match this generator")
 
@@ -174,32 +210,30 @@ def started(v: dict, dc_ref: float | None, band: bool = True) -> bool | None:
     the band of the same-campaign DC value. A mismatch draw is judged on its
     current alone (``band=False``): its `vref` spread is the measurement, not
     a verdict. ``None`` when an input is missing."""
+    dc_ref = v.get("vref_dc", dc_ref)
     ic1, vref = v.get("ic1_end"), v.get("vref_end")
     if ic1 is None or vref is None:
         return None
-    if ic1 < run.ACTIVE_IC_A:
-        return False
     if not band:
-        return True
-    if dc_ref is None:
+        return ic1 >= run.ACTIVE_IC_A
+    if dc_ref is None or dc_ref <= 0:
         return None
-    return abs(vref / dc_ref - 1) <= run.BAND
+    return ic1 >= run.ACTIVE_IC_A and dc_ref * (1 - run.BAND) <= vref <= dc_ref * (1 + run.BAND)
 
 
 def released_before_dip(v: dict, dc_ref: float | None) -> str:
     """Whether the unit was in the correct state 1 us before the fall."""
-    ic1, vref = v.get("ic1_predip"), v.get("vref_predip")
-    if ic1 is None or vref is None or dc_ref is None:
-        return "undetermined"
-    ok = ic1 >= run.ACTIVE_IC_A and abs(vref / dc_ref - 1) <= run.BAND
-    return "correct" if ok else "not correct"
+    sample = {"ic1_end": v.get("ic1_predip"), "vref_end": v.get("vref_predip")}
+    ok = started(sample, v.get("vref_dc", dc_ref))
+    return {True: "correct", False: "not correct", None: "undetermined"}[ok]
 
 
 def wrong_state(v: dict, dc_ref: float | None) -> str:
     """A name for how the unit ended, when it is not the correct state."""
+    dc_ref = v.get("vref_dc", dc_ref)
     ic1, vref = v.get("ic1_end"), v.get("vref_end")
     su = v.get("v_su_on_end")
-    if ic1 is None or vref is None or dc_ref is None:
+    if ic1 is None or vref is None or dc_ref is None or dc_ref <= 0:
         return "undetermined"
     if ic1 < run.ACTIVE_IC_A:
         if vref < 0.5 * dc_ref:
@@ -210,13 +244,21 @@ def wrong_state(v: dict, dc_ref: float | None) -> str:
     return f"active but out of band ({(vref / dc_ref - 1) * 100:+.1f} %)"
 
 
-def settling(v: dict, t_recover: float | None) -> tuple[float | None, float | None, float | None]:
+def settling(v: dict, t_recover: float | None, dc_ref: float | None = None) -> tuple[float | None, float | None, float | None]:
     """(settling time s, overshoot V, undershoot V) after the recovery at ``t_recover``."""
-    if t_recover is None or v.get("t_last_out") is None or v.get("vref_end") is None:
+    if t_recover is None or v.get("vref_end") is None:
         return None, None, None
-    t_settle = max(v["t_last_out"] - t_recover, 0.0)
+    last_out = v.get("t_last_out_dc")
+    t_settle = None
+    if last_out is not None and v.get("vref_dc", 0) > 0:
+        t_settle = max(last_out - t_recover, 0.0)
+    elif dc_ref and dc_ref > 0 and "vmin_rec" in v and "vmax_rec" in v:
+        # Legacy decks retained both extrema. They can prove a zero settling
+        # time, but cannot locate a crossing of the DC band.
+        if dc_ref * (1 - run.BAND) <= v["vmin_rec"] <= v["vmax_rec"] <= dc_ref * (1 + run.BAND):
+            t_settle = 0.0
     over = None if v.get("vmax_rec") is None else v["vmax_rec"] - v["vref_end"]
-    under = None if v.get("vmin_after") is None else v["vref_end"] - v["vmin_after"]
+    under = None if v.get("vmin_rec") is None else v["vref_end"] - v["vmin_rec"]
     return t_settle, over, under
 
 
@@ -255,33 +297,18 @@ def plain(value, scale: float, digits: int, unit: str = "") -> str:
 # --- sections ----------------------------------------------------------------------------------
 
 def fleet_lines(campaign: Campaign) -> list[str]:
-    remote = (campaign.report.get("environment") or {}).get("remote") or {}
-    lines = []
-    if campaign.pending:
-        lines.append(f"- **{len(campaign.pending)} job directory(s) with no collected report when this "
-                     "record was written** (still running on the fleet or refused): "
-                     + ", ".join(campaign.pending))
-    if not remote.get("job_id"):
-        return lines
-    states = defaultdict(int)
+    lines = [f"- Uncollected units: {job.description()}." for job in campaign.pending]
+    groups = defaultdict(int)
     for _, _, report in campaign.jobs:
-        r = (report.get("environment") or {}).get("remote") or {}
-        states[r.get("state") or "?"] += 1
-    return lines + [f"- Fleet: {len(campaign.jobs)} `klt sim` deck-list job(s) on "
-                    f"`{remote.get('instance_type')}` ({remote.get('capacity') or 'spot'}), worker pool "
-                    f"{campaign.report['environment'].get('max_workers')}; job states "
-                    + ", ".join(f"{k} {v}" for k, v in sorted(states.items()))]
-
-
-#: Measured on 2026-12-28 before this campaign (the `fleet-bisect.json.gz` report
-#: in each bundle): the same deck ran about 200 times slower than on 2026-12-26.
-FLEET_NOTE = (
-    "- **Fleet condition during this campaign (measured, `fleet-bisect.json.gz` in this bundle)**: "
-    "the start-up record's DC deck (deck sha `c8c3865cdae324e0...`), which ran in 0.209 s on "
-    "2026-12-26 on `c6i.4xlarge` on-demand, took 42.3 s on 2026-12-28 on the same instance type and "
-    "capacity, and a 3 ms transient took 109 s whatever its save list or step. Every deck timeout "
-    "below has to be read against that: a unit listed as killed at its deck timeout or still "
-    "running is **not a measured failure of the circuit**.")
+        env = report.get("environment") or {}
+        remote = env.get("remote") or {}
+        if remote.get("job_id"):
+            key = tuple(str(remote.get(k) or "unknown") for k in ("instance_type", "capacity", "state"))
+            groups[(*key, str(env.get("max_workers") or "unknown"))] += 1
+    for (instance, capacity, state, workers), count in sorted(groups.items()):
+        lines.append(f"- Fleet: {count} job(s) on `{instance}` ({capacity}), "
+                     f"worker pool {workers}, state {state}.")
+    return lines
 
 
 def criteria_lines() -> list[str]:
@@ -292,7 +319,9 @@ def criteria_lines() -> list[str]:
         "trip (`design/por_reset-sizing.md`); the reference alone has no trip.",
         f"- **Active current**: Q1 collector current >= {run.ACTIVE_IC_A * 1e6:g} uA.",
         f"- **Settling band**: +/-{run.BAND:.0%} of the reference's own DC `v(vref)` at "
-        f"{run.VC:g} V, same corner and temperature (the `dc` units of this campaign).",
+        f"{run.VC:g} V, same corner and temperature. Timed decks sweep the full circuit first, "
+        "then reset before the transient. Earlier decks use the companion DC unit for state "
+        "classification and have no DC-referenced timing scalar.",
         "- **Correct state** at a sample time: active current AND `v(vref)` inside the band.",
         "- **Wrong state** at the end: anything else, named by `wrong_state` below with the "
         "node voltages. A `nostartup` copy or a mismatch draw that never reached the "
@@ -301,7 +330,7 @@ def criteria_lines() -> list[str]:
         "the ramp for a plain ramp) to the last instant `v(vref)` is outside the band; 0 when "
         "it never leaves the band after that instant. It is read only for a correct end state.",
         "- **Overshoot**: the largest `v(vref)` after the recovery minus its end value. "
-        "**Undershoot**: the end value minus the smallest `v(vref)` after that peak. "
+        "**Undershoot**: the end value minus the smallest `v(vref)` over the same recovery window. "
         "Both relative to the end value, so a restart from 0 V shows its start-up overshoot.",
         "- **Time step**: the section 3 fine step (a tenth of the falling edge) from 100 ns before "
         f"the fall through the bottom hold and the first {run.FINE_RETURN_S * 1e6:g} us of the "
@@ -316,8 +345,8 @@ def criteria_lines() -> list[str]:
 def dc_lines(dc: dict) -> list[str]:
     out = ["", "## DC reference (full circuit, continuation from 1.32 V down)", "",
            f"DC sweep {run.DC_TOP} V down to {run.DC_BOTTOM} V in {run.DC_STEP * 1000:g} mV steps: "
-           "where an already-started reference holds. `vref 1.20 V` is the band centre of every "
-           "verdict below.", "",
+           "where an already-started reference holds. Timed decks repeat this calibration "
+           "before the transient.", "",
            "| corner | T (C) | vref 1.20 V | I_C(Q1) (uA) | IDD (uA) | lowest VDD in tolerance (V) |",
            "|---|---|---|---|---|---|"]
     for (corner, temp), v in sorted(dc.items()):
@@ -332,23 +361,24 @@ def wave_row(w, v: dict, dc_ref: float | None, variant: str) -> str:
     """One table row: end state, settling, over- and undershoot, with the
     pre-dip state for the control."""
     if not v:
-        return "- | - | - | - | no result | - | - | -"
+        label = "no result" if v is None else "undetermined"
+        return f"- | - | - | - | {label} | - | - | -"
     if w.wid == "qs-sweep":
         return (f"{plain(v.get('vref_hold'), 1, 4)} | {plain(v.get('vdd_dropout'), 1, 3)} "
                 f"| {plain(v.get('vref_end'), 1, 4)} | {plain(v.get('ic1_end'), 1e6, 3)} "
                 "| no return (ends at 0.40 V) | - | - | -")
-    pre = released_before_dip(v, dc_ref) if w.t_recover is not None and v.get("vref_predip") is not None else "-"
+    pre = released_before_dip(v, dc_ref) if w.t_recover is not None and w.stim.bottom_v is not None else "-"
     verdict = started(v, dc_ref)
-    t_settle, over, under = settling(v, w.t_recover)
-    if verdict is None:
-        tail = "| undetermined | - | - | - |"
-    elif verdict:
-        tail = (f"| correct | {plain(t_settle, 1e6, 1, ' us')} | {sgn(over, 1e3, 1, ' mV')} "
-                f"| {sgn(under, 1e3, 1, ' mV')} |")
-    else:
-        tail = f"| **{wrong_state(v, dc_ref)}** | - | - | - |"
+    t_settle, over, under = settling(v, w.t_recover, dc_ref)
+    state = "undetermined"
+    if verdict is True:
+        state = "correct"
+    elif verdict is False:
+        state = f"**{wrong_state(v, dc_ref)}**"
+    timing = plain(t_settle, 1e6, 1, " us") if verdict is True else "-"
     return (f"{pre} | {plain(v.get('vref_bottom'), 1, 3)} | {plain(v.get('vref_end'), 1, 4)} "
-            f"| {plain(v.get('ic1_end'), 1e6, 3)} " + tail)
+            f"| {plain(v.get('ic1_end'), 1e6, 3)} | {state} | {timing} "
+            f"| {sgn(over, 1e3, 1, ' mV')} | {sgn(under, 1e3, 1, ' mV')} |")
 
 
 def wave_tables(campaign: Campaign, dc: dict, variant: str) -> list[str]:
@@ -357,7 +387,13 @@ def wave_tables(campaign: Campaign, dc: dict, variant: str) -> list[str]:
         for temp in run.TEMPS:
             tail = f"{corner}_{str(temp).replace('-', 'm')}"
             wids = run.WAVES if variant == "full" else run.CONTROL_WAVES
-            rows = [(wid, campaign.measured.get(f"{variant}_{wid}_{tail}")) for wid in wids]
+            rows = []
+            for wid in wids:
+                uid = f"{variant}_{wid}_{tail}"
+                v = campaign.measured.get(uid)
+                if uid in campaign.incomplete:
+                    v = {}  # report exists but lacks the endpoint measurements
+                rows.append((wid, v))
             out += ["", f"### {variant}, {corner}, {temp} C", "",
                     "| waveform | state 1 us before the fall | vref at the dip bottom (V) | vref end (V) "
                     "| I_C(Q1) end (uA) | end state | settling (us) | over (mV) | under (mV) |",
@@ -383,8 +419,12 @@ def step_lines(campaign: Campaign) -> list[str]:
             inside, worst_in = v["step_window"], f"`{uid}` (limit {limit * 1e9:.4g} ns)"
         if v.get("step_out") is not None and v["step_out"] > outside:
             outside, worst_out = v["step_out"], f"`{uid}` (limit {w.tmax * 1e6:g} us)"
-    return [f"- Largest step inside a fine window: {inside * 1e9:.4g} ns, {worst_in}.",
-            f"- Largest step outside: {outside * 1e6:.4g} us, {worst_out}."]
+    out = []
+    if worst_in:
+        out.append(f"- Largest step inside a fine window: {inside * 1e9:.4g} ns, {worst_in}.")
+    if worst_out:
+        out.append(f"- Largest step outside: {outside * 1e6:.4g} us, {worst_out}.")
+    return out or ["- No time-step measurements available."]
 
 
 def restart_summary(campaign: Campaign, dc: dict) -> list[str]:
@@ -392,7 +432,8 @@ def restart_summary(campaign: Campaign, dc: dict) -> list[str]:
     out = ["", "## Restart verdicts over every dip", ""]
     for variant in run.VARIANTS_WAVE:
         restarts = dict(cases=0, correct=0, wrong=0, never=0, undetermined=0, wrong_after_correct=[])
-        for uid, v in campaign.measured.items():
+        for uid in sorted(campaign.measured.keys() | campaign.incomplete.keys()):
+            v = campaign.measured.get(uid, {})
             u = campaign.grid[uid]
             if u.variant != variant or u.kind != "wave":
                 continue
@@ -402,6 +443,9 @@ def restart_summary(campaign: Campaign, dc: dict) -> list[str]:
             pre = released_before_dip(v, dc_reference(dc, u.corner, u.temp))
             verdict = started(v, dc_reference(dc, u.corner, u.temp))
             restarts["cases"] += 1
+            if pre == "undetermined":
+                restarts["undetermined"] += 1
+                continue
             if pre != "correct":
                 restarts["never"] += 1
                 continue
@@ -412,7 +456,7 @@ def restart_summary(campaign: Campaign, dc: dict) -> list[str]:
                 restarts["wrong_after_correct"].append(uid)
             else:
                 restarts["undetermined"] += 1
-        out.append(f"- **{variant}**: {restarts['cases']} dip units with a result; correct before "
+        out.append(f"- **{variant}**: {restarts['cases']} reported dip units; correct before "
                    f"the dip and correct after it: {restarts['correct']}; correct before and "
                    f"**wrong after**: {restarts['wrong']}; not correct before the dip (a start-up "
                    f"miss, not a restart): {restarts['never']}; undetermined: {restarts['undetermined']}.")
@@ -435,7 +479,7 @@ def discharge_lines(campaign: Campaign) -> list[str]:
             v = campaign.measured.get(f"full_{wid}_{corner}_{str(temp).replace('-', 'm')}")
             if not v:
                 continue
-            cells = [plain(v.get("vdd_bottom") or 0.0, 1, 4)] + [
+            cells = [plain(v.get("vdd_bottom"), 1, 4)] + [
                 plain(v.get(f"v_{n}_bottom"), 1, 4)
                 for n in ("na", "ne", "vg", "nb", "nl", "tail", "nbias", "su_c", "su_s", "su_on")]
             out.append(f"| `{wid}` {corner}/{temp} | " + " | ".join(cells) + " |")
@@ -446,47 +490,50 @@ def mm_tables(campaign: Campaign) -> list[str]:
     out = ["", "## Mismatch: 200 draws at tt, ss and ff, -40 / 27 / 125 C", "",
            "Each deck carries `.options seed=<k>` after the title line, the PDK `*_mismatch` "
            "sections and `mm_ok` at its default of 1 on every instance, so the same die `k` is "
-           "drawn at every point. Statistics are over the draws that started; `not started` "
-           "counts the rest and `min` / `max` run over all draws with a result. `vref` is the "
+           "drawn at every point. Means and sample sigmas use started draws with the indicated "
+           "measurement. The end-voltage range includes both started and failed starts. "
+           "Undetermined draws lack the measurements to classify their state. `vref` is the "
            "end of the hold (200 ms after a 100 ms ramp, 300 us after a 10 us ramp).", ""]
     points = defaultdict(list)
-    for uid, v in campaign.measured.items():
+    for uid in sorted(campaign.measured.keys() | campaign.incomplete.keys()):
         u = campaign.grid[uid]
         if u.kind == "mm" and u.variant == "full":
-            points[(u.corner, u.temp, u.name)].append((u.seed, v))
+            points[(u.corner, u.temp, u.name)].append((u.seed, campaign.measured.get(uid)))
     worst_sigma, worst_fail = None, None
     for (corner, temp, ramp) in sorted(points):
         draws = points[(corner, temp, ramp)]
         dc_ref = mm_plain(campaign, corner, temp, ramp)
-        ok = [(k, v) for k, v in draws if started(v, dc_ref, band=False)]
-        bad = [k for k, v in draws if started(v, dc_ref, band=False) is False]
-        s = stats([v["vref_end"] for _, v in ok if v.get("vref_end") is not None])
-        pk = stats([v["vref_peak"] for _, v in ok if v.get("vref_peak") is not None])
-        ta = stats([v["t_active"] for _, v in ok if v.get("t_active") is not None])
+        classified = [(k, v) for k, v in draws if v is not None]
+        ok = [(k, v) for k, v in classified if started(v, dc_ref, band=False)]
+        bad = [k for k, v in classified if started(v, dc_ref, band=False) is False]
+        s = stats([v["vref_end"] for _, v in ok])
+        endpoints = stats([v["vref_end"] for _, v in classified])
+        pk = stats([v["vref_peak"] for _, v in ok if "vref_peak" in v])
+        ramp_s = run.MM_RAMPS[ramp][0]
+        activation = stats([run.VC * min(1.0, max(0.0, v["t_active"] / ramp_s))
+                            for _, v in ok if "t_active" in v])
         if s["sigma"] is not None and (worst_sigma is None or s["sigma"] > worst_sigma[0]):
             worst_sigma = (s["sigma"], corner, temp, ramp)
-        if worst_fail is None or len(bad) > worst_fail[0]:
-            worst_fail = (len(bad), corner, temp, ramp)
+        if classified and (worst_fail is None or len(bad) > worst_fail[0]):
+            worst_fail = (len(bad), corner, temp, ramp, len(classified))
         out += [f"**{corner}, {temp} C, `{ramp}`**: {len(draws)} draws, seeds "
                 f"{min(k for k, _ in draws)} to {max(k for k, _ in draws)}; started {len(ok)}, "
                 f"**not started {len(bad)}**" + (f" (seeds {', '.join(map(str, bad))})" if bad else "")
-                + f"; `vref` mean {fmt(s['mean'], 1, 4)} V, sigma {fmt(s['sigma'], 1e3, 2)} mV, "
-                f"min {fmt(s['min'], 1, 4)} max {fmt(s['max'], 1, 4)}; plain-section value "
+                + f"; undetermined {len(draws) - len(classified)}; `vref` mean {fmt(s['mean'], 1, 4)} V, "
+                f"sigma {fmt(s['sigma'], 1e3, 2)} mV, "
+                f"min {fmt(endpoints['min'], 1, 4)} max {fmt(endpoints['max'], 1, 4)}; plain-section value "
                 f"{fmt(dc_ref, 1, 4)} V; `vref` peak mean {fmt(pk['mean'], 1, 3)} V sigma "
                 f"{fmt(pk['sigma'], 1e3, 1)} mV; supply at activation mean "
-                f"{fmt(ta['mean'] and ta['mean'] / run.MM_RAMPS[ramp][0] * run.VC, 1, 3)} V sigma "
-                f"{fmt(ta['sigma'] and ta['sigma'] / run.MM_RAMPS[ramp][0] * run.VC, 1e3, 1)} mV.", ""]
+                f"{fmt(activation['mean'], 1, 3)} V sigma "
+                f"{fmt(activation['sigma'], 1e3, 1)} mV.", ""]
     if not points:
-        out += ["**No draw has a result in this campaign.** Every unit is listed under \"Ran "
-                "without finishing\" with the engine line or deck timeout that stopped it; nothing "
-                "here is a measured spread or a measured start-up failure.", ""]
+        out += ["No schematic mismatch draw has a collected endpoint in this campaign.", ""]
     if worst_sigma:
         out += [f"Largest `vref` spread: **{worst_sigma[1]} / {worst_sigma[2]} C / `{worst_sigma[3]}`** "
                 f"at {worst_sigma[0] * 1e3:.2f} mV (1 sigma).", ""]
     if worst_fail:
         out += [f"Most draws that did not start: **{worst_fail[1]} / {worst_fail[2]} C / "
-                f"`{worst_fail[3]}`** with {worst_fail[0]} of {len(points[(worst_fail[1], worst_fail[2], worst_fail[3])])}."
-                + (" No draw failed to start at any point." if not worst_fail[0] else ""), ""]
+                f"`{worst_fail[3]}`** with {worst_fail[0]} of {worst_fail[4]} classified draws.", ""]
     return out
 
 
@@ -517,7 +564,7 @@ def mm_control_lines(campaign: Campaign) -> list[str]:
         full = [v["vref_end"] for uid, v in campaign.measured.items()
                 if uid.startswith(f"full_{ramp}_{base}_mm_") and f"_{str(temp).replace('-', 'm')}_s" in uid
                 and v.get("vref_end") is not None and started(v, plain_v, band=False)]
-        out.append(f"| {base} | {temp} | `{ramp}` | {len(vals)} | {plain(max(vals) - min(vals) if vals else None, 1, 6)} "
+        out.append(f"| {base} | {temp} | `{ramp}` | {len(vals)} | {plain(max(vals) - min(vals) if len(vals) > 1 else None, 1, 6)} "
                    f"| {fmt(stats(vals)['mean'], 1, 4)} | {fmt(plain_v, 1, 4)} "
                    f"| {sgn(stats(vals)['mean'] - plain_v if vals and plain_v else None, 1e3, 1, '')} "
                    f"| {fmt(stats(full)['mean'], 1, 4)} |")
@@ -563,7 +610,7 @@ def wrong_state_lines(campaign: Campaign, dc: dict) -> list[str]:
         if started(v, dc_ref, band=u.kind != "mm") is False:
             rows.append((uid, u, v, dc_ref))
     if not rows:
-        return out + ["No unit with a result ended in a wrong state.", ""]
+        return out + ["No wrong state was established from the available measurements.", ""]
     out += ["| unit | end state | na | ne | vg | nb | nl | tail | nbias | su_c | su_s | su_on "
             "| repair | rerun |", "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
     for uid, u, v, dc_ref in rows:
@@ -601,7 +648,7 @@ def unfinished_lines(campaign: Campaign) -> list[str]:
         groups[status_label(entry)].append(uid)
     if groups:
         out += ["", "## Ran without finishing", "",
-                "These units have a report entry whose status is not `pass` at every attempt. "
+                "These units have no passing schematic-model attempt. "
                 "Their partial output is kept in the bundle and is **not** read as a result "
                 "anywhere above. Each attempt is followed by the engine line that says why.", ""]
         for label, ids in sorted(groups.items()):
@@ -609,12 +656,16 @@ def unfinished_lines(campaign: Campaign) -> list[str]:
             for uid in sorted(ids):
                 out += [f"  - `{uid}`", *[f"    - {failure_text(n, *f, uid)}" for n, f in
                                           sorted(campaign.failures.get(uid, {}).items())]]
-    recovered = sorted(set(campaign.failures) - set(campaign.unfinished))
+    recovered = sorted(campaign.failures.keys() & campaign.measured.keys())
     if recovered:
         out += ["", "### Failed attempts of units that later passed", ""]
         for uid in recovered:
             out += [f"- `{uid}`", *[f"    - {failure_text(n, *f, uid)}" for n, f in
                                     sorted(campaign.failures[uid].items())]]
+    if campaign.incomplete:
+        out += ["", "## Undetermined units with incomplete output", ""]
+        for uid, missing in sorted(campaign.incomplete.items()):
+            out.append(f"- `{uid}` (attempt {campaign.attempts[uid]}): missing " + ", ".join(missing))
     return out
 
 
@@ -622,7 +673,7 @@ def attempt_lines(campaign: Campaign) -> list[str]:
     retried = sorted((uid, a) for uid, a in campaign.attempts.items() if a > 0)
     if not retried:
         return []
-    passed = [(uid, a) for uid, a in retried if campaign.entries[uid].get("status") == "pass"]
+    passed = [(uid, a) for uid, a in retried if uid in campaign.measured]
     out = ["", "## Solver attempts", "",
            "A unit that did not finish was rerun at the next setting and is read from the first "
            "attempt at which it passed with the schematic model:", ""]
@@ -630,7 +681,7 @@ def attempt_lines(campaign: Campaign) -> list[str]:
     out += ["", f"{len(passed)} of the {len(retried)} rerun units finished at a later attempt, "
             "so they ran with a different setting from the rest of the grid: "
             + (", ".join(f"`{uid}` (attempt {a})" for uid, a in passed) or "none")
-            + f". The other {len(retried) - len(passed)} finished at no attempt.", ""]
+            + f". The other {len(retried) - len(passed)} have no classifiable result.", ""]
     return out
 
 
@@ -638,10 +689,12 @@ def model_variant_lines(campaign: Campaign) -> list[str]:
     if not campaign.model_variants:
         return []
     out = ["", "## Q3 model experiment", "",
-           "These units finished only with Q3 self-heating off (`selft=0`), a model variant. "
-           "Their values are kept out of the tables above.", ""]
-    for uid in sorted(campaign.model_variants):
-        out.append(f"- `{uid}` (attempt {campaign.attempts[uid]})")
+           "Attempt 3 disables Q3 self-heating (`selft=0`). The schematic tables and "
+           "repair verdicts exclude these runs. Raw output is in `model-experiments.json.gz`.", ""]
+    for uid, experiment in sorted(campaign.model_variants.items()):
+        v = parse(experiment.stdout, {"vref_end", "vref_120"})
+        out.append(f"- `{uid}` (attempt {experiment.attempt}, {status_label(experiment.entry)}), "
+                   f"vref (V): {fmt(v.get('vref_end', v.get('vref_120')), 1, 4)}")
     return out
 
 
@@ -652,7 +705,7 @@ def coverage_lines(campaign: Campaign, part: str) -> list[str]:
         if not in_part(u, part):
             continue
         total[u.group][0] += 1
-        if u.uid in campaign.measured and u.uid not in campaign.model_variants:
+        if u.uid in campaign.measured:
             total[u.group][1] += 1
     for group, (n, ok) in sorted(total.items()):
         out.append(f"| {group} | {n} | {ok} |")
@@ -672,9 +725,9 @@ def in_part(u, part: str) -> bool:
 def filter_campaign(campaign: Campaign, part: str) -> Campaign:
     """The same campaign restricted to one record part's units."""
     keep = {uid for uid, u in campaign.grid.items() if in_part(u, part)}
-    for name in ("entries", "attempts", "streams", "errors", "measured", "failures"):
+    for name in ("entries", "attempts", "streams", "errors", "measured", "failures", "incomplete", "model_variants"):
         setattr(campaign, name, {uid: v for uid, v in getattr(campaign, name).items() if uid in keep})
-    campaign.model_variants = {uid for uid in campaign.model_variants if uid in keep}
+    campaign.pending = [job._replace(units=job.units & keep) for job in campaign.pending if job.units & keep]
     campaign.unfinished = {uid: e for uid, e in campaign.unfinished.items() if uid in keep}
     campaign.jobs = [(a, d, {**r, "units": [e for e in r["units"] if e["id"] in keep]})
                      for a, d, r in campaign.jobs]
@@ -703,7 +756,6 @@ def waves_markdown(campaign: Campaign, record_id: str) -> list[str]:
            *fleet_lines(campaign),
            "- Start state: transient `uic`, every node at 0 V; no `.ic`, `.nodeset` or forced "
            "bias. Every dip starts from a released W-100us power-up and a 2 ms hold.",
-           FLEET_NOTE,
            *criteria_lines()]
     out += dc_lines(dc)
     out += ["", "## Waveforms on the full circuit", "",
@@ -743,13 +795,11 @@ def mm_markdown(campaign: Campaign, record_id: str) -> list[str]:
            "- Ramps: `slow100ms` (0 V to 1.2 V in 100 ms, held to 200 ms) and `fast10us` (10 us, "
            "held to 300 us), both from `uic` with every node at 0 V.",
            "- Seed: `.options seed=<k>`, k = 1..200, written on line 2 of the deck after the title "
-           "(line 1 is the title, so a seed there is silently ignored: measured on this worker's "
-           "ngspice 47 before the campaign). The same k is the same die at every point.",
+           "(ngspice treats line 1 as the title). The same k is the same die at every point.",
            "- Simulator: ngspice, `klt sim` deck-list requests, backend "
            f"`{campaign.report.get('backend', 'unknown')}`, one deck per unit, scalar output only.",
            f"- Initial transient solver setting: {attempt_text(0)}.",
            *fleet_lines(campaign),
-           FLEET_NOTE,
            "- Why these corners: `ss` is the slowest corner to activate in the deterministic "
            "start-up record (57.2 ms on the 100 ms ramp against 53.3 ms for `ff`) and the slow "
            "MOS pair has the lowest amplifier transconductance, so a given input offset moves "
@@ -759,8 +809,8 @@ def mm_markdown(campaign: Campaign, record_id: str) -> list[str]:
            "", "## Criteria", "",
            f"- **Started**: Q1 collector current >= {run.ACTIVE_IC_A * 1e6:g} uA at the end of the "
            "hold. No `vref` band applies to a mismatch draw: its spread is the measurement.",
-           "- **Not started**: anything else at the end of the hold, named with its node voltages "
-           "under 'Wrong states and repairs'.",
+           "- **Not started**: Q1 current below threshold with a measured endpoint. "
+           "Incomplete endpoint measurements leave the draw undetermined.",
            "- **Settled voltage**: `v(vref)` at the end of the hold.", ""]
     out += mm_tables(campaign)
     out += mm_control_lines(campaign)
@@ -789,10 +839,24 @@ def write_record(out_dir: Path, record_id: str, part: str = "waves",
     if md.exists() or bundle.exists():
         raise SystemExit(f"record {record_id} already exists; records are append-only")
     campaign = filter_campaign(Campaign.of_run(out_dir), part)
+    if not campaign.jobs:
+        raise SystemExit(f"no collected {part} reports under {out_dir}")
     text = markdown(campaign, record_id, part)
+    bisect_bytes = bisect.read_bytes() if bisect is not None else None
+    if bisect_bytes is not None:
+        probe = json.loads(bisect_bytes)
+        text += "\n## Fleet timing probe\n\n"
+        text += f"Supplied report: `{record_id}/fleet-bisect.json.gz`.\n\n"
+        text += "| Unit | Deck SHA-256 | Status | Duration (s) |\n|---|---|---|---|\n"
+        for entry in probe["units"]:
+            text += (f"| `{entry['id']}` | `{entry['deck_sha256']}` | {entry['status']} "
+                     f"| {fmt(entry.get('duration_s'))} |\n")
     bundle.mkdir(parents=True)
-    if bisect is not None:  # the fleet-speed measurement FLEET_NOTE cites
-        (bundle / "fleet-bisect.json.gz").write_bytes(gzip.compress(bisect.read_bytes(), mtime=0))
+    if bisect_bytes is not None:
+        (bundle / "fleet-bisect.json.gz").write_bytes(gzip.compress(bisect_bytes, mtime=0))
+    if campaign.model_variants:
+        models = {uid: exp._asdict() for uid, exp in campaign.model_variants.items()}
+        (bundle / "model-experiments.json.gz").write_bytes(gzip.compress(json.dumps(models).encode(), mtime=0))
     (bundle / "reports.json.gz").write_bytes(gzip.compress(json.dumps(
         [{"attempt": a, "directory": str(d.relative_to(out_dir)), "report": r}
          for a, d, r in campaign.jobs], sort_keys=True).encode(), mtime=0))
