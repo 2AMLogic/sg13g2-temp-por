@@ -71,7 +71,6 @@ FAMILY_LIBS = {"mos_lv": "cornerMOSlv.lib", "mos_hv": "cornerMOShv.lib",
                "cap": "cornerCAP.lib"}
 OSDI = ("psp103", "psp103_nqs", "r3_cmc")
 SIGNALS = ("v(xdut.osc)", "v(chop)", "v(p1)", "v(p2)", "v(p3)", "v(vdd)")
-NGSPICE_MIN_MAJOR = 46
 TIME_EPS_S = 1e-15   # allow rounding at window endpoints and in timestep differences
 
 

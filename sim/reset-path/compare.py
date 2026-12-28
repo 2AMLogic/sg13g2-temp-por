@@ -234,10 +234,6 @@ def collect(directory: Path) -> tuple[dict, dict, dict, set[str]]:
 LABEL = {True: "within", False: "outside", None: "unscored"}
 
 
-def unit_of(name: str) -> run.Unit:
-    return run.unit(*split(name))
-
-
 def delay(v: dict, vc: float, tag: str):
     start, event = record.entry_time(v, vc, tag), v.get(f"m_{tag}_t")
     return None if start is None or event is None else (event - start) * 1e6
