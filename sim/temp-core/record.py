@@ -38,12 +38,53 @@ def find_stdout(out_dir: Path, u: run.Unit) -> bytes:
     return path.read_bytes() if path.is_file() else b""
 
 
-def collect(out_dir: Path) -> tuple[dict, dict]:
-    """({unit: values}, {unit id: raw stdout}). Takes the first solver attempt
-    whose transient reached its stop time; a unit with none has no values. The
-    key "attempt" is the index into run.SOLVERS that produced them."""
+def find_stderr(out_dir: Path, u: run.Unit) -> bytes:
+    """One unit's ngspice stderr; the report's diagnostics for it when the
+    file is empty (a unit killed at its time limit writes nothing there)."""
+    path = out_dir / u.group / "artifacts" / u.uid / "stderr.bin"
+    text = path.read_bytes() if path.is_file() else b""
+    if text.strip():
+        return text
+    report = out_dir / u.group / "report.json"
+    if not report.is_file():
+        return b""
+    for entry in json.loads(report.read_text() or "{}").get("units", []):
+        if entry.get("id") == u.uid:
+            return "\n".join(d.get("message", "") for d in entry.get("diagnostics", [])).encode()
+    return b""
+
+
+#: what an ngspice stderr or a unit's diagnostics say when it stopped early
+ABORT_RE = re.compile(r"timestep too small|aborted|error|did not complete|killed|timed out", re.I)
+
+
+def solver_message(stderr: str) -> str:
+    """The first line of one unit's ngspice stderr that says why it stopped."""
+    line = next((ln.strip() for ln in stderr.splitlines() if ABORT_RE.search(ln)), "")
+    return line or "no solver message in stderr"
+
+
+def unfinished(out_dir: Path, u: run.Unit) -> tuple[str, str]:
+    """(state, solver message) of a unit without a result, from the last
+    solver attempt that produced a stdout."""
+    directory = None
+    for attempt in range(len(run.SOLVERS)):
+        candidate = out_dir / f"retry{attempt}" if attempt else out_dir
+        if find_stdout(candidate, u):
+            directory = candidate
+    if directory is None:
+        return "not run", "-"
+    stderr = find_stderr(directory, u).decode("utf-8", errors="replace")
+    return "ran, did not finish", solver_message(stderr)
+
+
+def collect(out_dir: Path, campaign: list[run.Unit] | None = None) -> tuple[dict, dict]:
+    """({unit: values}, {unit id: raw stdout}) over ``campaign``, the nine-corner
+    grid by default. Takes the first solver attempt whose transient reached its
+    stop time; a unit with none has no values. The key "attempt" is the index
+    into run.SOLVERS that produced them."""
     values, streams = {}, {}
-    for u in run.units():
+    for u in run.units() if campaign is None else campaign:
         values[u] = {}
         for attempt in range(len(run.SOLVERS)):
             directory = out_dir / f"retry{attempt}" if attempt else out_dir
@@ -75,15 +116,19 @@ def error_k(v_t, v_trim, temp) -> float | None:
     return run.T0 * v_t / v_trim - (temp + 273.15)
 
 
+def diff(a, b):
+    return None if a is None or b is None else a - b
+
+
 def active(v: dict) -> bool:
     return (v.get("iq1") is not None and v["iq1"] >= run.ACTIVE_A
             and abs(v.get("ab", 1.0)) <= LOOP_CLOSED_V)
 
 
-def settle_us(v: dict) -> float | None:
+def settle_us(v: dict, chop_s: float = run.CHOP_S) -> float | None:
     """Time after the supply settles until every later sequence mean of PTAT
     stays within SETTLE_BAND_K of the final window (None: not within the
-    observed sequences)."""
+    observed sequences), in sequences of the unit's own chop period."""
     cycles = [v.get(f"cyc{k}") for k in range(run.SETTLE_CYCLES)]
     final = v.get("ptat")
     if final is None or None in cycles:
@@ -92,15 +137,16 @@ def settle_us(v: dict) -> float | None:
     last_bad = max((k for k, c in enumerate(cycles) if abs(c - final) > band), default=-1)
     if last_bad == run.SETTLE_CYCLES - 1:
         return None
-    return (last_bad + 1) * run.SEQ_S * 1e6
+    return (last_bad + 1) * 3 * chop_s * 1e6
 
 
 class Grid:
     def __init__(self, values: dict):
-        self.by = {(u.variant, u.wave, u.corner, u.temp, u.vdd): v for u, v in values.items()}
+        self.by = {(u.variant, u.wave, u.corner, u.temp, u.vdd, u.chop_s): v
+                   for u, v in values.items()}
 
-    def get(self, variant, wave, corner, temp, vdd) -> dict:
-        return self.by.get((variant, wave, corner, temp, vdd), {})
+    def get(self, variant, wave, corner, temp, vdd, chop_s=run.CHOP_S) -> dict:
+        return self.by.get((variant, wave, corner, temp, vdd, chop_s), {})
 
 
 def markdown(out_dir: Path, values: dict, record_id: str) -> str:
@@ -261,9 +307,6 @@ def markdown(out_dir: Path, values: dict, record_id: str) -> str:
             "| within tolerance | on, no offset E (K) | on, offset E (K) | on: remaining (K) |",
             "|" + "---|" * 9]
 
-    def diff(a, b):
-        return None if a is None or b is None else a - b
-
     for t in (-40, 125):
         hand = run.hand_error(run.VOS_V, t)
         off0, off1 = ctrl_error("off", t), ctrl_error("off_vos", t)
@@ -299,12 +342,12 @@ def markdown(out_dir: Path, values: dict, record_id: str) -> str:
             "| settling (us) | units not settled |", "|" + "---|" * 7]
     for wave in run.WAVES:
         for t in run.TEMPS:
-            rows = [v for u, v in full.items()
+            rows = [(u, v) for u, v in full.items()
                     if u.group == wave and u.temp == t and v.get("ptat") is not None]
-            settle = [settle_us(v) for v in rows]
-            out.append(f"| {wave} | {t} | {span([v.get('idd') for v in rows], 1e6, 2)} "
-                       f"| {span([v.get('ptat_pp') for v in rows], 1e3, 2)} "
-                       f"| {span([v.get('ctat_pp') for v in rows], 1e3, 2)} "
+            settle = [settle_us(v, u.chop_s) for u, v in rows]
+            out.append(f"| {wave} | {t} | {span([v.get('idd') for _, v in rows], 1e6, 2)} "
+                       f"| {span([v.get('ptat_pp') for _, v in rows], 1e3, 2)} "
+                       f"| {span([v.get('ctat_pp') for _, v in rows], 1e3, 2)} "
                        f"| {span(settle, 1, 0)} | {sum(s is None for s in settle)} |")
     q = g.get("full", "fast10us", "tt", 27, 1.2)
     drift = [abs(v[f"{n}_x2"] / v[n] - 1) for v in full.values() for n in ("ptat", "idd")
@@ -319,13 +362,179 @@ def markdown(out_dir: Path, values: dict, record_id: str) -> str:
     return "\n".join(out)
 
 
-def write_record(out_dir: Path, record_id: str) -> None:
+BASELINE = HERE / "records" / "2026-12-25-tt-local"   # nominal-clock tt, 1.20 V run
+
+
+def baseline_values() -> dict:
+    """{temp: values} of the nominal-clock `fast10us` tt, 1.20 V units in the
+    baseline record's stdout bundle; empty if that bundle is not there."""
+    path = BASELINE / "stdout.json.gz"
+    if not path.is_file():
+        return {}
+    streams = json.loads(gzip.decompress(path.read_bytes()))
+    out = {}
+    for t in run.TEMPS:
+        uid = run.unit("fast10us", "full", "fast10us", "tt", t, 1.2).uid
+        if uid in streams:
+            out[t] = parse(streams[uid])
+    return out
+
+
+def sweep_markdown(out_dir: Path, values: dict, record_id: str) -> str:
+    """The ideal-clock frequency sweep (issue #89): half, nominal and twice the
+    chop frequency side by side at each temperature, one nominal-clock trim."""
+    chops, k = run.SWEEP_CHOPS, run.SWEEP_CHOPS.index(run.CHOP_S)
+    hz = {c: 1 / c / 1e3 for c in chops}
+    names = {c: ("half" if c > run.CHOP_S else "twice" if c < run.CHOP_S else "nominal")
+             for c in chops}
+    by = {(u.chop_s, u.temp): v for u, v in values.items()}
+    done = [u for u, v in values.items() if v.get("ptat") is not None]
+    out = [f"# Record {record_id}: ptat_ctat_core at half, nominal and twice the chop frequency", ""]
+    if len(done) < len(values):
+        out += [f"> **PARTIAL RECORD: {len(done)} of {len(values)} units have results.** "
+                "`n/a` means no result (not run, or the run did not finish), not a "
+                "measured failure. Units without a result are listed below.", ""]
+    note = out_dir / "NOTE.md"
+    if note.is_file():
+        out += [note.read_text().rstrip(), ""]
+    sha = hashlib.sha256(run.NETLIST.read_bytes()).hexdigest()
+    jobs = []
+    for path in sorted(out_dir.glob("**/report.json")):
+        report = json.loads(path.read_text() or "{}")
+        jobs.append(f"{path.parent.relative_to(out_dir)}: `{report.get('backend', 'unknown')}`")
+    if all(by.get((run.CHOP_S, t), {}).get("ptat") is not None for t in run.TEMPS):
+        provenance = ("nominal is rerun in the same job as half and twice, so all "
+                      "three columns describe one run.")
+    else:
+        provenance = ("nominal is submitted in the same job as half and twice, but "
+                      "not every nominal unit has a result: a nominal cell marked `*` "
+                      f"is borrowed from `{BASELINE.name}` and is not from this run.")
+    out += [
+        "A comparison, not a spec check: no unit is graded and no bound is applied.",
+        "Schematic level, `fast10us` ramp (0.12 V/us, 2 ms hold), `tt`, 1.20 V. "
+        "**Junction (`pnpMPA`) mismatch is not modelled**, no device mismatch is "
+        "sampled, and there are no layout parasitics.",
+        "",
+        f"- DUT netlist: `design/ptat_ctat_core.spice`, sha256 `{sha}`",
+        f"- Temperatures {list(run.TEMPS)} C; {provenance}",
+        "- `klt sim` deck-list runs and backend: " + ("; ".join(jobs) or "none"),
+        "- Solver options, tried in order until the transient finishes; units "
+        "finished per setting: " + "; ".join(
+            f"`{o}`: {sum(v.get('attempt') == i for v in values.values())}"
+            for i, o in enumerate(run.SOLVERS)) + ".",
+        "",
+        "| clock | chop frequency | chop period (us) | cancellation sequence (us) "
+        "| step cap (ns) | averaging window (us) | settling observed for (us) |",
+        "|---|---|---|---|---|---|---|"]
+    for c in chops:
+        seq = 3 * c
+        out.append(f"| {names[c]} | {hz[c]:.0f} kHz | {c * 1e6:g} | {seq * 1e6:g} "
+                   f"| {c / 10 * 1e9:.7g} | {run.AVG_SEQS * seq * 1e6:g} "
+                   f"| {run.SETTLE_CYCLES * seq * 1e6:g} |")
+    trim = by.get((run.CHOP_S, 27), {}).get("ptat")
+    base = baseline_values()
+    record = BASELINE.parent / f"{BASELINE.name}.md"
+    same = bool(base) and record.is_file() and sha in record.read_text()
+    trim_from = "this run"
+    if trim is None and same:
+        # The baseline is this netlist on this waveform at the nominal clock,
+        # so its 27 C PTAT is the nominal-clock trim when the rerun has none.
+        trim, trim_from = base.get(27, {}).get("ptat"), f"`{BASELINE.name}`, whose record " \
+            "states this netlist sha256 (the rerun's nominal-clock 27 C unit has no result)"
+    out += [
+        "",
+        f"Ideal, rail-referenced clocks; the three DEM rotation phases scale with "
+        f"the chop period, the {run.EDGE_S * 1e9:g} ns edges do not. Averages are over "
+        f"{run.AVG_SEQS} whole cancellation sequences at each clock, at the end of "
+        "the hold.",
+        "",
+        "## PTAT error and CTAT at each temperature",
+        "",
+        f"**Gain trim: the nominal-clock ({hz[run.CHOP_S]:.0f} kHz) 27 C PTAT, "
+        f"`{fmt(trim, 1, 4)} V` from {trim_from}, held at every "
+        "frequency**: `E(T) = 300.15 * V(T) / V_nom(27 C) - T`. Redoing the trim at "
+        "each frequency would make the 27 C error zero by construction, so the "
+        "nominal column's 27 C error is the reference. *E shift* is the error at "
+        "that frequency less the nominal-clock error at the same temperature; "
+        "*CTAT shift* is the same difference in mV. The spec defines no `CTAT` "
+        "temperature error, so `CTAT` is given as a voltage.",
+        "",
+        "| T (C) | PTAT half / nominal / twice (V) | E half / nominal / twice (K) "
+        "| E shift half / twice (K) | CTAT half / nominal / twice (V) "
+        "| CTAT shift half / twice (mV) |",
+        "|---|---|---|---|---|---|"]
+
+    def shift(items, scale=1.0):
+        """Each non-nominal entry less the nominal one, in the sweep's order."""
+        return "/".join(fmt(diff(x, items[k]), scale, 2)
+                        for i, x in enumerate(items) if i != k)
+
+    borrowed = set()
+
+    def column(c, t, name):
+        """One cell; the nominal column may borrow the baseline's value."""
+        x = by.get((c, t), {}).get(name)
+        if x is None and c == run.CHOP_S and same:
+            x = base.get(t, {}).get(name)
+            if x is not None:
+                borrowed.add((t, name))
+        return x
+
+    def cells(items, t, name, digits):
+        return "/".join(fmt(x, 1, digits) + ("*" if i == k and (t, name) in borrowed else "")
+                       for i, x in enumerate(items))
+
+    for t in run.TEMPS:
+        pt = [column(c, t, "ptat") for c in chops]
+        ct = [column(c, t, "ctat") for c in chops]
+        e = [error_k(x, trim, t) for x in pt]
+        out.append(f"| {t} | {cells(pt, t, 'ptat', 4)} | {cells(e, t, 'ptat', 2)} "
+                   f"| {shift(e)} | {cells(ct, t, 'ctat', 4)} | {shift(ct, 1e3)} |")
+    if borrowed:
+        out += ["", f"`*` nominal-clock value from `{BASELINE.name}`, the rerun having none."]
+    if base:
+        out += ["", f"Nominal rerun against `{BASELINE.name}` (its record "
+                + ("states" if same else "does not state") + " this netlist sha256):", "",
+                "| T (C) | PTAT rerun (V) | PTAT baseline (V) | difference (mV) "
+                "| CTAT rerun (V) | CTAT baseline (V) | difference (mV) |",
+                "|---|---|---|---|---|---|---|"]
+        for t in run.TEMPS:
+            b, n = base.get(t, {}), by.get((run.CHOP_S, t), {})
+            out.append(f"| {t} | {fmt(n.get('ptat'), 1, 4)} | {fmt(b.get('ptat'), 1, 4)} "
+                       f"| {fmt(diff(n.get('ptat'), b.get('ptat')), 1e3, 2)} "
+                       f"| {fmt(n.get('ctat'), 1, 4)} | {fmt(b.get('ctat'), 1, 4)} "
+                       f"| {fmt(diff(n.get('ctat'), b.get('ctat')), 1e3, 2)} |")
+    missing = [u for u, v in values.items() if v.get("ptat") is None]
+    out += ["", "## Units without a result", "",
+            "A unit that did not finish is named with its solver message and is "
+            "not a pass." if missing else "Every unit finished.", ""]
+    if missing:
+        out += ["| unit | state | solver message |", "|---|---|---|"]
+        for u in missing:
+            state, message = unfinished(out_dir, u)
+            quoted = f"`{message}`" if message != "-" else "-"
+            out.append(f"| `{u.uid}` | {state} | {quoted} |")
+    out += ["", "## Supply current, ripple and settling", "",
+            "| clock | T (C) | IDD (uA) | PTAT ripple p-p (mV) | CTAT ripple p-p (mV) "
+            "| settling (us) |", "|---|---|---|---|---|---|"]
+    for c in chops:
+        for t in run.TEMPS:
+            w = by.get((c, t), {})
+            out.append(f"| {names[c]} | {t} | {fmt(w.get('idd'), 1e6, 2)} "
+                       f"| {fmt(w.get('ptat_pp'), 1e3, 2)} | {fmt(w.get('ctat_pp'), 1e3, 2)} "
+                       f"| {fmt(settle_us(w, c), 1, 0)} |")
+    out += ["", "No unit is graded. Raw per-unit ngspice output is in "
+            f"`{record_id}/stdout.json.gz`; decks are regenerated by `run.py`.", ""]
+    return "\n".join(out)
+
+
+def append(out_dir: Path, record_id: str, text: str, streams: dict) -> None:
+    """Write records/<ID>.md plus records/<ID>/{<group>.report.json,stdout.json}.gz
+    and refuse to overwrite either."""
     records = HERE / "records"
     md, bundle = records / f"{record_id}.md", records / record_id
     if md.exists() or bundle.exists():
         raise SystemExit(f"record {record_id} already exists; records are append-only")
-    values, streams = collect(out_dir)
-    text = markdown(out_dir, values, record_id)
     bundle.mkdir(parents=True)
     for path in sorted(out_dir.glob("**/report.json")):
         name = "-".join(path.parent.relative_to(out_dir).parts)
@@ -335,3 +544,13 @@ def write_record(out_dir: Path, record_id: str) -> None:
         gzip.compress(json.dumps(streams, sort_keys=True).encode(), mtime=0))
     md.write_text(text)
     print(md)
+
+
+def write_record(out_dir: Path, record_id: str) -> None:
+    values, streams = collect(out_dir)
+    append(out_dir, record_id, markdown(out_dir, values, record_id), streams)
+
+
+def write_sweep_record(out_dir: Path, record_id: str) -> None:
+    values, streams = collect(out_dir, run.sweep_units())
+    append(out_dir, record_id, sweep_markdown(out_dir, values, record_id), streams)
