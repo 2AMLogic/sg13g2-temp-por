@@ -69,7 +69,11 @@ def attempt_dir(out_dir: Path, attempt: int) -> Path:
 def attempt_dirs(out_dir: Path, attempt: int) -> list[Path]:
     """Every directory one attempt wrote to: its own, then its resumptions in
     order (retryN/resume1, resume2, ...)."""
-    base = attempt_dir(out_dir, attempt)
+    return with_resumes(attempt_dir(out_dir, attempt))
+
+
+def with_resumes(base: Path) -> list[Path]:
+    """``base``, then its resumption directories in order."""
     resumed = sorted((p for p in base.glob("resume*") if p.name[6:].isdigit()),
                      key=lambda p: int(p.name[6:]))
     return [base, *resumed]
@@ -84,7 +88,11 @@ def runs(out_dir: Path):
 
 def fresh_dir(out_dir: Path, attempt: int) -> Path:
     """A directory for one submission at ``attempt`` that overwrites nothing."""
-    base = attempt_dir(out_dir, attempt)
+    return unused(attempt_dir(out_dir, attempt))
+
+
+def unused(base: Path) -> Path:
+    """``base``, or its first resumption directory that does not exist yet."""
     if not base.exists():
         return base
     k = 1
@@ -286,6 +294,43 @@ def collect(out_dir: Path, campaign: list[run.Unit] | None = None) -> tuple[dict
         if not values[u] and rejected:
             values[u] = {"rejected": ", ".join(rejected)}
     return values, streams
+
+
+def needed_controls(values: dict) -> list[tuple[run.Unit, int]]:
+    """(nominal-clock unit, solver attempt) pairs a sweep needs so that every
+    frequency shift compares two runs on one solver setting."""
+    nominal = {u.temp: (u, v) for u, v in values.items() if u.chop_s == run.CHOP_S}
+    need = []
+    for u, v in values.items():
+        ref, ref_v = nominal.get(u.temp, (None, {}))
+        if ("attempt" in v and "attempt" in ref_v and v["attempt"] != ref_v["attempt"]
+                and (ref, v["attempt"]) not in need):
+            need.append((ref, v["attempt"]))
+    return need
+
+
+def collect_controls(out_dir: Path, values: dict) -> tuple[dict, dict]:
+    """({(temp, attempt): values}, {stream name: stdout}) of the matched
+    nominal-clock controls under ``out_dir``/control<attempt>. A control is
+    accepted on the same deck and stdout evidence as a campaign unit."""
+    controls, streams = {}, {}
+    for u, attempt in needed_controls(values):
+        key, name = (u.temp, attempt), f"control{attempt}/{u.uid}"
+        for directory in with_resumes(out_dir / f"control{attempt}"):
+            data = find_stdout(directory, u)
+            if not data:
+                continue
+            evidence, reason = verify_output(run.deck(u, attempt), data, entries(directory, u))
+            if reason:
+                controls.setdefault(key, {"rejected": reason})
+                continue
+            text = data.decode("utf-8", errors="surrogateescape")
+            streams[name] = text
+            if completed(text, u):
+                controls[key] = {**parse(text), "evidence": evidence,
+                                 "diagnostic": run.diagnostic_reference(u, attempt)}
+                break
+    return controls, streams
 
 
 def fmt(value, scale: float = 1.0, digits: int = 3) -> str:
@@ -928,12 +973,41 @@ def sweep_markdown(out_dir: Path, values: dict, record_id: str) -> str:
         "| CTAT shift half / twice (mV) | model half / nominal / twice |",
         "|---|---|---|---|---|---|---|"]
 
-    def shift(items, scale=1.0):
-        """Each non-nominal entry less the nominal one, in the sweep's order."""
-        return "/".join(fmt(diff(x, items[k]), scale, 2)
-                        for i, x in enumerate(items) if i != k)
-
     borrowed = set()
+    controls, _ = collect_controls(out_dir, values)
+    attempts = {(u.chop_s, u.temp): v.get("attempt") for u, v in values.items()}
+    notes = []
+
+    def shifts(pt, e, ct, t):
+        """The E and CTAT shift cells. A frequency whose unit ran on another
+        solver setting than the nominal-clock one is compared with the matched
+        control, or not at all."""
+        cells_e, cells_ct = [], []
+        for i, c in enumerate(chops):
+            if i == k:
+                continue
+            own, ref = attempts.get((c, t)), attempts.get((run.CHOP_S, t))
+            ref_e, ref_ct, mark = e[k], ct[k], ""
+            if own is not None and ref is not None and own != ref:
+                control = controls.get((t, own), {})
+                ref_e = error_k(control.get("ptat"), trim, t)
+                ref_ct = control.get("ctat")
+                mark = "†" * (len(notes) + 1)
+                if control.get("ptat") is None:
+                    why = control.get("rejected")
+                    result = (("has no accepted result" + (f" ({why})" if why else ""))
+                              + ", so no shift is stated")
+                else:
+                    result = marked(f"gives PTAT `{control['ptat']:.6f} V` and CTAT "
+                                    f"`{fmt(ref_ct, 1, 6)} V`", control)
+                notes.append(f"{mark} {t} C, {names[c]}: the {hz[c]:.0f} kHz unit ran on "
+                             f"`{run.SOLVERS[own]}`, the nominal column on "
+                             f"`{run.SOLVERS[ref]}`. Both shifts are taken against a "
+                             f"matched control, the {hz[run.CHOP_S]:.0f} kHz unit rerun "
+                             f"on `{run.SOLVERS[own]}`, which {result}.")
+            cells_e.append(fmt(diff(e[i], ref_e), 1, 2) + mark)
+            cells_ct.append(fmt(diff(ct[i], ref_ct), 1e3, 2) + mark)
+        return "/".join(cells_e), "/".join(cells_ct)
 
     def column(c, t, name):
         """One cell; the nominal column may borrow the baseline's value."""
@@ -952,9 +1026,12 @@ def sweep_markdown(out_dir: Path, values: dict, record_id: str) -> str:
         pt = [column(c, t, "ptat") for c in chops]
         ct = [column(c, t, "ctat") for c in chops]
         e = [error_k(x, trim, t) for x in pt]
+        e_shift, ct_shift = shifts(pt, e, ct, t)
         out.append(f"| {t} | {cells(pt, t, 'ptat', 4)} | {cells(e, t, 'ptat', 2)} "
-                   f"| {shift(e)} | {cells(ct, t, 'ctat', 4)} | {shift(ct, 1e3)} "
+                   f"| {e_shift} | {cells(ct, t, 'ctat', 4)} | {ct_shift} "
                    f"| {'/'.join(model(by.get((c, t), {})) for c in chops)} |")
+    for note_line in notes:
+        out += ["", note_line]
     if borrowed:
         out += ["", f"`*` nominal-clock value from `{BASELINE.name}`, the rerun having none."]
     if base:
@@ -996,7 +1073,8 @@ def sweep_markdown(out_dir: Path, values: dict, record_id: str) -> str:
     return "\n".join(out)
 
 
-def append(out_dir: Path, record_id: str, text: str, values: dict, streams: dict) -> None:
+def append(out_dir: Path, record_id: str, text: str, values: dict, streams: dict,
+           controls: dict | None = None) -> None:
     """Write records/<ID>.md plus reports, stdout and selected decks under
     records/<ID>/ and refuse to overwrite either."""
     records = HERE / "records"
@@ -1015,6 +1093,7 @@ def append(out_dir: Path, record_id: str, text: str, values: dict, streams: dict
     for u, v in values.items():
         if "diagnostic_result" in v:
             selected[u.uid]["diagnostic_result"] = v["diagnostic_result"]
+    selected.update(controls or {})
     (bundle / "selected.json.gz").write_bytes(
         gzip.compress(json.dumps(selected, sort_keys=True).encode(), mtime=0))
     md.write_text(text)
@@ -1028,4 +1107,9 @@ def write_record(out_dir: Path, record_id: str) -> None:
 
 def write_sweep_record(out_dir: Path, record_id: str) -> None:
     values, streams = collect(out_dir, run.sweep_units())
-    append(out_dir, record_id, sweep_markdown(out_dir, values, record_id), values, streams)
+    controls, control_streams = collect_controls(out_dir, values)
+    streams.update(control_streams)
+    append(out_dir, record_id, sweep_markdown(out_dir, values, record_id), values, streams,
+           {f"control{a}/{u.uid}": {"attempt": a, **controls[u.temp, a]["evidence"]}
+            for u, a in needed_controls(values)
+            if "evidence" in controls.get((u.temp, a), {})})

@@ -585,6 +585,17 @@ class BenchTests(unittest.TestCase):
         self.assertIn("| D/—/— |", text)
         self.assertEqual(selected[u.uid]["deck"], run.deck(u, 1))
 
+    def test_campaign_request_pins_one_simulator_thread_without_changing_decks(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            request = run.write_campaign(Path(tmp), run.SWEEP_GROUP, run.sweep_units())
+            payload = json.loads(request.read_text())
+            self.assertEqual(payload["options"], {"ngspice_init": ["set num_threads=1"]})
+            self.assertEqual({e["id"] for e in payload["decks"]}, {u.uid for u in run.sweep_units()})
+            for entry in payload["decks"]:
+                text = (request.parent / entry["deck"]).read_text()
+                self.assertNotIn("num_threads", text, entry["id"])
+                self.assertEqual(text.splitlines()[0], f"* ptat_ctat_core {entry['id']}")
+
     def test_settling_time_scales_with_the_unit_clock(self):
         v = {f"cyc{k}": 0.6 for k in range(run.SETTLE_CYCLES)}
         v.update(ptat=0.6, cyc0=0.3, cyc1=0.5)
@@ -604,6 +615,26 @@ class BenchTests(unittest.TestCase):
         self.assertEqual(sorted(base), [-40, 27, 125])
         self.assertAlmostEqual(base[27]["ptat"], 0.6032, places=4)
         self.assertAlmostEqual(base[-40]["ctat"], 0.8251, places=4)
+
+    def test_committed_sweep_record_finishes_every_unit_it_lists(self):
+        bundle = record.HERE / "records" / "2026-12-28-tt-chop-sweep-pinned"
+        streams = json.loads(gzip.decompress((bundle / "stdout.json.gz").read_bytes()))
+        md = bundle.with_suffix(".md").read_text()
+        self.assertIn("Every unit finished.", md)
+        self.assertNotIn("PARTIAL RECORD", md)
+        self.assertIn("27 C PTAT, `0.6032 V` from this run, held at every frequency", md)
+        sha = re.search(r"sha256 `([0-9a-f]{64})`", md).group(1)
+        self.assertIn(f"sha256 `{sha}`",
+                      (record.BASELINE.parent / f"{record.BASELINE.name}.md").read_text())
+        for u in run.sweep_units():
+            self.assertTrue(record.completed(streams[u.uid], u), u.uid)
+        for t in run.TEMPS:
+            row = next(ln for ln in md.splitlines() if ln.startswith(f"| {t} |"))
+            self.assertNotIn("n/a", row)
+        # -40 C half ran on another cshunt: its shifts use the matched control
+        self.assertIn("control2/full_fast10us_tt_m40_120", streams)
+        self.assertIn("| -0.10†/0.21 |", md)
+        self.assertIn("| 0.02†/-0.03 |", md)
 
     def test_sweep_record_holds_the_nominal_trim_and_names_unfinished_units(self):
         half, nominal, twice = run.SWEEP_CHOPS
@@ -649,6 +680,95 @@ class BenchTests(unittest.TestCase):
         self.assertIn("so all three columns describe one run.", text)
         self.assertIn("| 100 kHz | 10 | 30 | 1000 | 120 | 1200 |", text)
         self.assertIn("| 400 kHz | 2.5 | 7.5 | 250 | 30 | 300 |", text)
+
+    def test_shift_of_a_unit_on_another_solver_setting_uses_a_matched_control(self):
+        half = run.SWEEP_CHOPS[0]
+
+        def stream(u, ptat, ctat):
+            end = run.stop_time(u.wave, u.vdd)
+            return (f"m_ptat  =  {ptat:.10e} from=  1.0e-03 to=  {end:.10e}\n"
+                    f"m_ctat  =  {ctat:.10e} from=  1.0e-03 to=  {end:.10e}\n").encode()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            for u in run.sweep_units():
+                retried = (u.chop_s, u.temp) == (half, -40)
+                ptat = 0.6 * (u.temp + 273.15) / 300.15
+                _place(out / "retry2" if retried else out, u,
+                       stream(u, ptat * (1.02 if retried else 1.0), 0.72),
+                       2 if retried else 0)
+            values, _ = record.collect(out, run.sweep_units())
+            (ref, attempt), = record.needed_controls(values)
+            self.assertEqual((ref.chop_s, ref.temp, attempt), (run.CHOP_S, -40, 2))
+            unmatched = record.sweep_markdown(out, values, "t")
+            # the control moves too: only the rest of the 2 % is frequency
+            _place(out / "control2", ref,
+                   stream(ref, 0.6 * 233.15 / 300.15 * 1.01, 0.721), 2)
+            matched = record.sweep_markdown(out, values, "t")
+
+            def sweep_record(record_id):
+                with mock.patch.object(record, "HERE", out), \
+                     mock.patch.dict(sys.modules, {"record": record}), \
+                     contextlib.redirect_stdout(io.StringIO()):
+                    self.assertEqual(run.main(["sweep-record", str(out), record_id]), 0)
+                bundle = out / "records" / record_id
+                load = lambda name: json.loads(gzip.decompress((bundle / name).read_bytes()))
+                return ((bundle.parent / f"{record_id}.md").read_text(),
+                        load("stdout.json.gz"), load("selected.json.gz"))
+
+            name = f"control2/{ref.uid}"
+            written, streams, selected = sweep_record("matched")
+            self.assertIn("| 2.33†/0.00 |", written)
+            self.assertIn(name, streams)
+            self.assertEqual(selected[name]["deck"], run.deck(ref, 2))
+            self.assertNotIn("V` [D]", written)
+            with mock.patch.object(record, "HERE", out), \
+                 mock.patch.dict(sys.modules, {"record": record}), \
+                 mock.patch.object(run, "submit") as launch:
+                run.sweep_controls(out)
+            launch.assert_not_called()
+
+            # stdout that the simulator's hash does not cover is not a control
+            path = out / "control2" / ref.group / "artifacts" / ref.uid / "stdout.bin"
+            path.write_bytes(path.read_bytes() + b"edited\n")
+            written, streams, selected = sweep_record("tampered")
+            self.assertIn("no accepted result (stdout differs from the reported hash)", written)
+            self.assertIn("| n/a†/0.00 |", written)
+            self.assertNotIn(name, streams)
+            self.assertNotIn(name, selected)
+            # the rerun goes beside the refused one, not over it
+            with mock.patch.object(record, "HERE", out), \
+                 mock.patch.dict(sys.modules, {"record": record}), \
+                 mock.patch.object(run, "submit") as launch:
+                run.sweep_controls(out)
+            self.assertEqual(launch.call_args.args[0], out / "control2" / "resume1")
+
+            shutil.rmtree(out / "control2")
+            written, streams, selected = sweep_record("missing")
+            self.assertIn("has no accepted result, so no shift is stated", written)
+            self.assertIn("| n/a†/0.00 |", written)
+            self.assertNotIn(name, selected)
+
+        row = next(ln for ln in unmatched.splitlines() if ln.startswith("| -40 |"))
+        self.assertIn("| n/a†/0.00 |", row)
+        self.assertIn("no shift is stated", unmatched)
+        row = next(ln for ln in matched.splitlines() if ln.startswith("| -40 |"))
+        self.assertIn("| 2.33†/0.00 |", row)
+        self.assertIn("| -1.00†/0.00 |", row)
+        self.assertIn(f"matched control, the 200 kHz unit rerun on `{run.SOLVERS[2]}`", matched)
+
+    def test_matched_control_on_a_diagnostic_setting_keeps_its_label(self):
+        half = run.unit(run.SWEEP_GROUP, "full", "fast10us", "tt", -40, 1.2, run.SWEEP_CHOPS[0])
+        ref = run.unit(run.SWEEP_GROUP, "full", "fast10us", "tt", -40, 1.2)
+        data = _stdout(run.stop_time(ref.wave, ref.vdd))
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            _place(out / "retry1", half, data, 1)
+            _place(out, ref, data)
+            _place(out / "control1" / "resume1", ref, data, 1)
+            values, _ = record.collect(out, run.sweep_units())
+            text = record.sweep_markdown(out, values, "t")
+        self.assertIn("V` [D]", text)
 
     def test_sweep_record_falls_back_to_the_baseline_trim_and_names_a_timeout(self):
         twice = run.SWEEP_CHOPS[2]

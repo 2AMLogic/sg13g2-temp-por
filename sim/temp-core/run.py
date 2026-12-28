@@ -7,7 +7,7 @@
     python3 sim/temp-core/run.py retry OUT          # rerun aborted units here
     python3 sim/temp-core/run.py record OUT ID      # append records/ID*
     python3 sim/temp-core/run.py sweep OUT          # batch job: half/nominal/twice chop
-    python3 sim/temp-core/run.py sweep-retry OUT    # rerun aborted sweep units here
+    python3 sim/temp-core/run.py sweep-retry OUT    # rerun aborted units and matched controls here
     python3 sim/temp-core/run.py sweep-record OUT ID  # append records/ID* (sweep)
 
 Every unit is one transient from a discharged rail (`uic`; no `.ic`,
@@ -94,6 +94,8 @@ SOLVERS = (("rshunt=1e12 cshunt=1e-15 itl4=100 method=gear", "coarse", False),
            ("rshunt=1e11 cshunt=2e-15 itl4=100 method=gear", "coarse", False))
 #: largest step by step class: (fast10us / ctrl / brownout, slow100ms)
 STEPS = {"coarse": ("500n", "50u"), "fine": ("50n", "5u")}
+
+NGSPICE_INIT = ["set num_threads=1"]
 
 #: variant -> (clocks running?, core offset V, buffer offset V, M3 width factor)
 VARIANTS = {
@@ -344,7 +346,8 @@ def write_campaign(out: Path, group: str, members: list[Unit], attempt: int = 0)
         entries.append({"id": u.uid, "deck": f"decks/{u.uid}.spice", "timeout_s": 2400})
     request = directory / "request.json"
     request.write_text(json.dumps(
-        {"models": {"pdk": "ihp-sg13g2"}, "decks": entries}, indent=1) + "\n")
+        {"models": {"pdk": "ihp-sg13g2"}, "decks": entries,
+         "options": {"ngspice_init": NGSPICE_INIT}}, indent=1) + "\n")
     return request
 
 
@@ -444,6 +447,20 @@ def retry(out: Path, campaign: list[Unit] | None = None) -> int:
     return 0
 
 
+def sweep_controls(out: Path) -> int:
+    """Run, here, the matched nominal-clock controls: a unit that finished only
+    on another solver setting (other shunt capacitance, say) is compared with
+    the nominal-clock unit of its temperature rerun on that same setting, under
+    ``out``/control<attempt>."""
+    from record import collect, collect_controls, needed_controls, unused
+
+    values, _ = collect(out, sweep_units())
+    for u, attempt in needed_controls(values):
+        if "ptat" not in collect_controls(out, values)[0].get((u.temp, attempt), {}):
+            submit(unused(out / f"control{attempt}"), "", "local", attempt, {u.uid}, [u])
+    return 0
+
+
 def main(argv: list[str]) -> int:
     if argv[:1] == ["generate"]:
         BENCH.mkdir(exist_ok=True)
@@ -463,7 +480,8 @@ def main(argv: list[str]) -> int:
     if argv[:1] == ["sweep"] and len(argv) == 2:
         return submit(Path(argv[1]).resolve(), "", campaign=sweep_units())
     if argv[:1] == ["sweep-retry"] and len(argv) == 2:
-        return retry(Path(argv[1]).resolve(), sweep_units())
+        out = Path(argv[1]).resolve()
+        return retry(out, sweep_units()) or sweep_controls(out)
     if argv[:1] == ["sweep-record"] and len(argv) == 3:
         from record import write_sweep_record
         write_sweep_record(Path(argv[1]).resolve(), argv[2])
