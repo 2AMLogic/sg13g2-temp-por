@@ -43,6 +43,13 @@ When recording a partial reset-path campaign, pass a nonblank
 with a fleet refusal and no completed units. Use the output directory of the
 local or batch run so the recorder can find its reports or refusal logs.
 
+`python3 sim/reset-path/comparator_probe.py CORNER TEMP [VDD] [OUT]` is a
+one-corner local DC probe of the reset comparator (issue #82): it drives
+`vsense` from a source in place of the divider and prints the level at which
+`cmp_b` switches beside the level at which the pair's branch currents are
+equal, with the device operating points at the decision. A debug probe, never
+a grid; its measurements are quoted in `design/por_reset-sizing.md`.
+
 A record's campaign coverage comes from
 `python3 sim/reset-path/differences.py RECORD_ID [EARLIER_ID ...]`. It lists
 the 12 V/s return per unit, changes in proposed-target verdicts, and the

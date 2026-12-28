@@ -10,8 +10,44 @@ _None yet._
 
 ## Entries
 
+### 2026-12-27
+
+- **PR #76**: sim(reset-path): record the 10 ns return in the last 24 full units and the 32 nocap controls, completing the grid (#25)
+- **PR #79**: refactor(por-vref): select retries from one campaign load (#78)
+- **PR #77**: refactor(reset-path): share release measurement formatting across tables
+- **PR #73**: refactor(harness,reset-path): drop test-only Pdk.model_lib and unread streams arg (#72)
+- **PR #74**: sim(harness): remove the unused VERDICTS tuple and Waveform.n property (#71)
+- **PR #70**: sim(reset-path): record the 10 ns return in 52 more units at the other supplies (#25)
+- **Issue #25** (closed): Design a first-cut reset path: divider, hysteresis comparator, deglitch latch and RST_N driver
+- **Issue #78** (closed): Use one campaign load to select POR reference retries
+- **Issue #75** (closed): Share release measurement formatting across reset-path tables
+- **Issue #72** (closed): Remove the test-only Pdk.model_lib property and the unread streams argument of the reset record writer
+- **Issue #71** (closed): Remove the unused VERDICTS tuple and Waveform.n property from the sim graders
+
 ### 2026-12-26
 
+- **PR #68**: sim(reset-path): record the 10 ns return in eight HBT units and list what the fleet refused (#25)
+- **PR #69**: sim(reset-path): read ngspice stdout through harness.measurements in the recorder (#66)
+- **PR #67**: sim(reset-path): record the 10 ns return at ff, fs and tt (#25)
+- **PR #64**: sim(reset-path): record the 10 ns return at bcs and wcs (#25)
+- **PR #65**: sim(harness): drop the orphaned Waveform.max_sample_gap helper
+- **PR #63**: sim(reset-path): record the remaining corners and the nohys controls (#25)
+- **PR #62**: sim(reset-path): trace the 12 V/s return at 10 ns and bracket its crossing on the edge's own rail history (#53)
+- **PR #60**: sim(harness): share the ngspice stdout reader between the campaign recorders (#40)
+- **PR #55**: sim(reset-path): record the retry-ladder re-run and the res_wcs corner (#25)
+- **PR #59**: sim(harness): retire the first-generation POR graders and their smoke benches (#34)
+- **PR #58**: refactor(sim): remove four never-passed optional harness parameters (#29)
+- **PR #57**: sim(temp-core): drop the unused Q1 crossing-time measurements (#36)
+- **PR #54**: sim(reset-path): run the reset-path grid on the fleet in slices and record the corners (#25)
+- **PR #50**: refactor(sim): read the POR reference netlist once per campaign operation (#45)
+- **Issue #66** (closed): Use harness.measurements to parse ngspice stdout in the reset recorder
+- **Issue #61** (closed): Remove the Waveform.max_sample_gap helper orphaned by the retired POR graders
+- **Issue #53** (closed): Resolve the 12 V/s return from 0.4 V at 10 ns so its release-delay result can qualify
+- **Issue #40** (closed): Share ngspice stdout parsing between the two campaign recorders
+- **Issue #34** (closed): Retire the first-generation POR graders now covered by the spec section 3 checks
+- **Issue #29** (closed): Remove four never-passed optional parameters from the sim harness report and runner
+- **Issue #36** (closed): Drop unused Q1 crossing-time measurements from future temp-core decks
+- **Issue #45** (closed): Use one netlist snapshot for each POR reference campaign operation
 - **PR #39**: design: characterize the first-cut POR reset path with an ideal reference (#25)
 - **PR #49**: sim(por-vref): read a failed attempt's stderr once for its diagnostic and the selected result (#46)
 - **Issue #46** (closed): Reuse the captured stderr for selected POR reference failures
