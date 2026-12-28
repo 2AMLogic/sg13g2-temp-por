@@ -3,10 +3,12 @@
 Divider, comparator with hysteresis, deglitch filter and push-pull `RST_N`
 driver on `sg13_lv` devices, for the 1.2 V core rail. The schematic combines
 the `CSN`/`CSP` comparator from #82 with the split-capacitor filter and wider
-inverter from #83. The [cold-start comparison](../sim/reset-path/records/2026-12-28-cold-start.md)
-measures this export at seven points. It holds reset on both paused ramps and
-asserts on every 0.60 V fault there. Six steps to 0.4 V miss the deadline.
-The wider PVT characterization is pending. No spec row is claimed.
+inverter of #83, and the switched coupling capacitor of #83's second
+increment. The [single-corner probe](../sim/reset-path/dip_probe.py) holds
+the 1 µs dip at eighteen fast resistor-and-capacitor points where the earlier
+export asserted, asserts the 0.60 V fault 0.3 to 0.45 µs sooner at the seven
+points of the cold-start record, and meets the step deadline at TT. The full
+grid is in the campaign record below. No spec row is claimed.
 
 Schematic: `por_reset.sch`; netlist: `por_reset.spice` (regenerate or check
 from `design/`):
@@ -49,7 +51,10 @@ quoted below is a hand estimate at `tt`, 27 °C, 1.2 V unless a record is cited.
   released; `rst_i` (high = asserted) drives the output inverter `ON`/`OP`
   (100 µm / 0.15 µm NMOS, 20 µm / 0.5 µm PMOS). **Revised in #83**: `RF`
   270 kΩ, `CF` 4.37 pF to `vss`, `CF2` 0.054 pF to `vdd`,
-  `IBN`/`IBP` 20 µm / 12 µm at 0.5 µm. See *Cold-start revision*.
+  `IBN`/`IBP` 20 µm / 12 µm at 0.5 µm. See *Cold-start revision*. **Revised
+  again in #83**: `CF` 3.04 pF to `vss` and `C2` 2.0 pF to `vdd` through
+  `PS` (4 µm / 0.5 µm PMOS, gate on `rst_i`: on when released). See *Switched
+  coupling capacitor*.
 - **Low-voltage assertion path.** A low comparator output discharges `flt`
   through `RF`. If the comparator stops driving, `RPD` discharges `flt`
   with a longer time constant. Reaching valid low during a step depends
@@ -349,6 +354,103 @@ On the step to 0.4 V at TT, the delay moves from 3.07 to 3.47 µs. Only `bcs` me
 pin leaves valid low in 0.59–0.72 µs, early at all seven points. The
 comparison omits the slow-return search. The earlier full-deck slices below
 used other circuits.
+
+### Switched coupling capacitor (#83, second increment)
+
+`python3 sim/reset-path/dip_probe.py CORNER TEMP VDD OUT [--netlist FILE]`
+traces the supply, the comparator's nodes, the filter node and the loaded pin
+of one point through both cold pauses, the 1 µs dip, the 3 µs fault and the
+step to 0.4 V (a local single-corner probe, 2 s per point; the campaign
+record below scores the same events with `run.py`). Every figure in this
+section comes from it, on ngspice 47 and IHP-Open-PDK 0.3.0. The export
+SHA-256 is `975cc744d65ccdb9f72d39c63d6ada9a883ea4e7b8856830beade6223413780b`.
+
+**Why no single pole can be sized.** At `bcs`, −40 °C, 1.08 V the earlier
+export (`4f040017`) discharges `flt` for 1.17 µs: `cmp` falls 0.15 µs after
+the fall starts and rises at 1.32 µs, 0.07 µs after the recovery edge ends.
+The node falls 0.996 → 0.907 V (0.2 µs) → 0.554 V (0.7 µs) → 0.337 V (1.25 µs,
+the end of the edge) → 0.316 V, a 1.0 µs discharge time constant. The output
+inverter decides at a level that follows its supply: a DC sweep of `IBN`/`IBP`
+(20 µm / 12 µm at 0.5 µm) puts it at 0.14 to 0.21 V on a 0.6 V rail and at
+0.32 to 0.43 V on a 1.08 to 1.2 V rail, at every corner, and nearly the same
+for a 10 µm / 24 µm pair. The node ends the dip above the 0.6 V threshold and
+below the 1.08 V one, so the inverter flips as the rail recovers: the pin is
+low 0.2 µs after the edge and releases at 1.45 µs. The dip and the fault
+share the same discharge, so a longer time constant buys the dip margin with
+the fault's deadline: the dip needs the node above 0.35 V at 1.13 µs at the
+fast resistor and capacitor corners, which takes a 1.3 µs discharge time
+constant there (`CF` 61 µm square); the 0.60 V fault at `wcs`, −40 °C, 1.2 V
+then needs the node below 0.15 V by 2.75 µs, which takes at most the 1.25 µs
+it has. The window is empty by 4 % at zero margin and by 45 % for 50 mV.
+
+| Change against the earlier export | `bcs`, −40 °C, 1.08 V: node minimum in the dip, pin | `wcs`, −40 °C, 1.2 V: 0.60 V fault (µs) |
+|---|---|---|
+| none | 0.316 V, low from 1.24 µs | 2.84 |
+| `CF` 60 µm square (5.4 pF) | 0.378 V, held (+0.03 V) | 3.16, outside |
+| `CF` 68 µm square, `IBP` 6 µm | 0.456 V, held (+0.11 V) | 3.19, outside |
+| `IBP` 6 µm | 0.312 V, low from 1.27 µs | 2.96 |
+| `IBN` 40 µm | `res_bcs`: 0.328 V, low from 1.30 µs | 2.95 |
+| `CF` 60 µm square, `RPD` 5 MΩ, `IBP` 6 µm | 0.406 V, held (+0.06 V) | 3.17, outside |
+| second output PMOS fed from a rail held by 1 to 2.5 MΩ and 2.4 to 3.5 pF, 12 to 96 µm wide | 0.42 to 0.46 V, held | 3.17 to 3.18 with `CF` 64 to 72 µm square, outside |
+| `CF` 42 µm square, `C2` 30 µm square switched (share 0.31) | 0.226 V, low from 1.18 µs | 2.12 |
+
+The held-rail row is where the earlier idea of a threshold that does not
+follow a dip stopped: at −40 °C the PMOS carries almost nothing at 0.5 V of
+gate drive, so a 96 µm device moved the fault by 20 ns.
+
+**The change.** `CF` is 45 µm square (3.04 pF) to `vss`; `C2`, 36 µm square
+(2.0 pF), joins `vdd` to the filter node through `PS`, a 4 µm / 0.5 µm PMOS
+whose gate is `rst_i`, so it is on in the released state and off whenever
+the output is asserted. In the released state a supply edge moves two fifths
+of its step into the node, less 15 % across the switch. The falling edge of
+a fault therefore starts the discharge 0.16 to 0.2 V lower, and the recovering
+edge of a dip lifts the node by the same share before the inverter's
+threshold rises with the rail. While the output is asserted the switch is
+open: a cold ramp charges nothing into the node (the 40 % split of the first
+candidate released the pin at 0.3 to 0.4 V on the 10 µs ramp), and `PS` is
+off at a cold start because its source and gate both sit near 0 V. `CF2` is
+gone.
+
+| Point | Dip: node minimum, earlier → revised (V) | Pin through the dip | 0.60 V fault, earlier → revised (µs) | Step to 0.4 V, earlier → revised (µs) |
+|---|---|---|---|---|
+| `tt`, 27 °C, 1.20 V | 0.442 → 0.436 | held → held | 2.34 → 2.06 | 3.52 → 2.97 |
+| `bcs`, −40 °C, 1.08 V | 0.316 → 0.326 | **low** → held | 1.74 → 1.54 | 2.69 → 2.27 |
+| `res_wcs`, 27 °C, 1.20 V | 0.511 → 0.493 | held → held | 2.76 → 2.43 | 4.12 → 3.46 |
+| `wcs`, −40 °C, 1.20 V | 0.514 → 0.495 | held → held | 2.84 → 2.40 | never → never |
+| `ss`, −40 °C, 1.20 V | 0.445 → 0.432 | held → held | 2.42 → 2.05 | never → never |
+| `tt`, −40 °C, 1.20 V | 0.440 → 0.433 | held → held | 2.27 → 1.96 | 4.39 → 3.59 |
+| `res_wcs`, −40 °C, 1.20 V | 0.510 → 0.492 | held → held | 2.68 → 2.31 | 5.02 → 4.08 |
+
+The earlier export asserted on the dip at every `bcs` and `res_bcs` point
+probed (−40, 27 and 125 °C; 1.08, 1.20 and 1.32 V; the pin at 0.00 to
+0.007 V) and held at `ff` and `hbt_bcs`. The revised export holds the pin at
+the dip's rail at those eighteen points and at `tt`, `ss`, `wcs` and
+`res_wcs`; the node minimum during the dip is 0.318 to 0.394 V at the fast
+corners, against the 0.20 V the output inverter needs there, and the
+recovering edge carries it above the 0.32 to 0.41 V full-rail threshold before
+the inverter can flip. The 0.60 V fault asserts in 1.54 to 1.87 µs at the
+fast corners and in 2.26 to 2.52 µs at the slow ones (`wcs`, −40 °C, 1.08,
+1.20 and 1.32 V), against a 3.05 µs deadline; `res_wcs`, 27 °C, 1.32 V takes
+2.55 µs. The highest loaded pin in either cold pause is unchanged, 0.3 to
+1.5 mV.
+
+**Trade-offs.** The step to 0.4 V meets its deadline at `tt`, 27 °C (2.97 µs)
+and at `bcs`, and still misses at `tt` and `res_wcs`, −40 °C, and at
+`res_wcs`, 27 °C. At `ss` and `wcs`, −40 °C it never asserts within 12 µs:
+the second comparator stage leaves `cmp_b` at 0.15 V on a 0.4 V rail there,
+so `cmp` never falls and the node discharges through `RPD` alone (14.6 µs);
+this revision does not touch that path. After a fast return the node, now
+3.04 pF while the switch is open, recharges in 0.8 µs, so the release after a
+fast return comes earlier than the earlier export's 0.59 to 0.72 µs; row 4d's
+1 µs minimum stays outside, further so. The campaign record scores it.
+
+**Area, same basis** (resistor bodies `l × w`, MIM plates `w × l`, MOS gates
+`w × l`, no spacing, contacts or dummies; pre-layout estimates). Earlier
+export: `RF` 1,044 µm², `CF` 2,916 µm², `CF2` 36 µm², inverter 16 µm²:
+4,012 µm². Revised: `RF` 1,044 µm², `CF` 2,025 µm², `C2` 1,296 µm², `PS` 2 µm²,
+inverter 16 µm²: 4,383 µm², 9.3 % more. With `RPD` (3,211.05 µm², common):
+7,223.05 → 7,594.05 µm², 5.1 % more; against the first cut (4,642.6 and
+7,853.65 µm²) 5.6 % and 3.3 % less.
 
 ## Output at 0.4 V
 

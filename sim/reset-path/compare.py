@@ -4,8 +4,10 @@
     python3 sim/reset-path/compare.py submit OUT ID [--only CANDIDATE,...] [--local]
     python3 sim/reset-path/compare.py record OUT ID [--campaign ID] [--baseline ID]
 
-The `export` candidate reads design/por_reset.spice directly. The others are
-complete subcircuits in candidates/. All use the five limiting points. The
+The `export` candidate is `candidates/export.spice`, the
+`design/por_reset.spice` export (SHA-256 `4f040017…`) that the cold-start
+record measured, kept so that record stays reproducible now that the export
+has moved on. The other candidates are complete subcircuits in candidates/. All use the five limiting points. The
 CSN/CSP variants also run two cold points. Decks follow run.py except that the
 dips transient neither traces the 12 V/s return at 10 ns nor brackets its
 crossing: row 4d's slow return is measured by the full campaign, not here.
@@ -42,7 +44,7 @@ CHANGES = {
     "split-wide": "`split` with the output inverter widened to 4 µm / 12 µm at 0.5 µm",
     "split-sc": "`split` with the output inverter widened to 10 µm / 30 µm at 0.15 µm",
     "combined": "the original #83 netlist: `split-wide`'s filter and output inverter with the CSN/CSP comparator of #82",
-    "export": "the current `design/por_reset.spice` export with reduced supply coupling",
+    "export": "the `design/por_reset.spice` export with reduced supply coupling that the cold-start record measured (`4f040017…`), pinned as `candidates/export.spice`",
 }
 #: The points the comparison runs: TT, and the four that bind the first cut.
 POINTS = {
@@ -101,7 +103,7 @@ def body(cand: str, vc: float) -> str:
              *run.sources(vc), "Xdut vdd 0 vref rst_n por_reset",
              "* spec section 1 reset load: 10 pF to VSS and 100 kΩ to VDD",
              "Cload rst_n 0 10p", "Bload vdd rst_n I = v(vdd, rst_n) / v(rl)"]
-    source = run.NETLIST if cand == "export" else CANDIDATES / f"{cand}.spice"
+    source = CANDIDATES / f"{cand}.spice"
     lines += run.dut_netlist("full", source.read_text())
     return "\n".join(lines) + "\n"
 
@@ -335,7 +337,7 @@ def markdown(results: dict, expected: set[str], jobs: dict, record_id: str) -> s
             sha = hashlib.sha256((CANDIDATES / "combined.spice").read_bytes()).hexdigest()
             circuits += f"Original combined SHA-256 `{sha}`. "
         if "export" in order:
-            sha = hashlib.sha256(run.NETLIST.read_bytes()).hexdigest()
+            sha = hashlib.sha256((CANDIDATES / "export.spice").read_bytes()).hexdigest()
             circuits += f"Export SHA-256 `{sha}`. "
     else:
         circuits = ("Each candidate is the first cut with only its deglitch filter and output inverter "
@@ -350,7 +352,7 @@ def markdown(results: dict, expected: set[str], jobs: dict, record_id: str) -> s
            "against a ratified bound.", "",
            "## Candidates", ""]
     for cand in order:
-        source = "design/por_reset.spice" if cand == "export" else f"{cand}.spice"
+        source = f"{cand}.spice"
         out.append(f"- `{cand}`: {CHANGES[cand]} (`{source}`).")
     out += ["", "## Points", ""]
     selected = {name.partition("_")[2] for name in expected}

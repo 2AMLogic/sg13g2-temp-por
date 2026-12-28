@@ -8,7 +8,7 @@ C {devices/iopin.sym} -300 -400 0 0 {name=pin0 lab=vdd}
 C {devices/iopin.sym} -300 -360 0 0 {name=pin1 lab=vss}
 C {devices/ipin.sym} -300 -320 0 0 {name=pin2 lab=vref}
 C {devices/opin.sym} -300 -280 0 0 {name=pin3 lab=rst_n}
-T {Reset path: divider RTP/RB with switched RB2 (hysteresis), NMOS-pair comparator NL/NR with PMOS mirror P1/P2, bias NB/NT/RBIAS, second stage CSP/CSN (PMOS copy of P1 on oa over an NMOS copy of NR's bias), buffer IANB/IAPB, deglitch RF with CF to VSS and CF2 to VDD with pull-down RPD, output IBN/IBP and ON/OP} 0 -480 0 0 0.4 0.4 {}
+T {Reset path: divider RTP/RB with switched RB2 (hysteresis), NMOS-pair comparator NL/NR with PMOS mirror P1/P2, bias NB/NT/RBIAS, second stage CSP/CSN (PMOS copy of P1 on oa over an NMOS copy of NR's bias), buffer IANB/IAPB, deglitch RF and CF to VSS with pull-down RPD, coupling capacitor C2 from vdd through switch PS (on when released: gate on rst_i) so a recovering edge lifts the filter node and a falling edge starts its discharge, output IBN/IBP and ON/OP} 0 -480 0 0 0.4 0.4 {}
 C {sg13g2_pr/rppd.sym} 0 0 0 0 {name=RTP
 model=rppd
 w=1u
@@ -192,20 +192,31 @@ C {devices/lab_pin.sym} 0 770 0 0 {name=l55 lab=flt}
 C {devices/lab_pin.sym} 0 830 0 0 {name=l56 lab=vss}
 C {sg13g2_pr/cap_cmim.sym} 300 800 0 0 {name=CF
 model=cap_cmim
-w=54u
-l=54u
+w=45u
+l=45u
 m=1
 spiceprefix=X}
 C {devices/lab_pin.sym} 300 770 0 0 {name=l57 lab=flt}
 C {devices/lab_pin.sym} 300 830 0 0 {name=l58 lab=vss}
-C {sg13g2_pr/cap_cmim.sym} 300 1000 0 0 {name=CF2
+C {sg13g2_pr/cap_cmim.sym} 300 1000 0 0 {name=C2
 model=cap_cmim
-w=6u
-l=6u
+w=36u
+l=36u
 m=1
 spiceprefix=X}
-C {devices/lab_pin.sym} 300 970 0 0 {name=l75 lab=flt}
-C {devices/lab_pin.sym} 300 1030 0 0 {name=l76 lab=vdd}
+C {devices/lab_pin.sym} 300 970 0 0 {name=l75 lab=vdd}
+C {devices/lab_pin.sym} 300 1030 0 0 {name=l76 lab=c2}
+C {sg13g2_pr/sg13_lv_pmos.sym} 600 1000 0 0 {name=PS
+model=sg13_lv_pmos
+w=4u
+l=0.5u
+ng=1
+m=1
+spiceprefix=X}
+C {devices/lab_pin.sym} 620 1030 0 0 {name=l77 lab=flt}
+C {devices/lab_pin.sym} 580 1000 0 0 {name=l78 lab=rst_i}
+C {devices/lab_pin.sym} 620 970 0 0 {name=l79 lab=c2}
+C {devices/lab_pin.sym} 620 1000 0 0 {name=l80 lab=vdd}
 C {sg13g2_pr/sg13_lv_nmos.sym} 600 800 0 0 {name=IBN
 model=sg13_lv_nmos
 w=20u

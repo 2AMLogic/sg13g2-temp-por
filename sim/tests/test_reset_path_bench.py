@@ -181,8 +181,9 @@ class BenchTests(unittest.TestCase):
         text = run.NETLIST.read_text()
         full = run.dut_netlist("full", text)
         cut = run.dut_netlist("nocap", text)
-        self.assertEqual(set(full) - set(cut), {"XCF flt vss cap_cmim w=54u l=54u m=1",
-                                               "XCF2 flt vdd cap_cmim w=6u l=6u m=1"})
+        self.assertEqual(set(full) - set(cut), {"XCF flt vss cap_cmim w=45u l=45u m=1",
+                                               "XC2 vdd c2 cap_cmim w=36u l=36u m=1",
+                                               "XPS flt rst_i c2 vdd sg13_lv_pmos w=4u l=0.5u ng=1 m=1"})
         self.assertFalse(set(cut) - set(full))
         plain = run.dut_netlist("nohys", text)
         self.assertEqual(set(full) - set(plain),
