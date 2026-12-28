@@ -60,7 +60,9 @@ append-only. Attempt 3 (Q3 self-heating disabled) appears in its own section
 and bundle file. Requests awaiting results, refused launches and units with
 incomplete output are identified separately. `retry --dry-run` writes preview
 decks only. Collect the outstanding reports or inspect the refused requests
-before resubmitting them.
+before resubmitting them. `retry` refuses a campaign whose reported deck hashes
+differ from this generator's, before writing or launching anything; the
+December 28 archives predate the `nbias` port and cannot be retried with it.
 
 The [correction to the December 28 records](records/2026-12-28-a1-correction.md)
 gives the whole-window undershoots and the settling times supported by the

@@ -14,7 +14,7 @@ generic sim-harness-core, extended in place for this block -- see
 | `decks/ideal_por_ptat.spice` | Ideal behavioral stand-in used by the smoke run only |
 | `por-vref-startup/` | Startup, negative-control and DC benches for `design/por_vref` (issue #24); run through `klt sim` on the batch fleet, see `run.py` |
 | `por-vref-brownout/` | Brown-out, restart and mismatch benches for `design/por_vref` (issue #86): the section 3 waveforms plus 0 V dips and partly discharged restarts on the reference alone, the `nostartup` copy, and 200 seeded `*_mismatch` draws at `tt` / `ss` / `ff`; run through `klt sim`, see `run.py` |
-| `temp-core/` | PTAT/CTAT temperature, startup and inserted-offset benches for `design/ptat_ctat_core` (issue #26); run through `klt sim`, see `run.py` |
+| `temp-core/` | PTAT/CTAT temperature, startup and inserted-offset benches for `design/ptat_ctat_core` with `design/por_vref` supplying its bias (issues #26, #85); `first-cut/` freezes the `a72ccdf` core and `breakdown.py` its 1.08 V error breakdown; run through `klt sim`, see `run.py` |
 | `reset-path/` | Trip, dip, fault, 0.4 V and negative-control benches for `design/por_reset` (issue #25) with an ideal reference; run through `klt sim`, see `run.py` |
 | `smoke-*/` | The two smoke testbenches (slow ramp, PTAT transfer) |
 
