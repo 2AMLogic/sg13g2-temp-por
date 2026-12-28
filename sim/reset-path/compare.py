@@ -26,6 +26,7 @@ import re
 import subprocess
 import sys
 from collections import Counter
+from collections.abc import Iterable
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -91,20 +92,19 @@ def body(cand: str, vc: float) -> str:
     return "\n".join(lines) + "\n"
 
 
-def control(vc: float) -> list[str]:
+def control(vc: float, *, floor: run.FaultFloor = run.FaultFloor.CURRENT) -> list[str]:
     pdk = "$PDK_ROOT/ihp-sg13g2/libs.tech/ngspice"
     lines = ["set num_threads=1", "set numdgt=12", "set measureprec=12", "let fault_bottom = -1"]
     lines += [f"let const.rec{i} = 0" for i in range(len(run.RECOVERY))]
     lines += [f"pre_osdi {pdk}/osdi/{n}.osdi" for n in run.OSDI]
-    # The archived comparisons are verified against the generator that wrote
-    # them: their fault bottom predates run.fault_bottom_lines.
-    lines += run.trips_script(vc, legacy=True)
-    lines += run.dips_script(vc, True, with_return=False, legacy=True)
+    lines += run.trips_script(vc, floor=floor)
+    lines += run.dips_script(vc, True, with_return=False, floor=floor)
     lines += run.cold_script(vc)
     return lines
 
 
-def deck(cand: str, corner: str, temp: int, vc: float) -> str:
+def deck(cand: str, corner: str, temp: int, vc: float, *,
+         floor: run.FaultFloor = run.FaultFloor.CURRENT) -> str:
     pdk = "$PDK_ROOT/ihp-sg13g2/libs.tech/ngspice"
     sections = dict(zip(FAMILIES, resolve_corners([corner])[0].sections))
     lines = [f"* por_reset filter candidate {uid(cand, corner, temp, vc)}"]
@@ -114,7 +114,7 @@ def deck(cand: str, corner: str, temp: int, vc: float) -> str:
     lines += run.dip_clock(vc, with_return=False)
     lines += [f"Vhold hold 0 PULSE(0 1 1000 {run._f(run.FINE_S)} {run._f(run.FINE_S)} {run._f(run.FINE_S)} "
               f"{run._f(4 * run.FINE_S)} 1)", "Rhold hold 0 1k"]
-    lines += [".control", *control(vc)]
+    lines += [".control", *control(vc, floor=floor)]
     lines += [f"let recoveries_{i} = const.rec{i}" for i in range(len(run.RECOVERY))]
     lines += [f"print {' '.join(f'recoveries_{i}' for i in range(len(run.RECOVERY)))}"]
     fingerprint = hashlib.sha256("\n".join(lines).encode()).hexdigest()
@@ -122,20 +122,32 @@ def deck(cand: str, corner: str, temp: int, vc: float) -> str:
     return "\n".join(lines)
 
 
-def verified(name: str, entry: dict, stream: str) -> bool:
-    """A passing attempt of the deck this generator writes today, with its own
-    complete transcript."""
-    expected = deck(*split(name))
-    marker = next(line[5:] for line in expected.splitlines() if line.startswith("echo reset_path_complete "))
-    return (entry.get("status") == "pass"
-            and entry.get("deck_sha256") == hashlib.sha256(expected.encode()).hexdigest()
-            and entry.get("stdout_sha256") in (None, hashlib.sha256(stream.encode()).hexdigest())
-            and marker in stream.splitlines())
+def matches_deck(entries: Iterable[dict], stream: str, decks: Iterable[str]) -> bool:
+    """Require a passing report and a complete transcript for the same deck."""
+    stdout_sha = hashlib.sha256(stream.encode()).hexdigest()
+    deck_hashes = {entry.get("deck_sha256") for entry in entries
+                   if entry.get("status") == "pass" and entry.get("stdout_sha256") in (None, stdout_sha)}
+    if not deck_hashes:
+        return False
+    transcript = stream.splitlines()
+    for expected in decks:
+        if hashlib.sha256(expected.encode()).hexdigest() in deck_hashes:
+            marker = next(line[5:] for line in expected.splitlines() if line.startswith("echo reset_path_complete "))
+            if marker in transcript:
+                return True
+    return False
+
+
+def verified(name: str, entry: dict, stream: str,
+             *, floors: Iterable[run.FaultFloor] = run.FaultFloor) -> bool:
+    """Verify a candidate result against the deck version that produced it."""
+    point = split(name)
+    return matches_deck((entry,), stream, (deck(*point, floor=floor) for floor in floors))
 
 
 def passed(directory: Path) -> set[str]:
-    """Units that need no rerun: the ones `collect` accepts."""
-    return set(collect(directory)[0]) if directory.is_dir() else set()
+    """Skip reruns only for units that already passed on the current bench."""
+    return set(collect(directory, floors=(run.FaultFloor.CURRENT,))[0]) if directory.is_dir() else set()
 
 
 def submit(out: Path, record_id: str, only: tuple[str, ...] = (), *, local: bool = False) -> int:
@@ -182,7 +194,9 @@ def submit(out: Path, record_id: str, only: tuple[str, ...] = (), *, local: bool
     return status
 
 
-def collect(directory: Path) -> tuple[dict, dict, dict, set[str]]:
+def collect(
+    directory: Path, *, floors: tuple[run.FaultFloor, ...] = tuple(run.FaultFloor)
+) -> tuple[dict, dict, dict, set[str]]:
     results, streams, jobs = {}, {}, {}
     requested = set()
     for part in sorted(p for p in directory.iterdir() if p.name.isdecimal() and p.is_dir()):
@@ -206,7 +220,7 @@ def collect(directory: Path) -> tuple[dict, dict, dict, set[str]]:
                 continue
             stream = data.read_bytes().decode("utf-8", errors="replace")
             # A later failed attempt never replaces a verified transcript.
-            if verified(name, entry, stream):
+            if verified(name, entry, stream, floors=floors):
                 streams[name], results[name] = stream, record.parse(stream)
             elif name not in results:
                 streams[name] = stream
@@ -380,15 +394,9 @@ def from_campaign(results: dict, streams: dict, campaign_id: str, cand: str = "s
     for u in run.units():
         if u.variant != "full" or u.uid not in passed:
             continue
-        expected = run.deck(u, netlist=candidate, legacy=True)
-        deck_sha = hashlib.sha256(expected.encode()).hexdigest()
-        marker = next(line[5:] for line in expected.splitlines() if line.startswith("echo reset_path_complete "))
         transcript = transcripts.get(u.uid, "")
-        stdout_sha = hashlib.sha256(transcript.encode()).hexdigest()
-        if marker in transcript.splitlines() and any(
-            entry.get("deck_sha256") == deck_sha and entry.get("stdout_sha256") in (None, stdout_sha)
-            for entry in passed[u.uid]
-        ):
+        decks = (run.deck(u, netlist=candidate, floor=floor) for floor in run.FaultFloor)
+        if matches_deck(passed[u.uid], transcript, decks):
             matching[u.uid] = record.parse(transcript)
     if not matching:
         raise SystemExit(f"{campaign_id} has no passing full decks matching {cand}.spice")

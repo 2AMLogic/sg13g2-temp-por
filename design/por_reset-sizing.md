@@ -861,31 +861,28 @@ the control script at seven significant digits, while the line it prints
 keeps `measureprec`. `m_vfall` is printed as 0.9010779856675 at
 `full_bcs_m40_108`, but `let const.fault_bottom = m_vfall - 0.05` read
 0.9010780 there, and `floor(0.8510780 * 1e6) / 1e6` is 0.851078, the
-microvolt above the overdrive level. A bare deck reproduces it
-(`test_fault_bottom_stays_at_or_below_the_overdrive_level`): every `meas`
-vector, `FIND`, `FIND AT`, `MIN` and `WHEN` alike, is rounded to seven
-digits whatever `numdgt` and `measureprec` say. Replaying the 99 recorded
-trips through the old rule reproduces the recorded bottom at 93 units and
-is exactly 1 µV high at the six whose trip − 50 mV lies within 50 nV below
-the next microvolt (`full_fs_m40_108` 0.76 nV, `full_bcs_m40_108` 14.33 nV,
+microvolt above the overdrive level. Replaying all 99 recorded trips in
+ngspice 47 with the old rule reproduces all 99 recorded bottoms. Six of
+those bottoms land on the microvolt above the overdrive level, which is
+within 50 nV of that boundary (`full_fs_m40_108` 0.76 nV, `full_bcs_m40_108` 14.33 nV,
 `full_res_bcs_m40_120` 22.61 nV, `full_wcs_125_120` 22.67 nV,
-`full_bcs_125_108` 27.32 nV, `full_wcs_125_108` 46.05 nV). It was a
-measurement gap in the deck, as the issue stated, not a circuit effect.
+`full_bcs_125_108` 27.32 nV, `full_wcs_125_108` 46.05 nV).
 
-**The change** (`sim/reset-path/run.py`). The crossing is measured once more
-for the floor alone, offset from the nominal falling trip (`v(vdd) - 0.9`),
-so the same seven digits resolve 5 nV instead of 50: at 0.9274 V the offset
-is 0.0274 and its rounding error is below 5 nV. The floor takes a 10 nV
-guard off the level first (`FAULT_FLOOR_GUARD_V`), so the bottom is never
-above trip − 50 mV: the microvolt floor of the level, or the microvolt
-below it when the level sits within 10 nV above a microvolt boundary. The scoring
-tolerance is unchanged. Replaying the 99 recorded trips through the new
-rule reproduces the recorded bottom at the other 93 units, so only the six
-change; the re-run includes `full_ff_125_132` as a check (its recorded
-bottom is 1 µV below the microvolt floor by the same rounding, and the new
-rule keeps it). The comparison benches (`compare.py`) write the old floor again
-(`legacy=True` on the deck and bench generators), because their archived
-decks are verified against the generator that wrote them.
+**The change** (`sim/reset-path/run.py`). The dated rerun measured the
+crossing a second time with a fixed 0.9 V offset. Across the original 99
+trips, that rule reproduces 93 original bottoms and lowers the six by
+1 µV. Fresh campaign and comparison decks measure the residual from each
+sample's own rounded `m_vfall`, so the second measurement retains
+sub-picovolt precision across the grid's supply range. The deck subtracts
+a 10 nV guard before flooring to the microvolt and clamps eligible faults
+at 0.40 V. A trip of 0.450000000 V therefore produces a valid 0.40 V
+fault, and a trip of 0.770000049 V produces a 0.720000 V fault.
+The scoring tolerance is unchanged. Replaying the original 99 trips with
+the current rule gives the same six corrections and raises the check
+unit `full_ff_125_132` from 0.877394 V to 0.877395 V, still below its
+0.8773950106692 V overdrive level. Archived campaign and comparison decks
+are verified by matching each report's digest and transcript marker
+against the deck version that generated it.
 
 **The re-run** ([record](../sim/reset-path/records/2026-12-28-fault-floor.md),
 `klt-sim-9c043bf2c4cf`, 7 of 7 decks passed in 1755 s). Every bottom is now
