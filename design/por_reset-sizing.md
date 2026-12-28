@@ -8,7 +8,9 @@ increment. The [single-corner probe](../sim/reset-path/dip_probe.py) holds
 the 1 µs dip at eighteen fast resistor-and-capacitor points where the earlier
 export asserted, asserts the 0.60 V fault 0.20 to 0.45 µs sooner at the seven
 points of the cold-start record, and meets the step deadline at TT. The
-campaign record below covers 68 of 99 full units. No spec row is claimed.
+campaign records below cover all 99 `full` units; the released-to-0.4 V
+step still misses its deadline at most of them, and *Complete grid and the
+0.4 V step floor* traces why. No spec row is claimed.
 
 Schematic: `por_reset.sch`; netlist: `por_reset.spice` (regenerate or check
 from `design/`):
@@ -473,7 +475,8 @@ fast return comes earlier than the earlier export's 0.59 to 0.72 µs; row 4d's
 
 **Fleet results.** The [switched-coupling record](../sim/reset-path/records/2026-12-28-switched-coupling.md)
 covers 68 of 99 `full` units and all 33 `nocap` controls. The record lists
-the 31 outstanding units.
+the 31 outstanding units; the [grid record](../sim/reset-path/records/2026-12-28-switched-coupling-grid.md)
+below completes them on the same export.
 
 - **4a.** All 68 loaded pins stayed above half-rail through the dip and
   recovery. The smallest margin was 0.285 V at `ss`, −40 °C, 1.32 V.
@@ -541,6 +544,197 @@ export: `RF` 1,044 µm², `CF` 2,916 µm², `CF2` 36 µm², inverter 16 µm²:
 inverter 16 µm²: 4,383 µm², 9.3 % more. With `RPD` (3,211.05 µm², common):
 7,223.05 → 7,594.05 µm², 5.1 % more; against the first cut (4,642.6 and
 7,853.65 µm²) 5.6 % and 3.3 % less.
+
+### Complete grid and the 0.4 V step floor (#83, third increment)
+
+The export is unchanged in this increment (`975cc744…`): the grid is
+completed on it, the released-to-0.4 V step is traced inside the
+comparator at the points that miss it, and the candidate that follows from
+the trace is measured and rejected. The [grid record](../sim/reset-path/records/2026-12-28-switched-coupling-grid.md)
+holds the 31 units the previous record left outstanding and re-runs the
+three whose 4b verdict was unscored; `python3 sim/reset-path/grid.py`
+merges it with the [switched-coupling record](../sim/reset-path/records/2026-12-28-switched-coupling.md)
+by the export's SHA-256 and prints every table below.
+
+**Scoring.** The deck floors the 4b fault bottom to the microvolt, and the
+measured bottom lands within tens of nanovolts of the recomputed overdrive
+level; the three units the previous record left unscored had bottoms 0.8 to
+22.6 nV above it. Records from this one on are written with that
+quantization as the overdrive-entry tolerance (`record.entry_tolerance`;
+the entry moves by under a picosecond on the 0.8 V edge), and the grid
+below reads the earlier archive the same way. Earlier records keep the
+verdicts they were written with.
+
+#### Counts against the proposed targets
+
+| Proposed target | Within | Outside | Unscored | No verified run |
+|---|---:|---:|---:|---:|
+| Bisected rising trip, 0.92 to 1.06 V | 68 | 0 | 0 | 31 |
+| Rising trip, 100 µs paused startup | 68 | 0 | 0 | 31 |
+| Rising trip, 10 µs paused startup | 68 | 0 | 0 | 31 |
+| Row 3, one release and one assertion on the quasi-static sweep | 68 | 0 | 0 | 31 |
+| Paired hysteresis, 50 to 150 mV | 68 | 0 | 0 | 31 |
+| 4a, high through the 1 µs dip and 10 µs recovery | 68 | 0 | 0 | 31 |
+| 4b, 3 µs fault at 0.60 V | 68 | 0 | 0 | 31 |
+| 4b, 3 µs fault at falling trip − 50 mV | 68 | 0 | 0 | 31 |
+| 4c, step to 0.4 V | 29 | 39 | 0 | 31 |
+| 4c, cold 100 µs ramp | 68 | 0 | 0 | 31 |
+| 4c, cold 10 µs ramp | 68 | 0 | 0 | 31 |
+| Released high without pull-up | 68 | 0 | 0 | 31 |
+| 4d, 12 V/s startup | 0 | 0 | 68 | 31 |
+| 4d, return from 0.60 V | 0 | 68 | 0 | 31 |
+| 4d, return from trip − 50 mV | 0 | 68 | 0 | 31 |
+| 4d, 12 V/s recovery from 0.4 V | 59 | 0 | 9 | 31 |
+| 4d, 100 µs paused startup | 0 | 1 | 67 | 31 |
+| 4d, 10 µs paused startup | 0 | 68 | 0 | 31 |
+
+#### 4a: minimum loaded pin margin above half-rail through the 1 µs dip and recovery
+
+| Corner (1.08 / 1.20 / 1.32 V) | -40 °C | 27 °C | 125 °C |
+|---|---|---|---|
+| `tt` | 292 mV / 290 mV / 289 mV | 292 mV / 290 mV / 288 mV | 291 mV / 289 mV / 287 mV |
+| `ss` | 290 mV / 287 mV / 285 mV | 290 mV / 287 mV / 285 mV | 290 mV / 288 mV / 285 mV |
+| `ff` | 294 mV / 293 mV / 291 mV | 293 mV / 292 mV / 290 mV | 290 mV / 288 mV / 287 mV |
+| `sf` | 293 mV / 292 mV / 290 mV | 293 mV / 291 mV / 289 mV | 292 mV / 291 mV / 289 mV |
+| `fs` | 291 mV / 289 mV / 287 mV | 291 mV / 289 mV / 287 mV | 289 mV / 286 mV / 285 mV |
+| `res_bcs` | 292 mV / 290 mV / 289 mV | 292 mV / 290 mV / 288 mV | 291 mV / 289 mV / 287 mV |
+| `res_wcs` | 292 mV / 291 mV / 289 mV | 292 mV / 290 mV / 288 mV | — / — / — |
+| `hbt_bcs` | — / — / — | — / — / — | — / — / — |
+| `hbt_wcs` | — / — / — | 292 mV / 290 mV / 288 mV | 291 mV / 289 mV / 287 mV |
+| `bcs` | 294 mV / 293 mV | — / — / — | — / — / — |
+| `wcs` | — / — / — | — / — / — | — / — / — |
+
+#### 4b: 0.60 V fault, assertion from overdrive entry (µs); bold misses the 3 µs deadline
+
+| Corner (1.08 / 1.20 / 1.32 V) | -40 °C | 27 °C | 125 °C |
+|---|---|---|---|
+| `tt` | 1.788 / 1.888 / 1.981 | 1.885 / 1.987 / 2.081 | 2.127 / 2.232 / 2.328 |
+| `ss` | 1.875 / 1.976 / 2.070 | 1.867 / 1.969 / 2.064 | 2.055 / 2.161 / 2.258 |
+| `ff` | 1.793 / 1.893 / 1.985 | 1.940 / 2.041 / 2.133 | 2.198 / 2.303 / 2.395 |
+| `sf` | 1.699 / 1.800 / 1.894 | 1.788 / 1.891 / 1.986 | 2.005 / 2.110 / 2.208 |
+| `fs` | 1.883 / 1.981 / 2.074 | 1.987 / 2.088 / 2.180 | 2.252 / 2.356 / 2.450 |
+| `res_bcs` | 1.489 / 1.571 / 1.646 | 1.564 / 1.647 / 1.723 | 1.760 / 1.847 / 1.925 |
+| `res_wcs` | 2.114 / 2.235 / 2.347 | 2.237 / 2.359 / 2.473 | — / — / — |
+| `hbt_bcs` | — / — / — | — / — / — | — / — / — |
+| `hbt_wcs` | — / — / — | 1.885 / 1.987 / 2.081 | 2.127 / 2.232 / 2.328 |
+| `bcs` | 1.487 / 1.569 | — / — / — | — / — / — |
+| `wcs` | — / — / — | — / — / — | — / — / — |
+
+#### 4b: trip − 50 mV fault, assertion from overdrive entry (µs); bold misses the 3 µs deadline
+
+| Corner (1.08 / 1.20 / 1.32 V) | -40 °C | 27 °C | 125 °C |
+|---|---|---|---|
+| `tt` | 1.416 / 1.525 / 1.621 | 1.535 / 1.644 / 1.741 | 1.713 / 1.824 / 1.923 |
+| `ss` | 1.350 / 1.458 / 1.554 | 1.464 / 1.573 / 1.670 | 1.648 / 1.760 / 1.860 |
+| `ff` | 1.489 / 1.597 / 1.692 | 1.606 / 1.715 / 1.810 | 1.761 / 1.870 / 1.965 |
+| `sf` | 1.361 / 1.468 / 1.565 | 1.469 / 1.578 / 1.675 | 1.633 / 1.744 / 1.844 |
+| `fs` | 1.469 / 1.577 / 1.672 | 1.596 / 1.704 / 1.800 | 1.784 / 1.895 / 1.993 |
+| `res_bcs` | 1.168 / 1.257 / 1.336 | 1.266 / 1.356 / 1.436 | 1.414 / 1.507 / 1.587 |
+| `res_wcs` | 1.689 / 1.817 / 1.932 | 1.829 / 1.960 / 2.075 | — / — / — |
+| `hbt_bcs` | — / — / — | — / — / — | — / — / — |
+| `hbt_wcs` | — / — / — | 1.535 / 1.644 / 1.741 | 1.713 / 1.824 / 1.923 |
+| `bcs` | 1.227 / 1.316 | — / — / — | — / — / — |
+| `wcs` | — / — / — | — / — / — | — / — / — |
+
+#### 4c: released-to-0.4 V step, `RST_N` at 0.20 V from overdrive entry (µs); bold within 3 µs and held
+
+| Corner (1.08 / 1.20 / 1.32 V) | -40 °C | 27 °C | 125 °C |
+|---|---|---|---|
+| `tt` | 3.392 / 3.540 / 3.682 | **2.800** / **2.916** / 3.026 | **2.888** / 3.004 / 3.108 |
+| `ss` | 29.936 / 30.284 / 30.568 | 3.950 / 4.156 / 4.352 | **2.957** / 3.081 / 3.193 |
+| `ff` | **2.647** / **2.754** / **2.855** | **2.617** / **2.726** / **2.826** | **2.904** / 3.017 / 3.116 |
+| `sf` | 3.412 / 3.603 / 3.786 | **2.649** / **2.778** / **2.901** | **2.685** / **2.804** / **2.911** |
+| `fs` | 28.783 / 29.112 / 29.382 | 3.086 / 3.198 / 3.303 | 3.138 / 3.251 / 3.353 |
+| `res_bcs` | **2.962** / 3.090 / 3.212 | **2.367** / **2.463** / **2.554** | **2.405** / **2.501** / **2.586** |
+| `res_wcs` | 3.861 / 4.030 / 4.193 | 3.273 / 3.412 / 3.542 | — / — / — |
+| `hbt_bcs` | — / — / — | — / — / — | — / — / — |
+| `hbt_wcs` | — / — / — | **2.800** / **2.916** / 3.026 | **2.888** / 3.004 / 3.108 |
+| `bcs` | **2.231** / **2.318** | — / — / — | — / — / — |
+| `wcs` | — / — / — | — / — / — | — / — / — |
+
+#### Smallest signed margins (corner results; no mismatch sampled)
+
+| Quantity | Smallest margin | Unit | Record |
+|---|---:|---|---|
+| 4a pin margin above half-rail (V) | 0.285 | `full_fs_125_132` | `2026-12-28-switched-coupling` |
+| 4b at 0.60 V: 3 µs less assertion (µs) | 0.527 | `full_res_wcs_27_132` | `2026-12-28-switched-coupling` |
+| 4b at trip − 50 mV: 3 µs less assertion (µs) | 0.925 | `full_res_wcs_27_132` | `2026-12-28-switched-coupling` |
+| 4c step: 3 µs less assertion, signed (µs) | -27.568 | `full_ss_m40_132` | `2026-12-28-switched-coupling` |
+| 4c step: 0.20 V less the highest pin after the deadline, signed (mV) | -200.791 | `full_sf_m40_120` | `2026-12-28-switched-coupling` |
+| cold 100 µs ramp: 0.20 V less the highest pin (mV) | 196.681 | `full_ss_m40_108` | `2026-12-28-switched-coupling` |
+| cold 10 µs ramp: 0.20 V less the highest pin (mV) | 88.836 | `full_ss_m40_108` | `2026-12-28-switched-coupling` |
+| 4d fast return from 0.60 V: leaving time less the 1 µs floor (µs) | -0.694 | `full_res_bcs_125_132` | `2026-12-28-switched-coupling` |
+| 4d fast return from trip − 50 mV: leaving time less the 1 µs floor (µs) | -0.719 | `full_res_bcs_125_132` | `2026-12-28-switched-coupling` |
+
+**Where the step stops asserting in time.** `python3 sim/reset-path/step_probe.py`
+([record](../sim/reset-path/records/2026-12-28-step-floor.md); each deck
+ran in 11 s on a `c7i.4xlarge`) steps from release to 0.40, 0.45, 0.50 and
+0.55 V for 100 µs at eight points, with the 1 µs dip and the 3 µs fault in
+the same transient. Times run from overdrive entry to `RST_N ≤ 0.20 V`;
+**bold** marks a step that reached it within 3 µs and stayed there to the
+recovery.
+
+| Point | 0.40 V | 0.45 V | 0.50 V | 0.55 V | Lowest tested step within 3 µs and held |
+|---|---:|---:|---:|---:|---|
+| `bcs`, −40 °C, 1.08 V | **2.245** | **1.942** | **1.747** | **1.613** | 0.40 V |
+| `tt`, 27 °C, 1.20 V | **2.927** | **2.545** | **2.309** | **2.141** | 0.40 V |
+| `tt`, −40 °C, 1.20 V | 3.550 | **2.688** | **2.322** | **2.083** | 0.45 V |
+| `ss`, 27 °C, 1.20 V | 4.167 | **2.788** | **2.400** | **2.164** | 0.45 V |
+| `fs`, −40 °C, 1.20 V | 29.122 | **2.905** | **2.465** | **2.194** | 0.45 V |
+| `res_wcs`, 27 °C, 1.20 V | 3.423 | **2.997** | **2.727** | **2.533** | 0.45 V |
+| `ss`, −40 °C, 1.20 V | 30.295 | 3.552 | **2.638** | **2.257** | 0.50 V |
+| `wcs`, −40 °C, 1.20 V | 36.151 | 4.031 | 3.074 | **2.644** | 0.55 V |
+
+The campaign's lowest tested supply supporting valid low within the
+deadline is 0.60 V, the 3 µs fault, at every unit; at its eight points the
+probe places the floor between 0.40 and 0.55 V, highest at the cold joint
+slow corner. At `res_wcs`, 27 °C the 0.45 V step asserts in 2.997 µs with
+the pin at 0.18 V at the deadline, 20 mV inside the limit.
+
+**The mechanism, from the probe's node table.** At a 0.4 V rail in `ss`
+and `fs`, −40 °C, the pair decides: `oa` falls to 0.016 and 0.027 V and
+`na` to 0.027 and 0.033 V within 0.5 µs, while `nb` stays at 0.30 and
+0.25 V. `cmp_b` rises only to 0.08 and 0.12 V: `CSN`, on that bias gate,
+out-sinks `CSP`, whose gate drive is the 0.37 V the rail leaves it. The
+buffer's 1 µm NMOS cannot sink `RF`'s current at that level, `cmp` never
+falls, and `flt` discharges through `RPD` alone, 0.81 V at the end of the
+fall, 0.72, 0.65, 0.56, 0.50, 0.44 and 0.33 V at 0.5, 1, 2, 3, 5 and
+10 µs, until the output inverter flips near 0.2 V and the pin asserts 29
+to 36 µs after the fall. In `bcs` at the same temperature `cmp_b` reaches
+0.387 V, `cmp` falls in 0.5 µs, `flt` is at 0.03 V within 3 µs and the
+pin asserts in 2.245 µs. Where the second stage does decide but the rail
+is slow or the resistor long (`tt`, `res_wcs` and `ss` at 27 °C), `cmp_b`
+sits at 0.37 to 0.38 V and the buffer takes 1.5 to 2 µs to pull `cmp`
+down: 0.41 V at 0.5 µs, 0.31 at 1 µs and 0.14 at 2 µs at `ss`, 27 °C,
+and the step asserts in 2.9 to 4.2 µs. The dip and the fault at 0.60 V are
+untouched at all eight points: `flt` stays at 0.327 to 0.495 V in the dip
+(pin margin +0.287 to +0.294 V) and the fault asserts with the pin at
+0.00 V.
+
+**Why widening the second stage does not fix it.** The obvious candidate,
+`CSP` at 30 or 60 µm with `IANB` at 10 µm
+(`candidates/csp30_ianb10.spice`, `candidates/csp60_ianb10.spice`;
+[record](../sim/reset-path/records/2026-12-28-step-floor-candidates.md)),
+fails at every point: `cmp_b` stays near 0.01 V in the fault state, the
+3 µs fault at 0.60 V no longer asserts (pin minimum 0.57 to 0.61 V) and
+the step never does. `oa` is set by the pair's own current balance; the
+stage does not load it, it only compares `oa` with the level at which
+`CSP` carries what `CSN` sinks, and widening `CSP` moves that level below
+`na`, so the stage reads released while the pair reads asserted. At a
+0.4 V rail no PMOS here delivers what the stage needs at −40 °C (the
+held-rail row above found the same), and no gate in the circuit sits
+above the rail except `flt` and the ideal `vref`: through this comparator
+the step at 0.4 V cannot be made to assert in 3 µs in the cold slow MOS
+corners by any device sizing. A stage whose current the pair sets from the
+NMOS side, or a reference-free low-rail assertion path, is a change to
+re-verify for rows 2 and 3 over the whole grid; it is not designed here.
+
+**Trade-offs.** The fast returns release 0.35 to 0.47 µs after the edge
+starts at every unit, against the earlier export's 0.59 to 0.72 µs and the
+row 4d minimum of 1 µs: `C2` lifts the filter node by two fifths of the
+recovering step, which is what rejects the dip, and the same coupling
+releases the pin sooner. The 12 V/s recovery from 0.4 V and the slow
+ramps are within 4d at the units the grid lists.
 
 ## Output at 0.4 V
 

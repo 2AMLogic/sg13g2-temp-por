@@ -91,6 +91,7 @@ FAULT_S = 3e-6              # 4b bottom holds run here
 VALID_V = 0.40              # 4c supply
 VALID_LOW_V = 0.20          # 4c: RST_N <= 0.20 V
 OVERDRIVE_V = 0.05          # 4b: bottom at the falling trip - 50 mV
+FAULT_QUANTUM_V = 1e-6      # the deck floors that bottom to the microvolt
 DEADLINE_S = 3e-6           # 4b
 AFTER_REJECT_S = 10e-6      # 4a: stay high for 10 us after recovery
 FINE_S = 10e-9              # time step for 100 ns edges, adjacent holds and the 12 V/s return

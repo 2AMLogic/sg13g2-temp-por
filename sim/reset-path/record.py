@@ -10,6 +10,7 @@ outside that proposal.
 
 from __future__ import annotations
 
+import contextlib
 import gzip
 import hashlib
 import json
@@ -191,12 +192,32 @@ def entry_time(v, vc, tag):
     if trip is None or bottom is None or not run.VALID_V <= bottom < vc:
         return None
     vod = trip - run.OVERDRIVE_V
-    # Allow round-off in voltages printed to twelve significant digits.
-    if vod < bottom - 1e-11 or vod >= vc:
+    if vod < bottom - ENTRY_TOLERANCE_V or vod >= vc:
         return None
     fall = {"4b60": "fall2", "4bod": "fall3", "4c": "fall4"}[tag]
     a, b = run.dips_wave(vc).marks[fall]
     return a + (vc - max(bottom, vod)) / (vc - bottom) * (b - a)
+
+
+#: How far the measured fault bottom may sit above the recomputed overdrive
+#: level and still count as entered. The historical criterion allowed only
+#: round-off in voltages printed to twelve digits; records from
+#: `2026-12-28-switched-coupling-grid` on are written with the deck's own
+#: quantization (`entry_tolerance`), since the deck floors the bottom to the
+#: microvolt and three archived bottoms landed 1 to 23 nV above the level.
+ENTRY_TOLERANCE_V = 1e-11
+
+
+@contextlib.contextmanager
+def entry_tolerance(tolerance: float):
+    """Score with this overdrive-entry tolerance inside the block."""
+    global ENTRY_TOLERANCE_V
+    before = ENTRY_TOLERANCE_V
+    ENTRY_TOLERANCE_V = tolerance
+    try:
+        yield
+    finally:
+        ENTRY_TOLERANCE_V = before
 
 
 def fault_latch_score(v, tag):
@@ -726,7 +747,10 @@ def markdown(results: dict, unfinished: dict, backends: dict, record_id: str,
         "and the next 10 µs after recovery. Dip edges are 100 ns (10–90%).",
         "- 4b uses 3 µs holds at 0.60 V and the measured falling trip minus 50 mV. A missing "
         "or ineligible falling decision disables the latter fault. The delay starts on entry "
-        "to overdrive. The pin must reach 0.20 V by the deadline and remain at or below "
+        "to overdrive"
+        + (f", read within the deck's {run.FAULT_QUANTUM_V * 1e6:g} µV bottom quantization"
+           if ENTRY_TOLERANCE_V > 1e-11 else "")
+        + ". The pin must reach 0.20 V by the deadline and remain at or below "
         "0.20 V from the first assertion to the recovery edge.",
         "- 4c uses the maximum pin voltage throughout each 100 µs cold pause at 0.4 V, and "
         "from the 4b deadline to the end of the 100 µs step hold. The step must also stay at "
@@ -794,8 +818,9 @@ def write_record(out_dir: Path, record_id: str, subset_reason: str | None = None
     netlist_sha = hashlib.sha256(netlist).hexdigest()
     now = {u.uid: v for u, v in results.items() if v}
     coverage = campaign_section(record_id, now, netlist_sha)
-    text = markdown(results, unfinished, backends, record_id, refusals, subset_reason,
-                    jobs, aborted, netlist_sha=netlist_sha, coverage=(*coverage, ""))
+    with entry_tolerance(run.FAULT_QUANTUM_V):
+        text = markdown(results, unfinished, backends, record_id, refusals, subset_reason,
+                        jobs, aborted, netlist_sha=netlist_sha, coverage=(*coverage, ""))
     paths = [directory / "report.json" for group in backends
              for directory in run.job_dirs(out_dir, group) if (directory / "report.json").is_file()]
     paths += [detail["path"] for detail in refusals.values()]

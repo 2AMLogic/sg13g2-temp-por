@@ -351,6 +351,54 @@ class BenchTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "cold10"):
                     dip_probe.cold_peaks(stdout)
 
+    def test_step_probe_deadline_starts_at_overdrive_entry(self):
+        for name, module in (("run", run), ("record", record)):
+            sys.modules[name] = module
+            self.addCleanup(sys.modules.pop, name, None)
+        step_probe = _load("reset_path_step_probe", "step_probe.py")
+        text = step_probe.deck("ss_m40_120", run.NETLIST.read_text())
+        w, windows, marks = step_probe.wave(1.2)
+        fall = marks["step40"]["fall"]
+        # 0.85 V lies 0.35 V into the 0.8 V fall: 44 % of the 100 ns edge.
+        self.assertAlmostEqual(step_probe.overdrive_entry(1.2, .4, fall) - fall, .35 / .8 * 100e-9)
+        self.assertIn(f"let since_step40 = time - {run._f(fall + .35 / .8 * 100e-9 + 3e-6)}", text)
+        for level in step_probe.STEPS:
+            self.assertIn(f"meas tran m_{step_probe.step_name(level)}_low WHEN v(rst_n)=0.2 FALL=1", text)
+        self.assertEqual([marks[k]["fall"] for k in windows][2], fall)
+        for name, level in ((step_probe.step_name(l), l) for l in step_probe.STEPS):
+            self.assertAlmostEqual(marks[name]["rise"] - marks[name]["fall_end"], step_probe.HOLD_S)
+            self.assertEqual(w.points[[p[0] for p in w.points].index(marks[name]["fall_end"])][1], level)
+        self.assertEqual(step_probe.value("m_x       =  1.200000000000e+00 at=  2.9e-04", "m_x"), 1.2)
+        self.assertIsNone(step_probe.value("m_y       =  -1", "m_x"))
+
+    def test_entry_tolerance_scores_within_the_decks_quantization_only_when_asked(self):
+        self.assertEqual(record.ENTRY_TOLERANCE_V, 1e-11)
+        v = {"m_vfall": 0.9010779856675, "m_4bod_vdd": 0.851078, "m_4bod_t": 6.0958e-3}
+        # 14 nV above the recomputed level: outside the historical tolerance, inside the deck's.
+        self.assertIsNone(record.entry_time(v, 1.08, "4bod"))
+        with record.entry_tolerance(run.FAULT_QUANTUM_V):
+            self.assertEqual(record.ENTRY_TOLERANCE_V, run.FAULT_QUANTUM_V)
+            entry = record.entry_time(v, 1.08, "4bod")
+            # The bottom is the overdrive level to within the quantum: entry at the edge's end.
+            self.assertAlmostEqual(entry, run.dips_wave(1.08).marks["fall3"][1])
+        self.assertEqual(record.ENTRY_TOLERANCE_V, 1e-11)
+        self.assertIsNone(record.fault_score(v, 1.08, "4bod"))
+
+    def test_grid_merges_every_record_measured_on_the_export(self):
+        for name, module in (("run", run), ("record", record), ("differences", differences)):
+            sys.modules[name] = module
+            self.addCleanup(sys.modules.pop, name, None)
+        grid = _load("reset_path_grid", "grid.py")
+        sha = hashlib.sha256(run.NETLIST.read_bytes()).hexdigest()
+        latest, source = grid.merged(sha)
+        self.assertIn("2026-12-28-switched-coupling", grid.records_on(sha))
+        verified = record.VERIFIED_UNITS.search(
+            (record.HERE / "records" / "2026-12-28-switched-coupling.md").read_text())
+        for uid in json.loads(verified[1]):
+            self.assertIn(uid, latest, uid)
+        self.assertEqual(len(latest), len({u.uid for u in run.units() if u.uid in latest}))
+        self.assertTrue(all(record.dut_sha(record.HERE / "records" / f"{r}.md") == sha for r in source.values()))
+
     def test_comparator_probe_reads_the_decision_and_the_pair_balance(self):
         sys.modules["run"] = run
         self.addCleanup(sys.modules.pop, "run", None)
