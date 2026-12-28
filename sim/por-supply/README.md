@@ -46,7 +46,10 @@ The checks take the simulated `vdd` and `rst_n` and the **sample's** rising and
 falling trips. A dip is classified from what the supply did, not from the
 waveform's name. P4 takes named bias currents, `ptat` and `ctat`; without them
 it reports `NOT_EVALUATED`. A trace too coarse or too short to decide a check
-gives `UNRESOLVED`.
+gives `UNRESOLVED`, as does
+one that misses either boundary of the dip window. Non-finite samples, or time
+that is not strictly increasing, give `ERROR`; `grade` records that unit and
+goes on to the next.
 
 For a design, replace `circuit()` in `run.py` with the models and DUT instance,
 and pass each die's measured trips and bias operating points.

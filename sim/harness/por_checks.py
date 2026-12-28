@@ -26,6 +26,7 @@ bias currents).
 from __future__ import annotations
 
 import json
+import math
 from bisect import bisect_left, bisect_right
 from dataclasses import dataclass, fields
 from pathlib import Path
@@ -90,6 +91,17 @@ def _gap(t: Sequence[float], when: float) -> float:
     return t[i] - t[i - 1]
 
 
+def _malformed(t: Sequence[float], *signals: Sequence[float]) -> str:
+    """Why these columns cannot be graded, or ``""`` when they can."""
+    if any(len(s) != len(t) for s in signals):
+        return "signal lengths differ from the time axis"
+    if not all(math.isfinite(x) for s in (t, *signals) for x in s):
+        return "non-finite sample"
+    if any(t[i] <= t[i - 1] for i in range(1, len(t))):
+        return "time is not strictly increasing"
+    return ""
+
+
 def _edge_time(t, v, i_from: int, i_to: int, hi: float, lo: float, falling: bool) -> float | None:
     """10-90 % time of the edge nearest the bottom inside ``[i_from, i_to]``."""
     top, bot = lo + 0.9 * (hi - lo), lo + 0.1 * (hi - lo)
@@ -135,9 +147,11 @@ def classify_dips(t, vdd, vc: float, vfall: float, lim: PorLimits) -> list[_Dip]
         if t_od is None and since is not None and t[min(j, len(t) - 1)] - since >= lim.assert_deadline_s:
             t_od = since
         # The 4b deadline stands if the rail stays >= 0.4 V until it expires,
-        # whatever it does afterwards.
-        if t_od is not None and min(
-                vdd[i:bisect_right(t, t_od + lim.assert_deadline_s) + 1]
+        # whatever it does afterwards: judged on the samples up to the deadline
+        # and the interpolated rail at it, never on a later sample.
+        due = None if t_od is None else t_od + lim.assert_deadline_s
+        if due is not None and min(
+                *vdd[i:bisect_right(t, due)], interp_at(t, vdd, due)
         ) >= lim.valid_from_vdd_v - _EPS_V:
             kind = "fault"
         elif vmin < lim.valid_from_vdd_v - _EPS_V:
@@ -162,13 +176,16 @@ def check_supply(t: Sequence[float], vdd: Sequence[float], rst: Sequence[float],
                  window: tuple[float, float, float] | None = None) -> list[Grade]:
     """P1, P2 and P3 of one waveform, from discharged initial conditions.
 
-    ``window`` is the stimulus's dip window ``(start, end, max step)``; a
-    larger step inside it, or a gap over ``max_sample_gap_s`` anywhere, makes
-    every check without a detected failure ``UNRESOLVED``.
+    ``window`` is the stimulus's dip window ``(start, end, max step)``. A trace
+    that does not reach both of its boundaries, a larger step inside it, or a
+    gap over ``max_sample_gap_s`` anywhere, makes every check without a
+    detected failure ``UNRESOLVED``. Mismatched or non-finite columns, or time
+    that is not strictly increasing, make all three ``ERROR``.
     """
     n = len(t)
-    if n < 2 or len(vdd) != n or len(rst) != n:
-        return [Grade(name, "ERROR", detail="malformed waveform") for name in ("P1", "P2", "P3")]
+    why = "fewer than 2 samples" if n < 2 else _malformed(t, vdd, rst)
+    if why:
+        return [Grade(name, "ERROR", detail=f"malformed waveform: {why}") for name in ("P1", "P2", "P3")]
     codes: dict[str, list[str]] = {"P1": [], "P2": [], "P3": []}
     issues: dict[str, list[str]] = {"P1": [], "P2": [], "P3": []}
 
@@ -185,8 +202,15 @@ def check_supply(t: Sequence[float], vdd: Sequence[float], rst: Sequence[float],
     if max_gap > lim.max_sample_gap_s * (1 + 1e-6):
         unsure("sample_gap_too_large")
     if window is not None:
-        i, j = bisect_left(t, window[0]), bisect_right(t, window[1])
-        if j - i < 2 or any(t[k] - t[k - 1] > window[2] * (1 + 1e-6) for k in range(i + 1, j)):
+        start, end, step = window
+        step *= 1 + 1e-6
+        # Each boundary is reached to within one window step; so is every step
+        # inside, counting only the part of a straddling interval in the window.
+        if t[0] > start + step or t[-1] < end - step:
+            unsure("dip_window_not_covered")
+        i, j = bisect_right(t, start), bisect_left(t, end)
+        if any(min(t[k], end) - max(t[k - 1], start) > step
+               for k in range(max(i, 1), min(j + 1, n))):
             unsure("dip_window_under_sampled")
 
     dips = classify_dips(t, vdd, vc, vfall, lim)
@@ -369,7 +393,8 @@ def check_bias(t: Sequence[float], vdd: Sequence[float], *, vc: float, lim: PorL
 
     ``bias`` maps a current's name to ``(samples, intended value)``, the
     intended value being that die's active operating point. With no bias
-    currents, or without both analog pins, P4 is ``NOT_EVALUATED``.
+    currents, or without both analog pins, P4 is ``NOT_EVALUATED``. Mismatched
+    or non-finite inputs, or time that is not strictly increasing, are ``ERROR``.
     """
     missing = [p for p in ("ptat", "ctat") if p not in pins]
     if not bias or missing:
@@ -377,6 +402,11 @@ def check_bias(t: Sequence[float], vdd: Sequence[float], *, vc: float, lim: PorL
         return Grade("P4", "NOT_EVALUATED", detail=why)
     if any(intended == 0 for _, intended in bias.values()):
         return Grade("P4", "ERROR", detail="intended bias current is zero")
+    if not all(math.isfinite(intended) for _, intended in bias.values()):
+        return Grade("P4", "ERROR", detail="intended bias current is not finite")
+    why = _malformed(t, vdd, pins["ptat"], pins["ctat"], *(s for s, _ in bias.values()))
+    if why:
+        return Grade("P4", "ERROR", detail=f"malformed waveform: {why}")
 
     reached, at_vc = [], False
     for ti, v in zip(t, vdd):
