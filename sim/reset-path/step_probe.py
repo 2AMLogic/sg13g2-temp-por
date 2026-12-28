@@ -97,16 +97,6 @@ def wave(vc: float) -> tuple[run.Wave, dict[str, tuple[float, float]], dict[str,
     return w, windows, marks
 
 
-def clock(windows: dict[str, tuple[float, float]]) -> list[str]:
-    points = [(0.0, 0.0)]
-    for start, stop in windows.values():
-        points += [(start - 2 * FINE_S, 0.0), (start - FINE_S, 1.0),
-                   (stop + FINE_S, 1.0), (stop + 2 * FINE_S, 0.0)]
-    return [run.pwl("windows", points), "Bclock_en clock_en 0 V = v(windows)",
-            "Aclock clock_en tick step_clock", "Rtick tick 0 1k",
-            f".model step_clock triangle(cntl_array=[0 1] freq_array=[1 {run._f(1.01 / FINE_S)}])"]
-
-
 def control(vc: float, trip: float) -> list[str]:
     pdk = "$PDK_ROOT/ihp-sg13g2/libs.tech/ngspice"
     w, windows, marks = wave(vc)
@@ -187,7 +177,7 @@ def deck(name: str, netlist: str, key: str | None = None) -> str:
             for line in run.body("full", vc, netlist=netlist).splitlines()]
     lines = [f"* por_reset step probe {key}",
              *[f".lib {pdk}/models/{lib} {sections[fam]}" for fam, lib in run.FAMILY_LIBS.items()],
-             f".temp {temp}", *body, ".save " + " ".join(vectors), *clock(windows),
+             f".temp {temp}", *body, ".save " + " ".join(vectors), *run.breakpoint_clock(windows.values(), FINE_S, "v(windows)", "step_clock"),
              ".control", *control(vc, sample_trip(name)),
              *[f"print m_{n}_step" for n in windows],
              *[f"let recoveries_{i} = const.rec{i}" for i in range(len(run.RECOVERY))],

@@ -60,16 +60,6 @@ def wave(vc: float) -> tuple[run.Wave, dict[str, tuple[float, float]]]:
     return w, windows
 
 
-def clock(windows: dict[str, tuple[float, float]]) -> list[str]:
-    points = [(0.0, 0.0)]
-    for start, stop in windows.values():
-        points += [(start - 2 * FINE_S, 0.0), (start - FINE_S, 1.0),
-                   (stop + FINE_S, 1.0), (stop + 2 * FINE_S, 0.0)]
-    return [run.pwl("windows", points), "Bclock_en clock_en 0 V = v(windows)",
-            "Aclock clock_en tick dip_clock", "Rtick tick 0 1k",
-            f".model dip_clock triangle(cntl_array=[0 1] freq_array=[1 {run._f(1.01 / FINE_S)}])"]
-
-
 def deck(corner: str, temp: int, vc: float, netlist: str, out: Path) -> str:
     c = resolve_corners([corner])[0]
     sections = dict(zip(FAMILIES, c.sections))
@@ -82,7 +72,7 @@ def deck(corner: str, temp: int, vc: float, netlist: str, out: Path) -> str:
     lines = [f"* por_reset filter probe {corner} {temp} {vc:g}",
              *[f".lib {pdk}/models/{lib} {sections[fam]}" for fam, lib in run.FAMILY_LIBS.items()],
              f".temp {temp}", *body, ".save " + " ".join(vectors),
-             *clock(windows), ".control",
+             *run.breakpoint_clock(windows.values(), FINE_S, "v(windows)", "dip_clock"), ".control",
              *[f"pre_osdi {pdk}/osdi/{n}.osdi" for n in run.OSDI],
              "set num_threads=1", "set numdgt=12", "set measureprec=12",
              *[f"let const.rec{i} = 0" for i in range(len(run.RECOVERY))],
