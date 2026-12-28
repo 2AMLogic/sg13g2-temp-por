@@ -4,7 +4,7 @@
     python3 sim/por-vref-brownout/run.py local OUT UNIT          # one-unit probe, here
     python3 sim/por-vref-brownout/run.py submit OUT [REGEX]      # batch jobs, sharded
     python3 sim/por-vref-brownout/run.py retry OUT [REGEX]       # aborted units, next solver setting
-    python3 sim/por-vref-brownout/run.py record OUT ID [--part waves|mm]  # append records/ID*
+    python3 sim/por-vref-brownout/run.py record OUT ID [--part waves|mm|mm-point]  # append records/ID*
 
 Three kinds of unit, each one ngspice deck that prints scalars only:
 
@@ -84,13 +84,23 @@ PORT_NODES = ("nbias",)
 STARTUP_NODES = ("su_c", "su_s", "su_m1", "su_m2", "su_m3", "su_m4", "su_m5", "su_on")
 
 #: attempt -> (.options line or None, largest step factor, Q3 simulated without self-heating).
-#: Rungs 0 to 3 keep the schematic Q3 model; the last is a Q3 model variant and
+#: Rungs 0 to 3 keep the schematic Q3 model; rung 4 is a Q3 model variant and
 #: is reported apart from the grid. Rung 3 (a twentieth of the deck's step) is the
 #: start-up bench's setting for the units that abort where a slow ramp starts
-#: the reference (`por-vref-startup/run.py` SOLVERS[3]).
+#: the reference (`por-vref-startup/run.py` SOLVERS[3]). Rungs 5 and 6 are
+#: schematic rungs for the draws that still abort on Q3's self-heating limiter
+#: at every smaller step: a seventh of the truncation-error tolerance with 100
+#: Newton iterations per step at the default tolerances, and the convergence
+#: tolerances tightened 10- to 1000-fold. Both finished the probed seeds with the
+#: same end voltage to 1e-7 V. Numbered after the model variant so that the
+#: attempts the archived records name keep their meaning.
 SOLVERS = (("cshunt=1e-14", 1.0, False), ("cshunt=1e-14 maxord=1", 1.0, False),
            ("cshunt=1e-14 maxord=1", 0.2, False), ("cshunt=1e-14 maxord=1", 0.05, False),
-           ("cshunt=1e-14 maxord=1", 0.2, True))
+           ("cshunt=1e-14 maxord=1", 0.2, True),
+           ("cshunt=1e-14 maxord=1 trtol=1 itl4=100", 1.0, False),
+           ("cshunt=1e-14 maxord=1 chgtol=1e-16 reltol=1e-5 abstol=1e-15", 1.0, False))
+#: The rung that simulates Q3 without self-heating, a model variant.
+MODEL_VARIANT = next(i for i, rung in enumerate(SOLVERS) if rung[2])
 
 FAMILY_LIBS = {"mos_lv": "cornerMOSlv.lib", "hbt": "cornerHBT.lib",
                "res": "cornerRES.lib", "cap": "cornerCAP.lib"}
@@ -508,7 +518,8 @@ def job_dirs(out: Path) -> list[Path]:
     """Every job directory under ``out``: the group directory when a job ran
     there, then each numbered slice, for every group, then the retries."""
     found = []
-    for base in sorted(p for p in out.iterdir() if p.is_dir() and not p.name.startswith("retry")):
+    bases = out.iterdir() if out.is_dir() else ()
+    for base in sorted(p for p in bases if p.is_dir() and not p.name.startswith("retry")):
         if any((base / n).is_file() for n in JOB_FILES):
             found.append(base)
         parts = [p for p in base.glob("[0-9]*") if re.fullmatch(r"[0-9]{2,}", p.name) and p.is_dir()]
@@ -628,15 +639,20 @@ def failed(directory: Path) -> bool:
 
 
 def retry(out: Path, pattern: str, attempt: int, in_flight: int, dry: bool = False,
-          missing_timing: bool = False, tag: str = "") -> int:
+          missing_timing: bool = False, tag: str = "", bundles: tuple[str, ...] = (),
+          again: bool = False) -> int:
     """Retry reported units without usable schematic results and, with
     ``missing_timing``, units whose endpoint has no complete recovery
-    measurement. An uncollected request may be live; leave recovery of that
-    request to the operator."""
+    measurement. With ``again``, also rerun, as a cross-check at this setting,
+    units that failed at a schematic attempt and have since been classified.
+    ``bundles`` are record ids whose archived reports are read as part of the
+    campaign, so the unfinished units of an earlier record can be retried. An
+    uncollected request may be live; leave recovery of that request to the
+    operator."""
     from record import Campaign
     if not 1 <= attempt < len(SOLVERS):
         raise SystemExit(f"retry attempt must be between 1 and {len(SOLVERS) - 1}")
-    campaign = Campaign.of_run(out)
+    campaign = Campaign.of_run(out, bundles)
     # Before any request is written: a retry from a different generator could not be recorded.
     campaign.verify_decks(netlist_text(NETLIST.read_bytes()))
     uncollected = set()
@@ -653,6 +669,8 @@ def retry(out: Path, pattern: str, attempt: int, in_flight: int, dry: bool = Fal
     elif untimed:
         print(f"{len(untimed)} unit(s) have an endpoint but no complete recovery measurement; "
               "--missing-timing reruns them.", flush=True)
+    if again:
+        retryable |= reported & campaign.measured.keys() & campaign.failures.keys()
     retryable -= uncollected
     members = {uid for uid in retryable if re.search(pattern, uid)}
     if not members:
@@ -709,8 +727,16 @@ def main(argv: list[str]) -> int:
                            help="also rerun units with an endpoint but no recovery timing or extrema")
             p.add_argument("--tag", default="", help="appended to each job directory, to rerun an "
                            "attempt whose earlier job directory is kept")
+            p.add_argument("--from", dest="bundles", action="append", default=[], metavar="RECORD",
+                           help="a record whose archived reports are read as part of the campaign, "
+                           "so its unfinished units can be retried (repeatable)")
+            p.add_argument("--again", action="store_true",
+                           help="also rerun units that failed at a schematic attempt and have since "
+                           "been classified: a cross-check at this setting, not a replacement")
     p = sub.add_parser("record"); p.add_argument("out", type=Path); p.add_argument("id")
-    p.add_argument("--part", choices=("waves", "mm"), default="waves")
+    p.add_argument("--part", choices=("waves", "mm", "mm-point"), default="waves")
+    p.add_argument("--from", dest="bundles", action="append", default=[], metavar="RECORD",
+                   help="a record whose archived reports complete this campaign (repeatable)")
     p.add_argument("--bisect", type=Path, help="the fleet-speed report the record cites")
     args = parser.parse_args(argv)
     if args.command in ("submit", "retry") and args.in_flight < 1:
@@ -723,9 +749,10 @@ def main(argv: list[str]) -> int:
         return submit(out, args.pattern, 0, args.in_flight, dry=args.dry_run, tag=args.tag)
     if args.command == "retry":
         return retry(out, args.pattern, args.attempt, args.in_flight, dry=args.dry_run,
-                     missing_timing=args.missing_timing, tag=args.tag)
+                     missing_timing=args.missing_timing, tag=args.tag,
+                     bundles=tuple(args.bundles), again=args.again)
     from record import write_record
-    write_record(out, args.id, args.part, args.bisect)
+    write_record(out, args.id, args.part, args.bisect, tuple(args.bundles))
     return 0
 
 
