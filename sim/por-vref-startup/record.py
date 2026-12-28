@@ -14,17 +14,13 @@ import functools
 import gzip
 import hashlib
 import json
-import re
 from pathlib import Path
 
 import run
 from harness.measurements import read_measurements
-from harness.por_vref import STARTUP
+from harness.por_vref import STARTUP, abort_line, status_label
 
 HERE = Path(__file__).resolve().parent
-
-ABORT_RE = re.compile(r"timestep too small|singular matrix|could not converge|no convergence",
-                      re.IGNORECASE)
 
 parse = functools.partial(read_measurements, prefix="")
 
@@ -283,14 +279,6 @@ def span(rows: list[float]) -> str:
     return f"{min(rows):.3f} to {max(rows):.3f}" if rows else "n/a"
 
 
-def abort_line(text: str) -> str | None:
-    """The engine line that says why a unit's analysis stopped."""
-    for line in text.splitlines():
-        if ABORT_RE.search(line):
-            return " ".join(line.split()).removeprefix("doAnalyses: TRAN: ")
-    return None
-
-
 def failure_text(uid: str, attempt: int, entry: dict, stderr: str) -> str:
     """One failed attempt: the model it simulated and why it stopped."""
     if uid.startswith("nostartup_"):
@@ -306,14 +294,6 @@ def failure_text(uid: str, attempt: int, entry: dict, stderr: str) -> str:
         "temperature limiting function received NaN" in stderr)
     return (f"attempt {attempt}, {model}: "
             + (line or "cause unverified (no abort line in the retained output)") + nan)
-
-
-def status_label(entry: dict) -> str:
-    codes = ", ".join(d.get("code", "?") for d in entry.get("diagnostics", []))
-    label = f"{entry.get('status')} ({codes or 'no diagnostic'})"
-    if entry.get("exit_code") is not None:
-        label += f", exit {entry['exit_code']}"
-    return label
 
 
 def unfinished_lines(unfinished: dict, failures: dict) -> list[str]:
