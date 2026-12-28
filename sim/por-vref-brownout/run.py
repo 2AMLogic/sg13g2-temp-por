@@ -402,7 +402,7 @@ DC_SWEEP = f"dc Vdd {DC_TOP} {DC_BOTTOM} -{DC_STEP}"
 DC_REFERENCE = f"meas dc vref_120 FIND v(vref) AT={VC}"
 
 
-def dc_control(u: Unit) -> list[str]:
+def dc_control() -> list[str]:
     nom = round((DC_TOP - VC) / DC_STEP)
     return [DC_SWEEP, DC_REFERENCE,
             f"meas dc ic1_120 FIND {Q1} AT={VC}",
@@ -460,7 +460,7 @@ def deck(u: Unit, attempt: int = 0, netlist: str | None = None, *, legacy: bool 
         lines.append(f"Vdd vdd 0 {DC_TOP}")
         lines.append("Xdut vdd 0 vref nbias por_vref")
         lines.append(dut_netlist("full", NETLIST.read_text() if netlist is None else netlist).rstrip("\n"))
-        control = dc_control(u)
+        control = dc_control()
     else:
         ramp = MM_RAMPS[u.name][0]
         lines.append(pwl("dd", [(0.0, 0.0), (ramp, VC)], "vdd"))
