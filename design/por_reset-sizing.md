@@ -185,8 +185,8 @@ lowest held-node minimum of the grid, 0.410 V), `res_wcs`, 27 °C, 1.20 V (the
 - **Split capacitor, short-channel inverter** (10 µm / 30 µm at 0.15 µm).
 
 **Measured margins at the five points** (from the candidates record; the
-chosen candidate's five points are its `full` units in the campaign record
-below, which ran the same netlist on the full decks):
+chosen candidate's five points there and its `full` units in the campaign
+record below ran the same netlist):
 
 | Point | Candidate | Node minimum in the dip (V) | 4a | 0.60 V fault, from overdrive entry (µs) | 4b | trip − 50 mV fault (µs) | 4b | Step to 0.4 V (µs) | 4c |
 |---|---|---:|---|---:|---|---:|---|---:|---|
@@ -194,22 +194,27 @@ below, which ran the same netlist on the full decks):
 | | two-pole | 0.604 | within | never | outside | 2.43 | within | 5.93 | outside |
 | | split | 0.427 | within | 1.97 | within | 1.47 | within | 3.30 | outside |
 | | split, short-channel | 0.430 | within | 2.31 | within | 1.62 | within | 4.32 | outside |
+| | **split, wide** | 0.429 | within, +0.29 V | 1.91 | within | 1.48 | within | 2.96 | within |
 | `bcs`, −40 °C, 1.08 V | first cut | 0.410 | outside | 2.01 | within | 1.38 | within | 3.50 | outside |
 | | two-pole | 0.469 | within | 2.73 | within | 1.80 | within | 5.33 | outside |
 | | split | 0.332 | **outside** | 1.52 | within | 1.09 | within | 2.70 | within |
 | | split, short-channel | 0.334 | within, +14 mV | 1.86 | within | 1.21 | within | 3.97 | outside |
+| | **split, wide** | 0.334 | **outside** | 1.46 | within | 1.10 | within | 2.40 | within |
 | `res_wcs`, 27 °C, 1.20 V | first cut | 0.611 | within | never | outside | 2.29 | within | 5.05 | outside |
 | | two-pole | 0.664 | within | never | outside | 2.91 | within | 6.88 | outside |
 | | split | 0.482 | within | 2.33 | within | 1.76 | within | 3.85 | outside |
 | | split, short-channel | 0.484 | within | 2.72 | within | 1.94 | within | 4.98 | outside |
+| | **split, wide** | 0.484 | within, +0.29 V | 2.26 | within | 1.77 | within | 3.47 | outside |
 | `wcs`, −40 °C, 1.20 V | first cut | 0.608 | within | never | outside | 2.22 | within | 10.84 | outside |
 | | two-pole | 0.662 | within | never | outside | never | outside | 70.91 | outside |
 | | split | 0.481 | within | 2.88 | within | 1.72 | within | 8.95 | outside |
 | | split, short-channel | 0.483 | within | never | outside | 2.19 | within | 68.17 | outside |
+| | **split, wide** | 0.483 | within, +0.29 V | 2.62 | within | 1.69 | within | 7.60 | outside |
 | `ss`, −40 °C, 1.20 V | first cut | 0.542 | outside | never | outside | 1.87 | within | 9.61 | outside |
 | | two-pole | 0.602 | within | never | outside | never | unscored | 69.32 | outside |
 | | split | 0.426 | within | 2.45 | within | 1.45 | within | 7.99 | outside |
 | | split, short-channel | n/a | no run | n/a | n/a | n/a | n/a | n/a | n/a |
+| | **split, wide** | 0.428 | within, +0.29 V | 2.22 | within | 1.42 | within | 6.76 | outside |
 
 - **Two-pole RC.** It rejects the dip everywhere (node minimum 0.469 to
   0.664 V) by slowing everything: the 0.60 V fault never reaches 0.20 V at
@@ -231,25 +236,41 @@ below, which ran the same netlist on the full decks):
   `wcs`, and the cold 10 µs ramp leaves the pin at 0.23 to 0.39 V at four
   points. Discarded.
 - **Split capacitor, wide inverter.** Chosen. The 4 µm / 12 µm inverter keeps
-  the original ratio (the released margin and the release timing) and lowers
-  the narrow-width threshold of the 1 µm / 3 µm pair, so it responds later in
-  the fast corner; its fourfold drive at a 0.4 V rail is what brings the
-  TT step under the deadline. Its five points are in the campaign record.
+  the original ratio and lowers the narrow-width threshold of the 1 µm / 3 µm
+  pair; its fourfold drive at a low rail moves the level at which the loaded
+  pin responds from about 0.13 V to 0.15 V at 0.4 V and from 0.24 V to 0.27 V
+  at 0.60 V, which brings the TT and `bcs` steps under the deadline (2.96 and
+  2.40 µs against 4.31 and 3.50) and every 0.60 V fault within it (1.46 to
+  2.62 µs). It rejects the dip at four of the five points with the full
+  +0.29 V pin margin, and **fails at `bcs`, −40 °C, 1.08 V like every other
+  candidate but the short-channel inverter**: there the node falls to 0.334 V
+  in the dip, and on the 100 ns recovery edge the rail rises faster than the
+  0.19 V the capacitor couples into the node, so the inverter's threshold at
+  the recovering rail overtakes it and the pin asserts for about 100 ns before
+  the node recharges. Of the 30 verdicts the five points carry over rows 4a
+  to 4c and the two cold starts, it is within 23, against 22 for the split
+  capacitor alone, 18 for the first cut, 18 for the short-channel inverter
+  and 17 for the two-pole filter.
 
-**Choice.** the split capacitor with the wide output inverter. It is the only
-candidate that meets both 4a and 4b at every measured point of the comparison
-or the campaign, and it keeps the released level (0.92 · `VDD`), the supply
-current (the released current moves by under 0.01 µA in the comparison) and
-the trips (the comparator and divider are untouched; the paired trips at the
-five points are those of the first cut). Two consequences are recorded with
-it: the release after a fast return comes 0.54 to 0.83 µs after the edge in
-the split candidates against 0.95 to 1.16 µs for the first cut, because the
+**Choice.** The split capacitor with the wide output inverter, as the
+better-supported candidate: it is the only one that asserts the 0.60 V fault
+within 3 µs at every measured point and the step within it anywhere, and it
+keeps the released level (0.92 · `VDD`), the trips (the comparator and divider
+are untouched) and the released current (within 0.01 µA of the first cut at
+every point). It does not close the issue's title at the limiting point: 4a
+is still outside at `bcs`, −40 °C, 1.08 V, for the recovery-edge reason above,
+which the first cut also loses there (node 0.410 V). Two further consequences
+are recorded with it. The release after a fast return comes 0.62 to 0.76 µs
+after the edge against 0.95 to 1.16 µs for the first cut, because the
 capacitor to `vdd` also couples the rising edge, so row 4d's 1 µs minimum is
 outside after the fast returns where the first cut was marginal; and the step
-to 0.4 V at the cold slow corners stays outside the deadline, which the budget
-places on the comparator and loaded output before the filter. The fast-return
-release needs hysteresis in the output stage or a slower charge path, neither
-of which was verified here.
+to 0.4 V at `res_wcs`, `ss` and `wcs` stays outside the deadline (3.47 to
+7.60 µs, against 5.05 to 10.84), which the budget places mostly on the
+comparator and loaded output before the filter (1.7 µs at the cold slow
+corners). Both the recovery-edge race and the fast-return release point at the
+same next step: hysteresis in the output stage, so that it releases only once
+the node has recharged well past the level it asserts at. That was not
+designed or verified here.
 
 ## Output at 0.4 V
 
@@ -672,6 +693,79 @@ changed nothing because nothing asked for an assertion. The trips were not
 measured (the bisection sits in the refused `full` group). That run predates the
 inverter pin and switched-divider corrections. Its measurements apply only to
 the netlist hash in the dated record.
+
+## What the split-capacitor record shows (2026-12-28)
+
+[`sim/reset-path/records/2026-12-28-split-capacitor-filter.md`](../sim/reset-path/records/2026-12-28-split-capacitor-filter.md)
+is a **partial record**: one fleet slice of the revised circuit, `full_bcs_125_132`
+and the seven `res_wcs` units at −40 and 27 °C and `res_wcs_125_108`, and
+eight `nocap` controls (`wcs`, `ss` and `res_bcs` at every temperature,
+`wcs_125`, `tt_m40`), on the full decks. The fleet refused the other slices
+(`batch_no_capacity`, `batch_concurrency_cap`) for the whole session; the
+record lists them with their units, and a later record completes the grid.
+
+| Proposed target (8 units) | Within | Outside | Unscored |
+|---|---:|---:|---:|
+| 4a, high through the 1 µs dip and 10 µs recovery | 8 | 0 | 0 |
+| 4b, 3 µs fault at 0.60 V | 8 | 0 | 0 |
+| 4b, 3 µs fault at falling trip − 50 mV | 7 | 0 | 1 |
+| 4c, step to 0.4 V | 2 | 6 | 0 |
+| 4c, cold 100 µs ramp | 8 | 0 | 0 |
+| 4c, cold 10 µs ramp | 5 | 3 | 0 |
+| Released high without pull-up | 8 | 0 | 0 |
+| 4d, return from 0.60 V or from trip − 50 mV | 0 | 8 | 0 |
+| 4d, 12 V/s recovery from 0.4 V | 7 | 1 | 0 |
+
+- **4a.** The loaded pin never moves: its minimum margin above half-rail
+  through the dip and the 10 µs recovery is +0.286 V (`bcs`, 125 °C,
+  1.32 V) to +0.292 V. The filter node's minimum runs 0.414 V (`bcs`,
+  125 °C, 1.32 V) to 0.523 V (`res_wcs`, 27 °C, 1.32 V). The limiting
+  point of the grid is not in this slice: `bcs`, −40 °C, 1.08 V asserts
+  (candidates record, node 0.334 V) for the recovery-edge reason given above.
+- **4b.** The 0.60 V fault reaches 0.20 V 1.66 to 2.45 µs after overdrive
+  entry and stays low to the recovery in all eight units, where the first cut
+  never reached it at seven of the nine `res_wcs` units. The trip − 50 mV
+  fault takes 1.35 to 1.88 µs; `full_res_wcs_27_120` is unscored there because
+  its fault bottom sits just above the recomputed overdrive threshold, as
+  `full_tt_125_120` did in the first cut.
+- **4c.** The step asserts in 2.18 µs at `bcs`, 125 °C, 1.32 V and 2.97 µs at
+  `res_wcs`, 125 °C, 1.08 V (within), and in 3.32 to 4.54 µs at `res_wcs`,
+  −40 and 27 °C (outside; the first cut took 4.08 to 6.66 µs there), with the
+  pin at the 0.4 V rail at the deadline. The cold 100 µs ramp holds in all
+  eight (at most 0.86 mV); the cold 10 µs ramp reaches 0.280 V at `res_wcs`,
+  −40 °C, as it does in the first cut at `ss` and `wcs`, −40 °C: the
+  comparator releases for a moment on that ramp before the filter matters.
+  Without the pull-up all eight release and recover. **Lowest supply at which
+  the loaded path meets the step deadline:** 1.08 V at 125 °C and 1.32 V at
+  125 °C only; at −40 and 27 °C no supply of the grid met it in this slice, so
+  no valid floor is established below the corners measured.
+- **4d.** After the fast returns the pin leaves valid low 0.42 to 0.85 µs
+  after the edge, outside the 1 µs minimum in all eight (the first cut:
+  0.98 to 1.16 µs at `res_wcs`). The 12 V/s recovery from 0.4 V is within in
+  seven (2.0 to 3.1 µs after the crossing); at `bcs`, 125 °C it reaches
+  half-rail at 0.917 V, below the row 2 floor, as in the first cut.
+- **Trips and current** are the first cut's: rising 0.945 to 0.985 V and
+  paired hysteresis 54 to 100 mV at `res_wcs` (within rows 2 and 3), and the
+  same lost hysteresis at `bcs`, 125 °C (1.94 mV). Released current 5.10 to
+  6.47 µA at `res_wcs` and 13.16 µA at `bcs`, 125 °C, against 5.85 to 6.46
+  and 13.08 µA for the first cut.
+- **`nocap` control.** With both capacitors removed the pin starts released
+  and asserts on the 1 µs dip at all eight points (margin −0.60 V), so the
+  control still discriminates with the split capacitor.
+
+**Headroom for mismatch** (a corner result over the measured points; no
+mismatch is sampled). Timing: the smallest 4b margin on the 0.60 V fault is
+0.55 µs (`res_wcs`, −40 °C, 1.32 V, 2.45 µs) and on the trip − 50 mV fault
+1.12 µs; the smallest 4c step margin is 0.03 µs (`res_wcs`, 125 °C, 1.08 V).
+Pin voltage: the smallest 4a margin is 0.286 V, and the pin holds at or below
+0.14 mV through every 0.4 V hold measured. The grid's limiting point for 4a,
+`bcs`, −40 °C, 1.08 V, is outside and carries no headroom.
+
+**Area, same basis as above** (resistor bodies `l × w`, MIM plates `w × l`,
+no spacing, contacts or dummies; pre-layout estimates). Filter and output
+inverter of the first cut: `RF` 1,280 µm², `CF` 3,364 µm², inverter 2 µm²,
+7,650 µm². Revised: `RF` 1,044 µm², `CF` 2,025 µm², `CF2` 1,369 µm²,
+inverter 8 µm², 6,450 µm², 16 % less. `RPD` (3,200 µm²) is common to both.
 
 ## Appendix: timing budget of the first cut at every point (#83)
 

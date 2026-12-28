@@ -101,7 +101,8 @@ class BenchTests(unittest.TestCase):
         passed = set()
         for report in records.glob("*/*-report.json.gz"):
             for unit in json.loads(gzip.decompress(report.read_bytes()))["units"]:
-                if unit["status"] == "pass":
+                # Candidate records (compare.py) name their units after circuits.
+                if unit["status"] == "pass" and unit["id"].split("_", 1)[0] in run.VARIANTS:
                     passed.add(unit["id"])
         self.assertEqual(passed, {u.uid for u in run.units()})
 
