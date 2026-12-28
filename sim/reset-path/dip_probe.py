@@ -3,22 +3,20 @@
 
     python3 sim/reset-path/dip_probe.py CORNER TEMP VDD OUT [--netlist FILE]
 
-Runs, at one corner and temperature: both cold-start pauses of run.py's cold
-bench (10 µs and 100 µs ramps to 0.4 V, 100 µs pause), then the released-state
+Measures both cold-start pauses at one corner and temperature (the 10 µs
+and 100 µs ramp rates, each with a 100 µs pause at 0.4 V), then the released-state
 1 µs dip to 0.60 V with its recovery, the 3 µs fault at 0.60 V and the
 released-to-0.4 V step of run.py's dips bench. It writes the supply, the
-comparator's internal nodes, the filter node and the loaded pin around each
-event with `wrdata`, and prints the highest loaded pin of each pause. The deck
-is run.py's (ideal reference, section 1 load, fine clock in the event
-windows); `--netlist` probes a candidate subcircuit in place of the export.
-Standard library only; one corner, one analysis: a local debug probe, never
-a grid.
+comparator's internal nodes, the filter node and the loaded pin through the
+released-state events with `wrdata`. It reports a cold pin peak only after
+checking the supply extrema and largest time step across the pause. The deck
+uses run.py's ideal reference and section 1 load. Pass `--netlist` to probe
+a candidate subcircuit in place of the export.
 """
 
 from __future__ import annotations
 
 import argparse
-import re
 import subprocess
 import sys
 from pathlib import Path
@@ -27,6 +25,8 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 sys.path.insert(0, str(ROOT / "sim"))
 from harness.corners import FAMILIES, resolve_corners  # noqa: E402
+from harness.graders import crossings  # noqa: E402
+from harness.measurements import read_measurements  # noqa: E402
 
 import run  # noqa: E402
 
@@ -36,8 +36,8 @@ INTERNAL = {"vdd": "v(vdd)", "rst_n": "v(rst_n)"}
 SETTLE_S = 200e-6            # released hold before the dip: 167 τ, no 2 ms wait
 AFTER_S = 6e-6               # traced past the end of each recovery edge
 STEP_TRACE_S = 12e-6         # traced into the 0.4 V hold
-FINE_S = 5e-6 / 1000         # 5 ns samples in every traced window
-COLD_S = (run.RATE_100US, run.RATE_FAST)
+FINE_S = 5e-9                # 5 ns samples in every traced window
+COLD_RAMPS = (("cold100", run.RATE_100US), ("cold10", run.RATE_FAST))
 
 
 def wave(vc: float) -> tuple[run.Wave, dict[str, tuple[float, float]]]:
@@ -60,13 +60,6 @@ def wave(vc: float) -> tuple[run.Wave, dict[str, tuple[float, float]]]:
     return w, windows
 
 
-def cold_windows(rate: float) -> tuple[run.Wave, dict[str, tuple[float, float]]]:
-    """run.cold_wave at one rate, with the pause's start (the measured hold) named."""
-    w = run.cold_wave(1.2, rate)
-    a, b = w.marks["ramp"][1], w.marks["resume"][1]
-    return w, {"cold_pause": (a - 2e-6, a + 10e-6), "cold_resume": (b - 2e-6, b + 10e-6)}
-
-
 def clock(windows: dict[str, tuple[float, float]]) -> list[str]:
     points = [(0.0, 0.0)]
     for start, stop in windows.values():
@@ -82,38 +75,28 @@ def deck(corner: str, temp: int, vc: float, netlist: str, out: Path) -> str:
     sections = dict(zip(FAMILIES, c.sections))
     pdk = "$PDK_ROOT/ihp-sg13g2/libs.tech/ngspice"
     w, windows = wave(vc)
-    colds = {f"cold{round(1.2 / rate * 1e6)}": cold_windows(rate) for rate in COLD_S}
     vectors = [INTERNAL.get(n, f"v(xdut.{n})") for n in NODES]
-    # run.py's sources with its dips waveform replaced by this probe's (same gain vd).
-    source_lines = [ln for ln in run.sources(vc) if not ln.startswith("Vpdip ")]
+    # Keep the campaign's sources, selectors and load. Only the dip PWL is shorter.
+    body = [run.pwl("pdip", w.points) if line.startswith("Vpdip ") else line
+            for line in run.body("full", vc, netlist=netlist).splitlines()]
     lines = [f"* por_reset filter probe {corner} {temp} {vc:g}",
              *[f".lib {pdk}/models/{lib} {sections[fam]}" for fam, lib in run.FAMILY_LIBS.items()],
-             f".temp {temp}", *source_lines, run.pwl("pdip", w.points),
-             "Xdut vdd 0 vref rst_n por_reset",
-             "* spec section 1 reset load: 10 pF to VSS and 100 kΩ to VDD",
-             "Cload rst_n 0 10p", "Bload vdd rst_n I = v(vdd, rst_n) / v(rl)",
-             *run.dut_netlist("full", netlist), ".save " + " ".join(vectors)]
-    # Each cold ramp has its own gain source summed into the rail.
-    for name, (cw, _) in colds.items():
-        lines += [run.pwl(f"p{name}", cw.points), f"Vv{name} v{name} 0 0",
-                  f"B{name}x {name}x 0 V = v(v{name})*v(p{name})"]
-    lines[lines.index(next(ln for ln in lines if ln.startswith("Bv vddx 0 ")))] = (
-        "Bv vddx 0 V = v(search) + v(search4) + v(l)*v(ptri) + v(d)*v(pdip) + v(b)*v(pgate) "
-        "+ v(c1)*v(pcold1) + v(c2)*v(pcold2) + v(n)*v(pnpu) + "
-        + " + ".join(f"v({name}x)" for name in colds))
-    lines += [*clock(windows), ".control",
-              *[f"pre_osdi {pdk}/osdi/{n}.osdi" for n in run.OSDI],
-              "set num_threads=1", "set numdgt=12", "set measureprec=12",
-              f"let fault_bottom = -1", *[f"let const.rec{i} = 0" for i in range(len(run.RECOVERY))]]
-    for name, (cw, cwin) in colds.items():
-        hold = (cwin["cold_pause"][0], cwin["cold_pause"][0] + run.PAUSE_S - 2e-6)
-        lines += [f"alter v{name} = 1", run.hold_ticks(cwin["cold_pause"]),
-                  *run.transient(run._f(run.DIP_MAX_STEP_S), cw.t),
-                  run.hold_ticks(),
-                  f"meas tran m_{name}_max MAX v(rst_n) FROM={run._f(hold[0])} TO={run._f(hold[1])}",
-                  f"alter v{name} = 0", "destroy all"]
-    lines += ["alter vd = 1", "alter vl = 0", "alter vb = 0",
-              *run.transient(run._f(run.DIP_MAX_STEP_S), w.t),
+             f".temp {temp}", *body, ".save " + " ".join(vectors),
+             *clock(windows), ".control",
+             *[f"pre_osdi {pdk}/osdi/{n}.osdi" for n in run.OSDI],
+             "set num_threads=1", "set numdgt=12", "set measureprec=12",
+             *[f"let const.rec{i} = 0" for i in range(len(run.RECOVERY))],
+             "alter vl = 0"]
+    for i, (name, rate) in enumerate(COLD_RAMPS, 1):
+        marks = run.cold_wave(vc, rate).marks
+        start, stop = marks["ramp"][1], marks["resume"][0]
+        bounds = f"FROM={run._f(start)} TO={run._f(stop)}"
+        lines += [f"alter vc{i} = 1", *run.transient(run._f(FINE_S), stop),
+                  f"meas tran m_{name}_max MAX v(rst_n) {bounds}",
+                  f"meas tran m_{name}_vmin MIN v(vdd) {bounds}",
+                  f"meas tran m_{name}_vmax MAX v(vdd) {bounds}",
+                  *run.max_step(f"m_{name}_step", start, stop), f"alter vc{i} = 0"]
+    lines += ["alter vd = 1", *run.transient(run._f(run.DIP_MAX_STEP_S), w.t),
               f"wrdata {out} " + " ".join(vectors), ".endc", ".end", ""]
     return "\n".join(lines)
 
@@ -134,16 +117,40 @@ def probe(corner: str, temp: int, vc: float, netlist: str, directory: Path) -> t
     result = subprocess.run(["ngspice", "-b", str(path)], capture_output=True, text=True, timeout=1800)
     if result.returncode or not out.is_file():
         raise RuntimeError(result.stdout[-2000:] + result.stderr[-2000:])
-    cold = {m.group(1): float(m.group(2)) for m in re.finditer(r"m_(cold\d+)_max\s*=\s*([-+0-9.eE]+)", result.stdout)}
-    return read_wrdata(out.read_text()), cold
+    return read_wrdata(out.read_text()), cold_peaks(result.stdout)
+
+
+def cold_peaks(stdout: str) -> dict[str, float]:
+    """Accept a peak only from a resolved plateau at the intended supply."""
+    measurements = read_measurements(stdout)
+    peaks = {}
+    for name, _ in COLD_RAMPS:
+        prefix = f"m_{name}_"
+        try:
+            low, high, step, peak = (measurements[prefix + key] for key in ("vmin", "vmax", "step", "max"))
+        except KeyError as missing:
+            raise ValueError(f"{name} missing measurement {missing}") from missing
+        if not run.VALID_V - 1e-9 <= low <= high <= run.VALID_V + 1e-9:
+            raise ValueError(f"{name} VDD ranged from {low} to {high} V during the pause")
+        if not 0 < step <= FINE_S + 1e-16:
+            raise ValueError(f"{name} pause has a largest sample interval of {step} s")
+        peaks[name] = peak
+    return peaks
+
+
+def half_rail_crossing(times: list[float], signal: list[float], rail: list[float],
+                       direction: str) -> float | None:
+    """First crossing of signal minus half its instantaneous rail, in µs from the fall."""
+    margin = [v - supply / 2 for v, supply in zip(signal, rail)]
+    events = crossings(times, margin, 0.0, direction)
+    return events[0] * 1e6 if events else None
 
 
 def summary(v: dict, vc: float, cold: dict) -> list[str]:
     """Extremes and crossings per event, in µs from the start of the fall."""
     w, windows = wave(vc)
     out = ["cold start, highest pin in the 0.4 V pause: "
-           + ", ".join(f"{round(1.2 / r * 1e6)} µs ramp {cold[f'cold{round(1.2 / r * 1e6)}'] * 1e3:.2f} mV"
-                       for r in COLD_S)]
+           + ", ".join(f"{name.removeprefix('cold')} µs ramp {cold[name] * 1e3:.2f} mV" for name, _ in COLD_RAMPS)]
     for name in ("dip", "fault", "step"):
         a, b = w.marks[f"fall_{name}"][0], windows[name][1]
         idx = [i for i, t in enumerate(v["time"]) if a <= t <= b]
@@ -153,22 +160,12 @@ def summary(v: dict, vc: float, cold: dict) -> list[str]:
         cmp_, cmp_b = [v["cmp"][i] for i in idx], [v["cmp_b"][i] for i in idx]
         k = min(range(len(flt)), key=lambda j: flt[j])
         low = next((j for j, x in enumerate(pin) if x <= run.VALID_LOW_V), None)
-        half = [x / 2 for x in vdd]
-
-        def cross(seq, ref, falling: bool):
-            """First interpolated crossing of `ref` (a level or a per-sample vector), in µs from the fall."""
-            level = [ref] * len(seq) if isinstance(ref, (int, float)) else ref
-            for j in range(len(seq) - 1):
-                above, nxt = seq[j] > level[j], seq[j + 1] > level[j + 1]
-                if above != nxt and (not nxt) == falling:
-                    dt = v["time"][idx[j + 1]] - v["time"][idx[j]]
-                    return (v["time"][idx[j]] - t0 + (seq[j] - level[j]) / (seq[j] - seq[j + 1]) * dt) * 1e6
-            return None
+        times = [v["time"][i] - t0 for i in idx]
         out.append(f"{name}: flt min {min(flt):.3f} V at {(v['time'][idx[k]] - t0) * 1e6:.3f} µs; "
                    f"pin min {min(pin):.3f} V / max {max(pin):.3f} V; "
-                   f"cmp falls below half rail at {fmt(cross(cmp_, half, True))} µs, "
-                   f"rises at {fmt(cross(cmp_, half, False))} µs; "
-                   f"cmp_b rises at {fmt(cross(cmp_b, half, False))} µs; "
+                   f"cmp falls below half rail at {fmt(half_rail_crossing(times, cmp_, vdd, 'fall'))} µs, "
+                   f"rises at {fmt(half_rail_crossing(times, cmp_, vdd, 'rise'))} µs; "
+                   f"cmp_b rises at {fmt(half_rail_crossing(times, cmp_b, vdd, 'rise'))} µs; "
                    f"pin <= 0.20 V at {fmt(None if low is None else (v['time'][idx[low]] - t0) * 1e6)} µs")
     return out
 

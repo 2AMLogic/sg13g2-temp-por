@@ -6,9 +6,9 @@ the `CSN`/`CSP` comparator from #82 with the split-capacitor filter and wider
 inverter of #83, and the switched coupling capacitor of #83's second
 increment. The [single-corner probe](../sim/reset-path/dip_probe.py) holds
 the 1 µs dip at eighteen fast resistor-and-capacitor points where the earlier
-export asserted, asserts the 0.60 V fault 0.3 to 0.45 µs sooner at the seven
-points of the cold-start record, and meets the step deadline at TT. The full
-grid is in the campaign record below. No spec row is claimed.
+export asserted, asserts the 0.60 V fault 0.20 to 0.45 µs sooner at the seven
+points of the cold-start record, and meets the step deadline at TT. The
+campaign record below covers 68 of 99 full units. No spec row is claimed.
 
 Schematic: `por_reset.sch`; netlist: `por_reset.spice` (regenerate or check
 from `design/`):
@@ -358,24 +358,31 @@ used other circuits.
 ### Switched coupling capacitor (#83, second increment)
 
 `python3 sim/reset-path/dip_probe.py CORNER TEMP VDD OUT [--netlist FILE]`
-traces the supply, the comparator's nodes, the filter node and the loaded pin
-of one point through both cold pauses, the 1 µs dip, the 3 µs fault and the
-step to 0.4 V (a local single-corner probe, 2 s per point; the campaign
-record below scores the same events with `run.py`). Every figure in this
-section comes from it, on ngspice 47 and IHP-Open-PDK 0.3.0. The export
-SHA-256 is `975cc744d65ccdb9f72d39c63d6ada9a883ea4e7b8856830beade6223413780b`.
+measures the highest loaded pin voltage on each cold pause and traces the
+supply, comparator, filter node and pin through the released-state dip, fault
+and step. The local comparison uses ngspice 47 and IHP-Open-PDK 0.3.0. Its
+event times are relative to the start of the falling supply edge. The fleet
+record uses overdrive entry for the assertion deadline. The earlier circuit
+is `sim/reset-path/candidates/export.spice` (`4f040017…`). The revised
+`design/por_reset.spice` has SHA-256
+`975cc744d65ccdb9f72d39c63d6ada9a883ea4e7b8856830beade6223413780b`.
 
 **Why no single pole can be sized.** At `bcs`, −40 °C, 1.08 V the earlier
-export (`4f040017`) discharges `flt` for 1.17 µs: `cmp` falls 0.15 µs after
-the fall starts and rises at 1.32 µs, 0.07 µs after the recovery edge ends.
-The node falls 0.996 → 0.907 V (0.2 µs) → 0.554 V (0.7 µs) → 0.337 V (1.25 µs,
-the end of the edge) → 0.316 V, a 1.0 µs discharge time constant. The output
+export (`4f040017`) discharges `flt` for 1.166 µs. Its comparator crosses
+half the instantaneous rail at 0.153 µs on the way down and at 1.319 µs on
+the way up, 0.069 µs after the recovery edge ends. The revised comparator
+crosses at 0.152 and 1.319 µs.
+In the earlier circuit `flt` falls from 0.996 V to 0.909 V at 0.2 µs,
+0.556 V at 0.7 µs and 0.337 V at the end of the recovery edge (1.25 µs).
+Its minimum is 0.316 V, consistent with a 1.0 µs discharge time constant. The output
 inverter decides at a level that follows its supply: a DC sweep of `IBN`/`IBP`
 (20 µm / 12 µm at 0.5 µm) puts it at 0.14 to 0.21 V on a 0.6 V rail and at
 0.32 to 0.43 V on a 1.08 to 1.2 V rail, at every corner, and nearly the same
 for a 10 µm / 24 µm pair. The node ends the dip above the 0.6 V threshold and
-below the 1.08 V one, so the inverter flips as the rail recovers: the pin is
-low 0.2 µs after the edge and releases at 1.45 µs. The dip and the fault
+below the 1.08 V one, so the inverter flips as the rail recovers. The loaded
+pin falls through 0.20 V at 1.237 µs and regains half-rail at 1.416 µs.
+Its minimum margin above half-rail is −0.540 V on the earlier export and
++0.294 V on the revised export. The dip and the fault
 share the same discharge, so a longer time constant buys the dip margin with
 the fault's deadline: the dip needs the node above 0.35 V at 1.13 µs at the
 fast resistor and capacitor corners, which takes a 1.3 µs discharge time
@@ -431,8 +438,28 @@ recovering edge carries it above the 0.32 to 0.41 V full-rail threshold before
 the inverter can flip. The 0.60 V fault asserts in 1.54 to 1.87 µs at the
 fast corners and in 2.26 to 2.52 µs at the slow ones (`wcs`, −40 °C, 1.08,
 1.20 and 1.32 V), against a 3.05 µs deadline; `res_wcs`, 27 °C, 1.32 V takes
-2.55 µs. The highest loaded pin in either cold pause is unchanged, 0.3 to
-1.5 mV.
+2.55 µs.
+
+**Cold pauses.** Each entry is the maximum loaded `RST_N` across the entire
+100 µs plateau, from first reaching 0.400 V to the start of the resumed
+ramp. The ramp labels are the times for a 0–1.2 V rise at the selected
+rate. In all 28 pauses the measured VDD minimum and maximum were both
+0.400 V, and the largest sample interval was 5.00 ns to the reported precision.
+
+| Point | 100 µs ramp, earlier → revised (mV) | 10 µs ramp, earlier → revised (mV) |
+|---|---:|---:|
+| `tt`, 27 °C, 1.20 V | 0.47 → 0.47 | 0.47 → 0.47 |
+| `bcs`, −40 °C, 1.08 V | 0.36 → 0.36 | 0.36 → 0.36 |
+| `res_wcs`, 27 °C, 1.20 V | 0.47 → 0.47 | 0.47 → 0.47 |
+| `wcs`, −40 °C, 1.20 V | 3.31 → 3.32 | 135.98 → 108.03 |
+| `ss`, −40 °C, 1.20 V | 3.32 → 3.32 | 138.03 → 112.08 |
+| `tt`, −40 °C, 1.20 V | 0.86 → 0.86 | 0.88 → 0.88 |
+| `res_wcs`, −40 °C, 1.20 V | 0.86 → 0.86 | 0.88 → 0.88 |
+
+Both exports hold below the proposed 200 mV limit at these seven points.
+The highest revised pin voltage is 112.08 mV on the fast ramp at cold `ss`,
+87.92 mV below the limit. The independent fleet run measured 111.16 mV at
+the same point with its 50 ns ramp step and a maximum 3.25 ns pause step.
 
 **Trade-offs.** The step to 0.4 V meets its deadline at `tt`, 27 °C (2.97 µs)
 and at `bcs`, and still misses at `tt` and `res_wcs`, −40 °C, and at
@@ -444,32 +471,69 @@ this revision does not touch that path. After a fast return the node, now
 fast return comes earlier than the earlier export's 0.59 to 0.72 µs; row 4d's
 1 µs minimum stays outside, further so. The campaign record scores it.
 
-**The grid** ([`2026-12-28-switched-coupling`](../sim/reset-path/records/2026-12-28-switched-coupling.md),
-a partial campaign: 68 of the 99 `full` units and all 33 `nocap` controls;
-the 31 missing units are listed there and stay outstanding). Rows 4a and 4b
-pass at every measured unit: the loaded pin stays at the dip's rail at all 68,
-with a smallest margin above half-rail of 0.285 V (`ss`, −40 °C, 1.32 V) and
-0.287 to 0.294 V at the eleven `bcs` and `res_bcs` units that finished; the
-0.60 V fault asserts at most 2.47 µs from overdrive entry (`res_wcs`, 27 °C,
-1.32 V; 0.53 µs inside the deadline) and the trip − 50 mV fault at most
-2.08 µs, with no falling decision at three hot fast units. Both cold pauses
-hold at all 68. The rising trips, the 100 µs and 10 µs paused startups and
-the paired hysteresis are within at every unit, so the revision left the
-comparator's trips where #82 put them. The step to 0.4 V meets its deadline
-in 29 units and misses in 39: 1.08 V is the lowest tested supply that
-supports valid low in time at `bcs`, `res_bcs`, `ff`, `sf` and `ss` at 27 and
-125 °C, `fs` at 27 and 125 °C, `hbt_wcs`, `tt` at 27 and 125 °C and
-`hbt_bcs`; `res_wcs` at every temperature, `tt` and `sf` at −40 °C, and `fs`
-and `ss` at −40 °C (29 to 30 µs) establish no floor among the tested
-supplies. Every `nocap` control starts released (0.60 V above half-rail) and
-asserts on the dip (−0.60 V), so the control still discriminates with the
-switch. The fast returns release early in all 68 units (row 4d's 1 µs
-minimum, outside), as do the 10 µs paused startups; the 12 V/s recovery from
-0.4 V is within in 59 and inconclusive in 9.
+**Fleet results.** The [switched-coupling record](../sim/reset-path/records/2026-12-28-switched-coupling.md)
+covers 68 of 99 `full` units and all 33 `nocap` controls. The record lists
+the 31 outstanding units.
 
-**Headroom for mismatch** (corners only; no mismatch is sampled): timing,
-0.53 µs on the 0.60 V fault and 0.93 µs on the trip − 50 mV fault; pin
-voltage, 0.285 V above half-rail through the dip.
+- **4a.** All 68 loaded pins stayed above half-rail through the dip and
+  recovery. The smallest margin was 0.285 V at `ss`, −40 °C, 1.32 V.
+  Margins at the eleven completed `bcs` and `res_bcs` points ranged from
+  0.287 to 0.294 V. All 33 `nocap` controls started about 0.60 V above
+  half-rail and falsely asserted on the dip (minimum margin −0.60 V).
+- **4b.** All 68 faults to 0.60 V met the 3 µs deadline from overdrive entry
+  and held low until recovery. The latest assertion was 2.473 µs. For the
+  trip − 50 mV fault, 65 met the same requirements, with a latest assertion
+  of 2.075 µs. The three units below had a falling comparator decision and
+  asserted the pin. Their measured bottoms were slightly above the required
+  overdrive level, so the scorer could not establish a start time. All three
+  are unscored.
+
+| Unit | Falling trip (V) | Measured fault bottom (V) | Bottom above trip − 50 mV (nV) |
+|---|---:|---:|---:|
+| `full_bcs_m40_108` | 0.9010779856675 | 0.851078 | 14.33 |
+| `full_fs_m40_108` | 0.9021769992423 | 0.852177 | 0.76 |
+| `full_res_bcs_m40_120` | 0.9009259773925 | 0.850926 | 22.61 |
+
+**4c.** Both cold pauses held at all 68 points. For the step, the pin started
+released at the initial rail and the supply fell to 0.400 V for 100 µs.
+The table gives the time in µs from overdrive entry to `RST_N ≤ 0.20 V`.
+Within each cell the initial rails are **1.08 / 1.20 / 1.32 V**, in that
+order. **Bold** marks the 29 points that asserted within 3 µs and held valid
+low until the recovery edge. The other 39 measured points missed the deadline.
+A dash marks a missing run.
+
+| Corner | −40 °C | 27 °C | 125 °C |
+|---|---|---|---|
+| `tt` | 3.392 / 3.540 / 3.682 | **2.800** / **2.916** / 3.026 | **2.888** / 3.004 / 3.108 |
+| `ss` | 29.936 / 30.284 / 30.568 | 3.950 / 4.156 / 4.352 | **2.957** / 3.081 / 3.193 |
+| `ff` | **2.647** / **2.754** / **2.855** | **2.617** / **2.726** / **2.826** | **2.904** / 3.017 / 3.116 |
+| `sf` | 3.412 / 3.603 / 3.786 | **2.649** / **2.778** / **2.901** | **2.685** / **2.804** / **2.911** |
+| `fs` | 28.783 / 29.112 / 29.382 | 3.086 / 3.198 / 3.303 | 3.138 / 3.251 / 3.353 |
+| `res_bcs` | **2.962** / 3.090 / 3.212 | **2.367** / **2.463** / **2.554** | **2.405** / **2.501** / **2.586** |
+| `res_wcs` | 3.861 / 4.030 / 4.193 | 3.273 / 3.412 / 3.542 | — / — / — |
+| `hbt_bcs` | — / — / — | — / — / — | — / — / — |
+| `hbt_wcs` | — / — / — | **2.800** / **2.916** / 3.026 | **2.888** / 3.004 / 3.108 |
+| `bcs` | **2.231** / **2.318** / — | — / — / — | — / — / — |
+| `wcs` | — / — / — | — / — / — | — / — / — |
+
+At the 29 passing points, 0.400 V is the lowest bottom tested. At every
+point that missed, the separate 3 µs fault to 0.600 V reached valid low by
+its deadline and held low until its recovery edge. The floor for the full 100 µs step hold at those 39
+points is unestablished. For example, all three `ss`, 27 °C steps missed,
+including 3.950 µs from the 1.08 V initial rail. No full `hbt_bcs` run
+completed.
+
+**Trips and release.** Rising trips on the ramp and both paused startups, and
+paired hysteresis, were within the proposed limits at all 68 points. Fast
+returns and the 10 µs paused startups released before the row 4d minimum
+of 1 µs at all 68. The 12 V/s recovery from 0.4 V was within at 59 points
+and inconclusive at nine.
+
+**Headroom for mismatch.** Across the scored corners, the smallest assertion
+margins were 0.527 µs at 0.60 V and 0.925 µs at trip − 50 mV, both at
+`res_wcs`, 27 °C, 1.32 V. The smallest dip margin was 0.285 V above
+half-rail. These are corner measurements with mismatch unsampled.
+
 **Area, same basis** (resistor bodies `l × w`, MIM plates `w × l`, MOS gates
 `w × l`, no spacing, contacts or dummies; pre-layout estimates). Earlier
 export: `RF` 1,044 µm², `CF` 2,916 µm², `CF2` 36 µm², inverter 16 µm²:
