@@ -150,9 +150,11 @@ def classify_dips(t, vdd, vc: float, vfall: float, lim: PorLimits) -> list[_Dip]
         # whatever it does afterwards: judged on the samples up to the deadline
         # and the interpolated rail at it, never on a later sample.
         due = None if t_od is None else t_od + lim.assert_deadline_s
+        # No sample need lie before the deadline: one long interval can hold
+        # both the overdrive entry and the deadline.
         if due is not None and min(
-                *vdd[i:bisect_right(t, due)], interp_at(t, vdd, due)
-        ) >= lim.valid_from_vdd_v - _EPS_V:
+                min(vdd[i:bisect_right(t, due)], default=math.inf),
+                interp_at(t, vdd, due)) >= lim.valid_from_vdd_v - _EPS_V:
             kind = "fault"
         elif vmin < lim.valid_from_vdd_v - _EPS_V:
             kind = "restart"

@@ -321,6 +321,23 @@ class CheckTests(unittest.TestCase):
         self.assertIn("missed_assertion", late.codes)
         self.assertEqual(classify(False).measurements["dips"][0]["kind"], "restart")
 
+    def test_overdrive_entry_and_deadline_inside_one_sample_interval(self):
+        # No sample lies between the dip start and the deadline: the trace is
+        # too coarse to grade, which is a verdict and never an exception.
+        for t_us, low, kind in (((0, 10, 20, 25, 40), 0.0, "restart"),
+                                ((0, 10, 20, 220, 230), 0.45, "fault")):
+            with self.subTest(kind=kind):
+                t = [x * 1e-6 for x in t_us]
+                vdd = [0.0, 1.2, 1.2, low, low]
+                rst = [0.0, 1.2, 1.2, 1.2, 1.2]
+                grades = por_checks.check_supply(t, vdd, rst, vc=1.2, vrise=VRISE,
+                                                 vfall=VFALL, lim=LIM)
+                dip = grades[2].measurements["dips"][0]
+                self.assertEqual(dip["kind"], kind)
+                self.assertLess(dip["overdrive_entry_s"] + LIM.assert_deadline_s, t[3])
+                for g in grades:
+                    self.assertIn("sample_gap_too_large", g.codes)
+
 
 class BiasTests(unittest.TestCase):
     T = [i * 1e-6 for i in range(3001)]
