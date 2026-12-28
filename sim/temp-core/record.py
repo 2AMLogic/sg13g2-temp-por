@@ -98,6 +98,33 @@ def collect(out_dir: Path, campaign: list[run.Unit] | None = None) -> tuple[dict
     return values, streams
 
 
+def needed_controls(values: dict) -> list[tuple[run.Unit, int]]:
+    """(nominal-clock unit, solver attempt) pairs a sweep needs so that every
+    frequency shift compares two runs on one solver setting."""
+    nominal = {u.temp: (u, v) for u, v in values.items() if u.chop_s == run.CHOP_S}
+    need = []
+    for u, v in values.items():
+        ref, ref_v = nominal.get(u.temp, (None, {}))
+        if ("attempt" in v and "attempt" in ref_v and v["attempt"] != ref_v["attempt"]
+                and (ref, v["attempt"]) not in need):
+            need.append((ref, v["attempt"]))
+    return need
+
+
+def collect_controls(out_dir: Path, values: dict) -> tuple[dict, dict]:
+    """({(temp, attempt): values}, {stream name: raw stdout}) of the matched
+    nominal-clock controls under ``out_dir``/control<attempt>."""
+    controls, streams = {}, {}
+    for u, attempt in needed_controls(values):
+        text = find_stdout(out_dir / f"control{attempt}", u).decode("utf-8", errors="replace")
+        if not text:
+            continue
+        streams[f"control{attempt}/{u.uid}"] = text
+        if completed(text, u):
+            controls[u.temp, attempt] = parse(text)
+    return controls, streams
+
+
 def fmt(value, scale: float = 1.0, digits: int = 3) -> str:
     return "n/a" if value is None else f"{value * scale:.{digits}f}"
 
@@ -464,12 +491,37 @@ def sweep_markdown(out_dir: Path, values: dict, record_id: str) -> str:
         "| CTAT shift half / twice (mV) |",
         "|---|---|---|---|---|---|"]
 
-    def shift(items, scale=1.0):
-        """Each non-nominal entry less the nominal one, in the sweep's order."""
-        return "/".join(fmt(diff(x, items[k]), scale, 2)
-                        for i, x in enumerate(items) if i != k)
-
     borrowed = set()
+    controls, _ = collect_controls(out_dir, values)
+    attempts = {(u.chop_s, u.temp): v.get("attempt") for u, v in values.items()}
+    notes = []
+
+    def shifts(pt, e, ct, t):
+        """The E and CTAT shift cells. A frequency whose unit ran on another
+        solver setting than the nominal-clock one is compared with the matched
+        control, or not at all."""
+        cells_e, cells_ct = [], []
+        for i, c in enumerate(chops):
+            if i == k:
+                continue
+            own, ref = attempts.get((c, t)), attempts.get((run.CHOP_S, t))
+            ref_e, ref_ct, mark = e[k], ct[k], ""
+            if own is not None and ref is not None and own != ref:
+                control = controls.get((t, own), {})
+                ref_e = error_k(control.get("ptat"), trim, t)
+                ref_ct = control.get("ctat")
+                mark = "†" * (len(notes) + 1)
+                result = ("has no result, so no shift is stated" if ref_e is None else
+                          f"gives PTAT `{control['ptat']:.6f} V` and CTAT "
+                          f"`{fmt(ref_ct, 1, 6)} V`")
+                notes.append(f"{mark} {t} C, {names[c]}: the {hz[c]:.0f} kHz unit ran on "
+                             f"`{run.SOLVERS[own]}`, the nominal column on "
+                             f"`{run.SOLVERS[ref]}`. Both shifts are taken against a "
+                             f"matched control, the {hz[run.CHOP_S]:.0f} kHz unit rerun "
+                             f"on `{run.SOLVERS[own]}`, which {result}.")
+            cells_e.append(fmt(diff(e[i], ref_e), 1, 2) + mark)
+            cells_ct.append(fmt(diff(ct[i], ref_ct), 1e3, 2) + mark)
+        return "/".join(cells_e), "/".join(cells_ct)
 
     def column(c, t, name):
         """One cell; the nominal column may borrow the baseline's value."""
@@ -488,8 +540,11 @@ def sweep_markdown(out_dir: Path, values: dict, record_id: str) -> str:
         pt = [column(c, t, "ptat") for c in chops]
         ct = [column(c, t, "ctat") for c in chops]
         e = [error_k(x, trim, t) for x in pt]
+        e_shift, ct_shift = shifts(pt, e, ct, t)
         out.append(f"| {t} | {cells(pt, t, 'ptat', 4)} | {cells(e, t, 'ptat', 2)} "
-                   f"| {shift(e)} | {cells(ct, t, 'ctat', 4)} | {shift(ct, 1e3)} |")
+                   f"| {e_shift} | {cells(ct, t, 'ctat', 4)} | {ct_shift} |")
+    for note_line in notes:
+        out += ["", note_line]
     if borrowed:
         out += ["", f"`*` nominal-clock value from `{BASELINE.name}`, the rerun having none."]
     if base:
@@ -553,4 +608,5 @@ def write_record(out_dir: Path, record_id: str) -> None:
 
 def write_sweep_record(out_dir: Path, record_id: str) -> None:
     values, streams = collect(out_dir, run.sweep_units())
+    streams.update(collect_controls(out_dir, values)[1])
     append(out_dir, record_id, sweep_markdown(out_dir, values, record_id), streams)
