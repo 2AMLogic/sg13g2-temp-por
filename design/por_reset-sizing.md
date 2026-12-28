@@ -1,8 +1,13 @@
-# `por_reset` — first-cut reset path (issue #25)
+# `por_reset` — reset path (issues #25, #82 and #83)
 
 Divider, comparator with hysteresis, deglitch filter and push-pull `RST_N`
-driver on `sg13_lv` devices, for the 1.2 V core rail. **First cut**: nothing
-here is optimised, mismatch-checked or laid out, and no spec row is claimed.
+driver on `sg13_lv` devices, for the 1.2 V core rail. The schematic combines
+the `CSN`/`CSP` comparator from #82 with the split-capacitor filter and wider
+inverter from #83. The [cold-start comparison](../sim/reset-path/records/2026-12-28-cold-start.md)
+measures this export at seven points. It holds reset on both paused ramps and
+asserts on every 0.60 V fault there. Six steps to 0.4 V miss the deadline.
+The wider PVT characterization is pending. No spec row is claimed.
+
 Schematic: `por_reset.sch`; netlist: `por_reset.spice` (regenerate or check
 from `design/`):
 
@@ -38,10 +43,13 @@ quoted below is a hand estimate at `tt`, 27 °C, 1.2 V unless a record is cited.
   gates) then gives `cmp` (high = released). Until issue #82 the first stage
   was an inverter with a 1 µm NMOS and a 9 µm PMOS; the narrower differential
   pair lowers its common source voltage for a given tail current.
-- **Deglitch.** `RF` (330 kΩ) from `cmp` to `flt`, `CF` (MIM 58 µm square,
-  5.06 pF) to `vss`, `RPD` (3.3 MΩ) to `vss`. `flt` above the inverter
-  `IBN`/`IBP` threshold is released; `rst_i` (high = asserted) drives the
-  output inverter `ON`/`OP` (100 µm / 0.15 µm NMOS, 20 µm / 0.5 µm PMOS).
+- **Deglitch (first cut).** `RF` (330 kΩ) from `cmp` to `flt`, `CF` (MIM
+  58 µm square, 5.06 pF) to `vss`, `RPD` (3.3 MΩ) to `vss`. `flt` above the
+  inverter `IBN`/`IBP` (1 µm / 0.5 µm NMOS, 3 µm / 0.5 µm PMOS) threshold is
+  released; `rst_i` (high = asserted) drives the output inverter `ON`/`OP`
+  (100 µm / 0.15 µm NMOS, 20 µm / 0.5 µm PMOS). **Revised in #83**: `RF`
+  270 kΩ, `CF` 4.37 pF to `vss`, `CF2` 0.054 pF to `vdd`,
+  `IBN`/`IBP` 20 µm / 12 µm at 0.5 µm. See *Cold-start revision*.
 - **Low-voltage assertion path.** A low comparator output discharges `flt`
   through `RF`. If the comparator stops driving, `RPD` discharges `flt`
   with a longer time constant. Reaching valid low during a step depends
@@ -74,7 +82,7 @@ corner. The switch is sized 20 µm / 0.15 µm to keep its estimated on-resistanc
 (about 0.5 kΩ) small compared with RB2 (360 kΩ); its subthreshold current at
 125 °C in the fast corners shunts `RB2` and lowers the released ratio.
 
-## Filter timing
+## Filter timing (first cut)
 
 `flt` charges through `RF` (τ = 1.67 µs) to 0.909 · `VDD` and discharges
 through `RF ∥ RPD` (τ = 1.52 µs); the inverter threshold is near `VDD / 2`,
@@ -104,6 +112,244 @@ use up. A second cut should either shorten the raw pulse (decide the dip on
 the reference side rather than the divider) or time the assertion on a second,
 faster path for deep faults.
 
+## Timing budget and the filter choice (#83)
+
+`python3 sim/reset-path/budget.py` reads every `full` unit's latest verified
+first-cut measurements and prints the budget below (`--corner-summary` for the table
+here, the default for all 99 points, reproduced in the appendix). Three
+measured quantities bound the filter at each point:
+
+- **The comparator pulse to outlast.** The comparator output is low for the
+  whole dip, and the loaded pin follows it within 0.26 to 0.39 µs of overdrive
+  entry at 0.60 V when `CF` is removed (the `nocap` control at the same corner
+  and temperature). With the capacitor present, the filter node's minimum in
+  the 1 µs dip, read back through the unit's own discharge time constant
+  `τ↓ = (RF ∥ RPD) · CF` scaled by the corner's resistor and capacitor skews
+  (0.81 at `bcs`, 1.21 at `wcs`), is the rectangular comparator pulse that
+  leaves it there: 0.97 to 1.10 µs over the grid, against the 1.05 µs the
+  divider spends below the reference during the dip.
+- **The latest allowable filter delay.** 3 µs minus that comparator and loaded
+  output time: 2.61 to 2.74 µs at 0.60 V. On the step to 0.4 V the same
+  control takes 0.34 to 1.72 µs (1.66 to 1.72 µs at `ss` and `wcs`, −40 °C),
+  leaving 1.28 to 2.66 µs.
+- **What a single RC can do with the delay.** The first cut's output responds
+  at 0.545 V at the recovered 1.20 V rail (the records: `full_tt_27_120` held
+  at a 0.545 V minimum, `full_ss_27_120` asserted at 0.5447 V) and at about
+  0.24 V at a 0.60 V rail (a TT probe: the loaded pin reaches 0.20 V there).
+  A single pole with typical-R·C time constant τ rejects the dip when
+  τ · skew · ln(0.909 · VDD / 0.545 V) exceeds the pulse and asserts in time
+  when τ · skew · ln(0.909 · VDD / 0.24 V) stays within the allowance.
+
+| Corner | Points | Comparator pulse to outlast (µs) | Comparator and loaded output at 0.60 V without CF (µs) | Latest allowable filter delay at 0.60 V (µs) | Narrowest window (µs) | Typical-RC τ to reject, at least (µs) | Typical-RC τ to assert, at most (µs) | Comparator and loaded output at 0.4 V without CF (µs) | Latest allowable filter delay at 0.4 V (µs) |
+|---|---:|---|---|---|---:|---:|---:|---|---|
+| `tt` | 9 | 0.99 to 1.09 | 0.29 to 0.31 | 2.69 to 2.71 | 1.60 | 1.86 | 1.67 | 0.40 to 0.75 | 2.25 to 2.60 |
+| `ss` | 9 | 1.01 to 1.09 | 0.29 to 0.36 | 2.64 to 2.71 | 1.55 | 1.85 | 1.64 | 0.47 to 1.66 | 1.34 to 2.53 |
+| `ff` | 9 | 0.98 to 1.08 | 0.28 to 0.29 | 2.71 to 2.72 | 1.64 | 1.84 | 1.69 | 0.42 to 0.52 | 2.48 to 2.58 |
+| `sf` | 9 | 1.00 to 1.09 | 0.27 to 0.30 | 2.70 to 2.73 | 1.61 | 1.86 | 1.68 | 0.38 to 0.69 | 2.31 to 2.62 |
+| `fs` | 9 | 0.98 to 1.09 | 0.29 to 0.33 | 2.67 to 2.71 | 1.59 | 1.86 | 1.66 | 0.41 to 0.91 | 2.09 to 2.59 |
+| `res_bcs` | 9 | 0.98 to 1.08 | 0.27 to 0.29 | 2.71 to 2.73 | 1.63 | 2.26 | 2.08 | 0.37 to 0.70 | 2.30 to 2.63 |
+| `res_wcs` | 9 | 1.00 to 1.10 | 0.31 to 0.34 | 2.66 to 2.69 | 1.56 | 1.55 | 1.37 | 0.43 to 0.80 | 2.20 to 2.57 |
+| `hbt_bcs` | 9 | 0.99 to 1.09 | 0.29 to 0.31 | 2.69 to 2.71 | 1.60 | 1.86 | 1.67 | 0.40 to 0.75 | 2.25 to 2.60 |
+| `hbt_wcs` | 9 | 0.99 to 1.09 | 0.29 to 0.31 | 2.69 to 2.71 | 1.60 | 1.86 | 1.67 | 0.40 to 0.75 | 2.25 to 2.60 |
+| `bcs` | 9 | 0.97 to 1.07 | 0.26 to 0.28 | 2.72 to 2.74 | 1.67 | 2.24 | 2.08 | 0.34 to 0.48 | 2.52 to 2.66 |
+| `wcs` | 9 | 1.02 to 1.10 | 0.31 to 0.39 | 2.61 to 2.69 | 1.51 | 1.55 | 1.34 | 0.50 to 1.72 | 1.28 to 2.50 |
+
+In this model every point but one has an open window of at least 1.51 µs
+between the pulse it must outlast and the delay it may add, and the windows do
+not overlap once the R·C spread is applied: rejecting the dip at `bcs` and
+`res_bcs`, −40 °C and 1.08 V needs a typical time constant of at least 2.27 µs,
+while asserting the 0.60 V fault in time at `wcs`, −40 °C, allows at most
+1.34 µs. **These limits and the empty windows are model estimates, not bounds.**
+The model applies one recovery response level (0.545 V) and one fault response
+level (0.24 V) at every supply, temperature and MOS corner. Checked against the
+first cut's own nominal τ↓ (1.51 µs), its rejection bound disagrees with the
+recorded 4a verdict at 20 of the 99 points: in the appendix
+`full_sf_125_132` needs only 1.27 µs by the model yet asserts (−659 mV), while
+`full_fs_m40_108` needs 1.86 µs and holds (+291 mV). The estimate is that no
+single-RC sizing satisfies rows 4a and 4b over this grid; it has not been shown.
+What the first cut's records do show is that its own τ↓ sits inside its modelled
+window at 28 of the 99 points, and 4a is within at 56, 4b at 0.60 V at 76 and 4c
+at 5. `full_wcs_m40_108` has an empty modelled window on its
+own. The three `ff`, 125 °C points are insufficient: without a falling
+decision they have no overdrive entry for the control. The 0.4 V step is
+bound before the filter at the cold slow corners, where the comparator and
+loaded output alone take 1.66 to 1.72 µs of the 3 µs.
+
+**Candidates** (`sim/reset-path/compare.py`, candidates under
+`sim/reset-path/candidates/`, record
+[`2026-12-28-filter-candidates`](../sim/reset-path/records/2026-12-28-filter-candidates.md)).
+Each uses the first-cut comparator and changes only the filter and the output
+inverter it drives. The points are TT and the four that bind the first cut:
+`bcs`, −40 °C, 1.08 V (the
+lowest held-node minimum of the grid, 0.410 V), `res_wcs`, 27 °C, 1.20 V (the
+0.60 V fault never reaches 0.20 V at typical MOS and the longest R·C),
+`wcs`, −40 °C, 1.20 V (the slowest 0.60 V fault and 0.4 V step) and `ss`,
+−40 °C, 1.20 V (the 0.4 V step takes 9.6 µs at typical R·C).
+
+- **First cut** (330 kΩ, 5.06 pF to `vss`, inverter 1 µm / 3 µm).
+- **Two-pole RC** (two unbuffered sections of 270 kΩ and 2.52 pF, inverter
+  10 µm / 30 µm at 0.15 µm), the conventional higher-order filter.
+- **Split capacitor** (`RF` 270 kΩ, 3.04 pF to `vss` and 2.06 pF to `vdd`,
+  inverter unchanged): the capacitor to `vdd` carries two fifths of a supply
+  step into the node, so the node starts a dip or a step from nearer the
+  level the output responds at.
+- **Split capacitor, wide inverter** (the same filter, `IBN`/`IBP` 4 µm /
+  12 µm at 0.5 µm): the inverter's drive at a low rail, not its threshold,
+  sets how far the node must fall before `RST_N` moves.
+- **Split capacitor, short-channel inverter** (10 µm / 30 µm at 0.15 µm).
+
+**Measured margins at the five points** (from the candidates record; the
+chosen candidate's five points there and its `full` units in the campaign
+record below ran the same netlist):
+
+| Point | Candidate | Node minimum in the dip (V) | 4a | 0.60 V fault, from overdrive entry (µs) | 4b | trip − 50 mV fault (µs) | 4b | Step to 0.4 V (µs) | 4c |
+|---|---|---:|---|---:|---|---:|---|---:|---|
+| `tt`, 27 °C, 1.20 V | first cut | 0.545 | within | 2.65 | within | 1.91 | within | 4.31 | outside |
+| | two-pole | 0.604 | within | never | outside | 2.43 | within | 5.93 | outside |
+| | split | 0.427 | within | 1.97 | within | 1.47 | within | 3.30 | outside |
+| | split, short-channel | 0.430 | within | 2.31 | within | 1.62 | within | 4.32 | outside |
+| | **split, wide** | 0.429 | within, +0.29 V | 1.91 | within | 1.48 | within | 2.96 | within |
+| `bcs`, −40 °C, 1.08 V | first cut | 0.410 | outside | 2.01 | within | 1.38 | within | 3.50 | outside |
+| | two-pole | 0.469 | within | 2.73 | within | 1.80 | within | 5.33 | outside |
+| | split | 0.332 | **outside** | 1.52 | within | 1.09 | within | 2.70 | within |
+| | split, short-channel | 0.334 | within, +14 mV | 1.86 | within | 1.21 | within | 3.97 | outside |
+| | **split, wide** | 0.334 | **outside** | 1.46 | within | 1.10 | within | 2.40 | within |
+| `res_wcs`, 27 °C, 1.20 V | first cut | 0.611 | within | never | outside | 2.29 | within | 5.05 | outside |
+| | two-pole | 0.664 | within | never | outside | 2.91 | within | 6.88 | outside |
+| | split | 0.482 | within | 2.33 | within | 1.76 | within | 3.85 | outside |
+| | split, short-channel | 0.484 | within | 2.72 | within | 1.94 | within | 4.98 | outside |
+| | **split, wide** | 0.484 | within, +0.29 V | 2.26 | within | 1.77 | within | 3.47 | outside |
+| `wcs`, −40 °C, 1.20 V | first cut | 0.608 | within | never | outside | 2.22 | within | 10.84 | outside |
+| | two-pole | 0.662 | within | never | outside | never | outside | 70.91 | outside |
+| | split | 0.481 | within | 2.88 | within | 1.72 | within | 8.95 | outside |
+| | split, short-channel | 0.483 | within | never | outside | 2.19 | within | 68.17 | outside |
+| | **split, wide** | 0.483 | within, +0.29 V | 2.62 | within | 1.69 | within | 7.60 | outside |
+| `ss`, −40 °C, 1.20 V | first cut | 0.542 | outside | never | outside | 1.87 | within | 9.61 | outside |
+| | two-pole | 0.602 | within | never | outside | never | unscored | 69.32 | outside |
+| | split | 0.426 | within | 2.45 | within | 1.45 | within | 7.99 | outside |
+| | split, short-channel | n/a | no run | n/a | n/a | n/a | n/a | n/a | n/a |
+| | **split, wide** | 0.428 | within, +0.29 V | 2.22 | within | 1.42 | within | 6.76 | outside |
+
+- **Two-pole RC.** It rejects the dip everywhere (node minimum 0.469 to
+  0.664 V) by slowing everything: the 0.60 V fault never reaches 0.20 V at
+  four of the five points, the trip − 50 mV fault takes 2.43 to 2.91 µs, the
+  step 5.3 to 70.9 µs, and the cold 10 µs ramp leaves the pin at 0.39 V at
+  `ss` and `wcs`. A second pole adds delay without adding discrimination, as
+  the budget predicts: every order of linear filter reaches its response level
+  at the width of the pulse it just fails to reject.
+- **Split capacitor, original inverter.** The node now starts the 0.60 V
+  fault at 0.85 V instead of 1.09 V and the 0.60 V fault asserts within
+  3 µs at all five points (1.52 to 2.88 µs), the trip − 50 mV fault in 1.09 to
+  1.76 µs, where the first cut never asserts at three points. It rejects the
+  dip at four points but **not at `bcs`, −40 °C, 1.08 V**, where the node
+  falls to 0.332 V: the 1 µm / 3 µm inverter responds at a higher level in
+  the fast corner, and its narrow devices carry a higher threshold.
+- **Split capacitor, short-channel inverter.** Its lower threshold rescues
+  `bcs` by 14 mV of pin margin, but it is the weaker inverter at a low rail:
+  the 0.60 V fault never asserts at `wcs`, the step takes 68 µs there, and the
+  cold 10 µs ramp leaves the pin at 0.23 to 0.39 V at four points. The
+  `ss` point lacks a verified run.
+- **Split capacitor, wide inverter.** Chosen. The 4 µm / 12 µm inverter keeps
+  the original ratio and lowers the narrow-width threshold of the 1 µm / 3 µm
+  pair; its fourfold drive at a low rail moves the level at which the loaded
+  pin responds from about 0.13 V to 0.15 V at 0.4 V and from 0.24 V to 0.27 V
+  at 0.60 V, which brings the TT and `bcs` steps under the deadline (2.96 and
+  2.40 µs against 4.31 and 3.50) and every 0.60 V fault within it (1.46 to
+  2.62 µs). It rejects the dip at four of the five points with the full
+  +0.29 V pin margin, and **fails at `bcs`, −40 °C, 1.08 V**:
+  there the node falls to 0.334 V
+  in the dip, and on the 100 ns recovery edge the rail rises faster than the
+  0.19 V the capacitor couples into the node, so the inverter's threshold at
+  the recovering rail overtakes it and the pin asserts for about 100 ns before
+  the node recharges. The [generated tally](../sim/reset-path/records/2026-12-28-filter-candidates.md#tally-across-rows-4a4c)
+  counts 24 of 30 checks within for the wide inverter, 23 for the split
+  capacitor alone, 18 for the first cut, 15 for the two-pole filter, and 14
+  for the short-channel inverter.
+
+**Choice with the first-cut comparator.** The split capacitor with the wide
+output inverter matches the split capacitor's five 0.60 V fault passes and is the only candidate to meet
+the step deadline at two points. It keeps the released level (0.92 · `VDD`),
+the trips (the comparator and divider
+are untouched) and the released current (within 0.01 µA of the first cut at
+every point). It does not close the issue's title at the limiting point: 4a
+is still outside at `bcs`, −40 °C, 1.08 V, for the recovery-edge reason above,
+which the first cut also loses there (node 0.410 V). Two further consequences
+are recorded with it. The release after a fast return comes 0.62 to 0.76 µs
+after the edge against 0.95 to 1.16 µs for the first cut, because the
+capacitor to `vdd` also couples the rising edge, so row 4d's 1 µs minimum is
+outside after the fast returns where the first cut was marginal; and the step
+to 0.4 V at `res_wcs`, `ss` and `wcs` stays outside the deadline (3.47 to
+7.60 µs, against 5.05 to 10.84), which the budget places mostly on the
+comparator and loaded output before the filter (1.7 µs at the cold slow
+corners). Both the recovery-edge race and the fast-return release point at the
+same next step: hysteresis in the output stage, so that it releases only once
+the node has recharged well past the level it asserts at. That was not
+designed or verified here.
+
+**The combined circuit at the same five points.** The figures above, and the
+choice between filters, were measured with the first-cut comparator. The
+original combined candidate has the `CSN`/`CSP` comparator of #82, and on the same bench it does
+not keep them
+([`2026-12-28-combined-filter`](../sim/reset-path/records/2026-12-28-combined-filter.md);
+`split-wide` is the chosen filter with the first-cut comparator). Rows 4a to 4c
+and the cold starts are within in 22 of 30 checks, against 24.
+
+| Point | Step to 0.4 V from overdrive entry (µs): first-cut comparator → combined | Loaded pin maximum after 3 µs (V) | 4c step | Cold 100 µs ramp max pin (V) | 0.60 V fault (µs) |
+|---|---|---|---|---|---|
+| `tt`, 27 °C, 1.20 V | 2.96 → 3.07 | 0.085 → 0.334 | within → **outside** | 0.001 → 0.001 | 1.91 → 1.93 |
+| `bcs`, −40 °C, 1.08 V | 2.40 → 2.49 | 0.000 → 0.000 | within → within | 0.000 → 0.000 | 1.46 → 1.47 |
+| `res_wcs`, 27 °C, 1.20 V | 3.47 → 3.58 | 0.400 → 0.400 | outside → outside | 0.001 → 0.001 | 2.26 → 2.29 |
+| `wcs`, −40 °C, 1.20 V | 7.60 → **43.85** | 0.401 → 0.400 | outside → outside | 0.003 → **0.222** | 2.62 → 2.65 |
+| `ss`, −40 °C, 1.20 V | 6.76 → **36.93** | 0.401 → 0.400 | outside → outside | 0.003 → 0.127 | 2.22 → 2.26 |
+
+4a is unchanged (outside at `bcs` only), and every 3 µs fault to 0.60 V and to
+trip − 50 mV still asserts in time, so the split capacitor still does what it
+was chosen for on those faults. The step to 0.4 V does not carry over: the
+combined circuit meets its deadline only at `bcs`, is just outside at TT, and
+takes tens of microseconds at `wcs` and `ss`, −40 °C, where it also leaves the
+pin at 0.22 V on the cold 100 µs ramp at `wcs`, above the 0.20 V limit. The
+filter candidates were not re-compared with this comparator. The cold slow
+corners are now a comparator-and-filter problem to solve together with the
+output-stage hysteresis in #83, and the rest of the grid is unmeasured on the
+combined circuit.
+
+### Cold-start revision
+
+The [paired comparison](../sim/reset-path/records/2026-12-28-cold-start.md)
+runs the earlier combined candidate (`combined`) and the schematic netlist
+(`export`) on the same host with ngspice 47 and IHP-Open-PDK 0.3.0. Both
+use #82. Each runs the five points above and two more at −40 °C, 1.20 V.
+The startup check measures the highest loaded `RST_N` during the entire
+100 µs pause at 0.4 V. The proposed limit is 200 mV.
+
+| Corner at −40 °C, 1.20 V | 10 µs ramp, original → export (mV) | 100 µs ramp, original → export (mV) |
+|---|---:|---:|
+| `tt` | 294.7 → 0.88 | 0.86 → 0.86 |
+| `res_wcs` | 297.5 → 0.88 | 0.86 → 0.86 |
+| `wcs` | 379.5 → 135.0 | 222.4 → 3.31 |
+| `ss` | 377.7 → 137.1 | 127.4 → 3.32 |
+
+On a rising supply, `CF2` charges `flt` even while the comparator requests
+reset. The new plates reduce the share coupled from `vdd` from 40.3 % to
+1.22 % by area. Ignoring parasitics and discharge through `RF`, that reduces
+the contribution from a 0.4 V edge from 161 to 4.9 mV. The 54 µm square
+`CF` keeps most of the charge storage on the ground side. With less coupling
+on a falling edge as well, a short dip can still move the inverter through
+its threshold on recovery. Increasing `IBN` from 4 to 20 µm lowers the switching
+level so that the filter can ride through the dip. The 270 kΩ resistor and
+4.43 pF nominal total give about 1.20 µs before loading.
+
+The export passes 35 of 42 checks across 4a–4c, up from 30. All 14 cold
+holds pass. Both 3 µs faults assert at every point. The 0.60 V fault takes
+1.69–2.77 µs from overdrive entry, leaving 0.23 µs at `wcs`. At `res_wcs`,
+27 °C, it takes 2.70 µs. The 1 µs dip still fails at `bcs`, −40 °C, 1.08 V.
+
+On the step to 0.4 V at TT, the delay moves from 3.07 to 3.47 µs. Only `bcs` meets the 3 µs deadline. The cold
+`wcs` and `ss` delays are still 41.87 and 35.20 µs. After fast returns the
+pin leaves valid low in 0.59–0.72 µs, early at all seven points. The
+comparison omits the slow-return search. The earlier full-deck slices below
+used other circuits.
+
 ## Output at 0.4 V
 
 `ON` is 100 µm / 0.15 µm (W / L = 667) so that it can hold `RST_N` low at
@@ -127,6 +373,17 @@ Released, `OP` charges 10 pF in well under a microsecond and `RST_N` sits at
 `VDD` with no pull-up; the benches report that level (`m_npu`) beside the
 loaded one.
 
+**The step from release (#83).** The step spends its time in the filter, not
+the driver: at TT the first cut's node starts at 1.09 V, above the new rail,
+and the loaded pin reaches 0.20 V only once it has fallen to 0.13 V, 4.3 µs
+after the fall. In `ss` and `wcs` at −40 °C the second buffer inverter cannot
+pull `cmp` low against `RF` at a 0.4 V rail and the node discharges through
+`RPD` alone; the step takes 9.6 to 11.2 µs there. The comparator and the
+loaded driver without any filter capacitor take 0.34 to 1.72 µs on the same
+step (the `nocap` control), so no filter can meet the deadline at the cold
+slow corners; the record below reports the lowest supply at which the revised
+path does.
+
 ## Supply current
 
 About 6.35 µA released at 1.2 V at `tt` 27 °C, measured in the first
@@ -139,8 +396,11 @@ the resistor area).
 ## Area (not laid out)
 
 Resistor bodies about 10,200 µm² (divider 4.5 mm of 1 µm `rppd`, `RPD` 6.4 mm
-and `RBIAS` 1.3 mm of 0.5 µm), the MIM 3,400 µm², MOS about 1,500 µm²: near 15,000 µm² before
-spacing, about 38 % of the proposed 0.04 mm² for the whole macro.
+and `RBIAS` 1.3 mm of 0.5 µm), the MIM 2,952 µm², MOS about 1,500 µm²: near 15,000 µm² before
+spacing, about 38 % of the proposed 0.04 mm² for the whole macro. The #83
+revision compares the old and new filter on the same basis (resistor bodies
+`l × w`, MIM plates `w × l`, no spacing, contacts or dummies) under *What the
+split-capacitor record shows*.
 
 ## Known limits of this cut
 
@@ -238,9 +498,10 @@ at `vsense`, more than the 67 mV the switch adds, so the loop had no bistable
 region: a DC sweep of the first cut rises and falls at the same voltage in
 `ff` (0.894 V), `fs` (0.842 V) and `bcs` (0.904 V) at 125 °C, and on the 12 V/s
 ramp the comparator re-crossed while the switch node settled, which is the
-recorded chatter. To reproduce either column, `python3
-sim/reset-path/comparator_probe.py CORNER TEMP 0.9` at this revision, and at
-`a72ccdf` for the first cut.
+recorded chatter. The #82 probe is `python3
+sim/reset-path/comparator_probe.py CORNER TEMP 0.9`. To reproduce the
+comparator-only circuit, use revision `6d3e6c1`; the first-cut netlist is at
+`a72ccdf`.
 
 **The change.** The first inverter `IANA`/`IAPA` became the second stage
 `CSN`/`CSP`. `CSP` (10 µm / 1 µm) copies `P1`, so it sources exactly the
@@ -262,7 +523,7 @@ transitions each. A 3 µs fault from 1.20 V reaches 0.20 V 2.56 µs after
 overdrive entry at the 0.60 V bottom and 1.97 µs at trip − 50 mV at `tt` 27 °C.
 
 **The fleet record** ([record](../sim/reset-path/records/2026-12-28-comparator-second-stage.md),
-decks of this netlist). All 33 `full` points at 1.20 V are within row 2 and
+decks with the #82 comparator and first-cut filter). All 33 `full` points at 1.20 V are within row 2 and
 row 3 with one release and one assertion each: the rising bracket is 0.98828
 to 0.99102 V at every corner and temperature (row 2: 0.92 to 1.06 V), the
 paired hysteresis 62.3 to 88.8 mV (row 3: 50 to 150 mV), and `m_cmp_edges` and
@@ -668,3 +929,194 @@ changed nothing because nothing asked for an assertion. The trips were not
 measured (the bisection sits in the refused `full` group). That run predates the
 inverter pin and switched-divider corrections. Its measurements apply only to
 the netlist hash in the dated record.
+
+## What the split-capacitor record shows (2026-12-28)
+
+[`sim/reset-path/records/2026-12-28-split-capacitor-filter.md`](../sim/reset-path/records/2026-12-28-split-capacitor-filter.md)
+is a **partial record** of the revised filter with the first-cut comparator:
+one fleet slice with `full_bcs_125_132`, the six `res_wcs` units at −40 and
+27 °C, and `full_res_wcs_125_108`, plus
+eight `nocap` controls (`wcs`, `ss` and `res_bcs` at every temperature,
+`wcs_125`, `tt_m40`), on the full decks. The fleet refused the other slices
+(`batch_no_capacity`, `batch_concurrency_cap`) for the whole session; the
+record lists the units still unmeasured on that circuit.
+
+| Proposed target (8 units) | Within | Outside | Unscored |
+|---|---:|---:|---:|
+| 4a, high through the 1 µs dip and 10 µs recovery | 8 | 0 | 0 |
+| 4b, 3 µs fault at 0.60 V | 8 | 0 | 0 |
+| 4b, 3 µs fault at falling trip − 50 mV | 7 | 0 | 1 |
+| 4c, step to 0.4 V | 2 | 6 | 0 |
+| 4c, cold 100 µs ramp | 8 | 0 | 0 |
+| 4c, cold 10 µs ramp | 5 | 3 | 0 |
+| Released high without pull-up | 8 | 0 | 0 |
+| 4d, return from 0.60 V or from trip − 50 mV | 0 | 8 | 0 |
+| 4d, 12 V/s recovery from 0.4 V | 7 | 1 | 0 |
+
+- **4a.** The loaded pin never moves: its minimum margin above half-rail
+  through the dip and the 10 µs recovery is +0.286 V (`bcs`, 125 °C,
+  1.32 V) to +0.292 V. The filter node's minimum runs 0.414 V (`bcs`,
+  125 °C, 1.32 V) to 0.523 V (`res_wcs`, 27 °C, 1.32 V). The limiting
+  point of the grid is not in this slice: `bcs`, −40 °C, 1.08 V asserts
+  (candidates record, node 0.334 V) for the recovery-edge reason given above.
+- **4b.** The 0.60 V fault reaches 0.20 V 1.66 to 2.45 µs after overdrive
+  entry and stays low to the recovery in all eight units, where the first cut
+  never reached it at seven of the nine `res_wcs` units. The trip − 50 mV
+  fault takes 1.35 to 1.88 µs; `full_res_wcs_27_120` is unscored there because
+  its fault bottom sits just above the recomputed overdrive threshold, as
+  `full_tt_125_120` did in the first cut.
+- **4c.** The step asserts in 2.18 µs at `bcs`, 125 °C, 1.32 V and 2.97 µs at
+  `res_wcs`, 125 °C, 1.08 V (within), and in 3.32 to 4.54 µs at `res_wcs`,
+  −40 and 27 °C (outside; the first cut took 4.08 to 6.66 µs there), with the
+  pin at the 0.4 V rail at the deadline. The cold 100 µs ramp holds in all
+  eight (at most 0.86 mV); the cold 10 µs ramp reaches 0.280 V at `res_wcs`,
+  −40 °C, as it does in the first cut at `ss` and `wcs`, −40 °C: the
+  comparator releases for a moment on that ramp before the filter matters.
+  Without the pull-up all eight release and recover. **Step deadline:** all
+  eight steps bottom at 0.4 V, and the 1.08, 1.20 and 1.32 V of the unit names
+  are the supplies before the step. The deadline is met in the two 125 °C units
+  (from 1.08 V at `res_wcs` and from 1.32 V at `bcs`) and missed in the six
+  −40 and 27 °C units. At the corners that miss, this test establishes no other
+  valid-low floor.
+- **4d.** After the fast returns the pin leaves valid low 0.42 to 0.85 µs
+  after the edge, outside the 1 µs minimum in all eight (the first cut:
+  0.98 to 1.16 µs at `res_wcs`). The 12 V/s recovery from 0.4 V is within in
+  seven (2.0 to 3.1 µs after the crossing); at `bcs`, 125 °C it reaches
+  half-rail at 0.917 V, below the row 2 floor, as in the first cut.
+- **Trips and current** are the first cut's: rising 0.945 to 0.985 V and
+  paired hysteresis 54 to 100 mV at `res_wcs` (within rows 2 and 3), and the
+  same lost hysteresis at `bcs`, 125 °C (1.94 mV). Released current 5.10 to
+  6.47 µA at `res_wcs` and 13.16 µA at `bcs`, 125 °C, against 5.85 to 6.46
+  and 13.08 µA for the first cut.
+- **`nocap` control.** With both capacitors removed the pin starts released
+  and asserts on the 1 µs dip at all eight points (margin −0.60 V), so the
+  control still discriminates with the split capacitor.
+
+**Headroom for mismatch** (a corner result over the measured points; no
+mismatch is sampled). Timing: the smallest 4b margin on the 0.60 V fault is
+0.55 µs (`res_wcs`, −40 °C, 1.32 V, 2.45 µs) and on the trip − 50 mV fault
+1.12 µs; the smallest 4c step margin is 0.03 µs (`res_wcs`, 125 °C, 1.08 V).
+Pin voltage: the smallest 4a margin is 0.286 V. From the step deadline to the
+end of the 0.4 V hold, against the 200 mV limit, the two passing units reach at
+most 99.80 mV (`full_res_wcs_125_108`, 100 mV of headroom) and 0.19 mV
+(`full_bcs_125_132`); the six that miss reach up to 400.37 mV and have none. The
+grid's limiting point for 4a, `bcs`, −40 °C, 1.08 V, is outside and carries no
+headroom.
+
+**Area, same basis as above** (resistor bodies `l × w`, MIM plates `w × l`,
+MOS gates `w × l`, no spacing, contacts or dummies; pre-layout estimates).
+`RF`, the MIM plates and the output-inverter gates of the first cut: `RF`
+1,276.6 µm², `CF` 3,364 µm², inverter 2 µm², 4,642.6 µm². Revised: `RF`
+1,044 µm², `CF` 2,025 µm², `CF2` 1,369 µm², inverter 8 µm², 4,446.0 µm², 4.23 %
+less. Including `RPD` (3,211.05 µm², common to both): 7,853.65 to 7,657.05 µm²,
+2.50 % less.
+
+The cold-start export uses 1,044 µm² for `RF`, 2,916 µm² for `CF`, 36 µm²
+for `CF2` and 16 µm² for the inverter. That totals 4,012 µm² (13.58 % below
+the first cut), or 7,223.05 µm² with `RPD` (8.03 % below the first cut).
+
+## Appendix: timing budget of the first cut at every point (#83)
+
+`python3 sim/reset-path/budget.py` at `a72ccdf`'s records. Times in µs from the start of the fall unless stated; the comparator and loaded output times are measured at 1.20 V by the `nocap` control and read from overdrive entry. *Window* is whether the model puts a typical-R·C time constant between *τ to reject* and *τ to assert* at that point. Its response levels are fixed across the grid, so these three columns are estimates (see *Timing budget and the filter choice*).
+
+| Unit | R·C skew | τ↓ (µs) | Comparator pulse to outlast (µs) | 0.60 V: comparator and loaded output without CF (µs) | 0.60 V: latest allowable filter delay (µs) | 0.60 V: window (µs) | τ typical to reject at least (µs) | τ typical to assert at most (µs) | Filter node minimum in the dip (V) | Min pin − VDD/2 (V) | 4a | 0.60 V fault: assertion from overdrive entry (µs) | 4b | trip − 50 mV fault: assertion (µs) | 4b | 0.4 V: comparator and loaded output without CF (µs) | 0.4 V: latest allowable filter delay (µs) | 0.4 V step: assertion (µs) | 4c | Window |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|---:|---|---:|---|---:|---:|---:|---|---|
+| `full_tt_m40_108` | 1.00 | 1.51 | 1.09 | 0.31 | 2.69 | 1.60 | 1.86 | 1.91 | 0.477 | -0.540 | outside | 2.65 | within | 1.66 | within | 0.75 | 2.25 | 5.35 | outside | open |
+| `full_tt_m40_120` | 1.00 | 1.51 | 1.06 | 0.31 | 2.69 | 1.62 | 1.53 | 1.78 | 0.540 | -0.390 | outside | 2.82 | within | 1.84 | within | 0.75 | 2.25 | 5.55 | outside | open |
+| `full_tt_m40_132` | 1.00 | 1.51 | 1.05 | 0.31 | 2.69 | 1.64 | 1.33 | 1.67 | 0.599 | 0.289 | within | 2.97 | within | 1.99 | within | 0.75 | 2.25 | 5.74 | outside | open |
+| `full_tt_27_108` | 1.00 | 1.51 | 1.08 | 0.29 | 2.71 | 1.64 | 1.83 | 1.92 | 0.483 | -0.459 | outside | 2.49 | within | 1.73 | within | 0.53 | 2.47 | 4.14 | outside | open |
+| `full_tt_27_120` | 1.00 | 1.51 | 1.05 | 0.29 | 2.71 | 1.66 | 1.51 | 1.79 | 0.545 | 0.290 | within | 2.65 | within | 1.91 | within | 0.53 | 2.47 | 4.31 | outside | open |
+| `full_tt_27_132` | 1.00 | 1.51 | 1.04 | 0.29 | 2.71 | 1.67 | 1.32 | 1.68 | 0.604 | 0.288 | within | 2.80 | within | 2.07 | within | 0.53 | 2.47 | 4.47 | outside | open |
+| `full_tt_125_108` | 1.00 | 1.51 | 1.02 | 0.30 | 2.70 | 1.68 | 1.74 | 1.92 | 0.499 | 0.098 | within | 2.44 | within | 1.80 | within | 0.40 | 2.60 | 3.45 | outside | open |
+| `full_tt_125_120` | 1.00 | 1.51 | 1.00 | 0.30 | 2.70 | 1.70 | 1.45 | 1.78 | 0.562 | 0.286 | within | 2.60 | within | n/a | unscored | 0.40 | 2.60 | 3.62 | outside | open |
+| `full_tt_125_132` | 1.00 | 1.51 | 0.99 | 0.30 | 2.70 | 1.71 | 1.26 | 1.68 | 0.623 | 0.287 | within | 2.76 | within | 2.13 | within | 0.40 | 2.60 | 3.77 | outside | open |
+| `full_ss_m40_108` | 1.00 | 1.51 | 1.09 | 0.36 | 2.64 | 1.55 | 1.85 | 1.87 | 0.478 | -0.540 | outside | 3.03 | outside | 1.69 | within | 1.66 | 1.34 | 9.23 | outside | open |
+| `full_ss_m40_120` | 1.00 | 1.51 | 1.06 | 0.36 | 2.64 | 1.58 | 1.52 | 1.74 | 0.542 | -0.593 | outside | n/a | outside | 1.87 | within | 1.66 | 1.34 | 9.61 | outside | open |
+| `full_ss_m40_132` | 1.00 | 1.51 | 1.04 | 0.36 | 2.64 | 1.60 | 1.32 | 1.64 | 0.602 | 0.102 | within | n/a | outside | 2.02 | within | 1.66 | 1.34 | 9.94 | outside | open |
+| `full_ss_27_108` | 1.00 | 1.51 | 1.08 | 0.32 | 2.68 | 1.59 | 1.84 | 1.90 | 0.481 | -0.539 | outside | 2.69 | within | 1.70 | within | 0.77 | 2.23 | 5.37 | outside | open |
+| `full_ss_27_120` | 1.00 | 1.51 | 1.05 | 0.32 | 2.68 | 1.62 | 1.51 | 1.77 | 0.545 | -0.039 | outside | 2.86 | within | 1.88 | within | 0.77 | 2.23 | 5.61 | outside | open |
+| `full_ss_27_132` | 1.00 | 1.51 | 1.04 | 0.32 | 2.68 | 1.64 | 1.31 | 1.66 | 0.605 | 0.285 | within | 3.01 | unscored | 2.04 | within | 0.77 | 2.23 | 5.84 | outside | open |
+| `full_ss_125_108` | 1.00 | 1.51 | 1.04 | 0.29 | 2.71 | 1.67 | 1.77 | 1.92 | 0.493 | -0.391 | outside | 2.48 | within | 1.77 | within | 0.47 | 2.53 | 3.74 | outside | open |
+| `full_ss_125_120` | 1.00 | 1.51 | 1.02 | 0.29 | 2.71 | 1.69 | 1.47 | 1.79 | 0.556 | 0.065 | within | 2.64 | within | 1.95 | within | 0.47 | 2.53 | 3.92 | outside | open |
+| `full_ss_125_132` | 1.00 | 1.51 | 1.01 | 0.29 | 2.71 | 1.70 | 1.28 | 1.68 | 0.616 | 0.285 | within | 2.80 | within | 2.11 | within | 0.47 | 2.53 | 4.09 | outside | open |
+| `full_ff_m40_108` | 1.00 | 1.51 | 1.08 | 0.28 | 2.72 | 1.64 | 1.84 | 1.93 | 0.480 | -0.534 | outside | 2.42 | within | 1.69 | within | 0.52 | 2.48 | 4.17 | outside | open |
+| `full_ff_m40_120` | 1.00 | 1.51 | 1.06 | 0.28 | 2.72 | 1.66 | 1.53 | 1.80 | 0.541 | 0.293 | within | 2.58 | within | 1.86 | within | 0.52 | 2.48 | 4.33 | outside | open |
+| `full_ff_m40_132` | 1.00 | 1.51 | 1.05 | 0.28 | 2.72 | 1.67 | 1.33 | 1.69 | 0.600 | 0.291 | within | 2.73 | within | 2.02 | within | 0.52 | 2.48 | 4.48 | outside | open |
+| `full_ff_27_108` | 1.00 | 1.51 | 1.05 | 0.29 | 2.71 | 1.66 | 1.79 | 1.93 | 0.489 | 0.294 | within | 2.40 | within | 1.82 | within | 0.42 | 2.58 | 3.56 | outside | open |
+| `full_ff_27_120` | 1.00 | 1.51 | 1.03 | 0.29 | 2.71 | 1.68 | 1.49 | 1.79 | 0.551 | 0.292 | within | 2.56 | within | 1.99 | within | 0.42 | 2.58 | 3.73 | outside | open |
+| `full_ff_27_132` | 1.00 | 1.51 | 1.02 | 0.29 | 2.71 | 1.69 | 1.29 | 1.69 | 0.611 | 0.290 | within | 2.71 | within | 2.14 | within | 0.42 | 2.58 | 3.88 | outside | open |
+| `full_ff_125_108` | 1.00 | 1.51 | 1.01 | n/a | n/a | n/a | 1.71 | n/a | 0.505 | -0.004 | outside | n/a | unscored | n/a | unscored | n/a | n/a | n/a | unscored | insufficient |
+| `full_ff_125_120` | 1.00 | 1.51 | 0.99 | n/a | n/a | n/a | 1.43 | n/a | 0.567 | 0.071 | within | n/a | unscored | n/a | unscored | n/a | n/a | n/a | unscored | insufficient |
+| `full_ff_125_132` | 1.00 | 1.51 | 0.98 | n/a | n/a | n/a | 1.24 | n/a | 0.628 | 0.054 | within | n/a | unscored | n/a | unscored | n/a | n/a | n/a | unscored | insufficient |
+| `full_sf_m40_108` | 1.00 | 1.51 | 1.09 | 0.30 | 2.70 | 1.61 | 1.86 | 1.92 | 0.477 | -0.540 | outside | 2.50 | within | 1.55 | within | 0.69 | 2.31 | 5.32 | outside | open |
+| `full_sf_m40_120` | 1.00 | 1.51 | 1.06 | 0.30 | 2.70 | 1.64 | 1.53 | 1.78 | 0.541 | -0.600 | outside | 2.67 | within | 1.72 | within | 0.69 | 2.31 | 5.58 | outside | open |
+| `full_sf_m40_132` | 1.00 | 1.51 | 1.05 | 0.30 | 2.70 | 1.65 | 1.33 | 1.68 | 0.600 | -0.660 | outside | 2.81 | within | 1.88 | within | 0.69 | 2.31 | 5.83 | outside | open |
+| `full_sf_27_108` | 1.00 | 1.51 | 1.08 | 0.28 | 2.72 | 1.64 | 1.83 | 1.93 | 0.481 | -0.540 | outside | 2.33 | within | 1.58 | within | 0.50 | 2.50 | 3.93 | outside | open |
+| `full_sf_27_120` | 1.00 | 1.51 | 1.05 | 0.28 | 2.72 | 1.67 | 1.52 | 1.80 | 0.544 | -0.600 | outside | 2.50 | within | 1.76 | within | 0.50 | 2.50 | 4.11 | outside | open |
+| `full_sf_27_132` | 1.00 | 1.51 | 1.04 | 0.28 | 2.72 | 1.68 | 1.32 | 1.69 | 0.604 | -0.660 | outside | 2.65 | within | 1.91 | within | 0.50 | 2.50 | 4.29 | outside | open |
+| `full_sf_125_108` | 1.00 | 1.51 | 1.04 | 0.27 | 2.73 | 1.69 | 1.77 | 1.94 | 0.494 | -0.540 | outside | 2.27 | within | 1.61 | within | 0.38 | 2.62 | 3.23 | outside | open |
+| `full_sf_125_120` | 1.00 | 1.51 | 1.02 | 0.27 | 2.73 | 1.71 | 1.46 | 1.80 | 0.557 | -0.600 | outside | 2.44 | within | 1.79 | within | 0.38 | 2.62 | 3.40 | outside | open |
+| `full_sf_125_132` | 1.00 | 1.51 | 1.00 | 0.27 | 2.73 | 1.73 | 1.27 | 1.70 | 0.618 | -0.659 | outside | 2.59 | within | 1.95 | within | 0.38 | 2.62 | 3.56 | outside | open |
+| `full_fs_m40_108` | 1.00 | 1.51 | 1.09 | 0.32 | 2.68 | 1.59 | 1.86 | 1.90 | 0.477 | 0.291 | within | 2.81 | within | 1.84 | within | 0.91 | 2.09 | 5.83 | outside | open |
+| `full_fs_m40_120` | 1.00 | 1.51 | 1.07 | 0.32 | 2.68 | 1.61 | 1.53 | 1.77 | 0.540 | 0.289 | within | 2.97 | within | 2.01 | within | 0.91 | 2.09 | 6.01 | outside | open |
+| `full_fs_m40_132` | 1.00 | 1.51 | 1.05 | 0.32 | 2.68 | 1.63 | 1.33 | 1.66 | 0.599 | 0.287 | within | n/a | outside | 2.17 | within | 0.91 | 2.09 | 6.17 | outside | open |
+| `full_fs_27_108` | 1.00 | 1.51 | 1.07 | 0.29 | 2.71 | 1.64 | 1.82 | 1.92 | 0.484 | 0.291 | within | 2.63 | within | 2.01 | within | 0.58 | 2.42 | 4.42 | outside | open |
+| `full_fs_27_120` | 1.00 | 1.51 | 1.05 | 0.29 | 2.71 | 1.66 | 1.51 | 1.79 | 0.546 | 0.289 | within | 2.80 | within | 2.18 | within | 0.58 | 2.42 | 4.59 | outside | open |
+| `full_fs_27_132` | 1.00 | 1.51 | 1.04 | 0.29 | 2.71 | 1.67 | 1.32 | 1.68 | 0.604 | 0.287 | within | 2.95 | within | 2.34 | within | 0.58 | 2.42 | 4.74 | outside | open |
+| `full_fs_125_108` | 1.00 | 1.51 | 1.00 | 0.33 | 2.67 | 1.66 | 1.70 | 1.89 | 0.507 | 0.288 | within | 2.61 | within | 2.10 | within | 0.41 | 2.59 | 3.68 | outside | open |
+| `full_fs_125_120` | 1.00 | 1.51 | 0.98 | 0.33 | 2.67 | 1.68 | 1.42 | 1.76 | 0.569 | 0.286 | within | 2.78 | within | 2.27 | within | 0.41 | 2.59 | 3.85 | outside | open |
+| `full_fs_125_132` | 1.00 | 1.51 | 0.98 | 0.33 | 2.67 | 1.69 | 1.24 | 1.66 | 0.630 | 0.284 | within | 2.93 | within | 2.41 | within | 0.41 | 2.59 | 4.00 | outside | open |
+| `full_res_bcs_m40_108` | 0.81 | 1.23 | 1.08 | 0.29 | 2.71 | 1.63 | 2.26 | 2.38 | 0.407 | -0.540 | outside | 2.21 | within | 1.37 | within | 0.70 | 2.30 | 4.54 | outside | open |
+| `full_res_bcs_m40_120` | 0.81 | 1.23 | 1.05 | 0.29 | 2.71 | 1.66 | 1.87 | 2.21 | 0.463 | -0.600 | outside | 2.34 | within | 1.51 | within | 0.70 | 2.30 | 4.72 | outside | open |
+| `full_res_bcs_m40_132` | 0.81 | 1.23 | 1.04 | 0.29 | 2.71 | 1.68 | 1.62 | 2.08 | 0.515 | -0.660 | outside | 2.46 | within | 1.64 | within | 0.70 | 2.30 | 4.88 | outside | open |
+| `full_res_bcs_27_108` | 0.81 | 1.23 | 1.06 | 0.27 | 2.73 | 1.67 | 2.22 | 2.40 | 0.413 | -0.540 | outside | 2.06 | within | 1.42 | within | 0.49 | 2.51 | 3.48 | outside | open |
+| `full_res_bcs_27_120` | 0.81 | 1.23 | 1.04 | 0.27 | 2.73 | 1.70 | 1.84 | 2.23 | 0.468 | -0.600 | outside | 2.20 | within | 1.57 | within | 0.49 | 2.51 | 3.63 | outside | open |
+| `full_res_bcs_27_132` | 0.81 | 1.23 | 1.03 | 0.27 | 2.73 | 1.71 | 1.60 | 2.10 | 0.520 | -0.660 | outside | 2.32 | within | 1.70 | within | 0.49 | 2.51 | 3.76 | outside | open |
+| `full_res_bcs_125_108` | 0.81 | 1.23 | 1.01 | 0.27 | 2.73 | 1.72 | 2.13 | 2.39 | 0.429 | -0.540 | outside | 2.01 | within | 1.48 | within | 0.37 | 2.63 | 2.87 | within | open |
+| `full_res_bcs_125_120` | 0.81 | 1.23 | 1.00 | 0.27 | 2.73 | 1.73 | 1.77 | 2.23 | 0.484 | -0.600 | outside | 2.15 | within | 1.62 | within | 0.37 | 2.63 | 3.01 | outside | open |
+| `full_res_bcs_125_132` | 0.81 | 1.23 | 0.98 | 0.27 | 2.73 | 1.75 | 1.54 | 2.09 | 0.538 | -0.660 | outside | 2.27 | within | 1.75 | within | 0.37 | 2.63 | 3.13 | outside | open |
+| `full_res_wcs_m40_108` | 1.21 | 1.83 | 1.10 | 0.34 | 2.66 | 1.56 | 1.55 | 1.56 | 0.537 | 0.292 | within | n/a | outside | 1.98 | within | 0.80 | 2.20 | 6.22 | outside | open |
+| `full_res_wcs_m40_120` | 1.21 | 1.83 | 1.08 | 0.34 | 2.66 | 1.59 | 1.28 | 1.45 | 0.606 | 0.290 | within | n/a | outside | 2.19 | within | 0.80 | 2.20 | 6.45 | outside | open |
+| `full_res_wcs_m40_132` | 1.21 | 1.83 | 1.06 | 0.34 | 2.66 | 1.60 | 1.11 | 1.37 | 0.672 | 0.289 | within | n/a | outside | n/a | unscored | 0.80 | 2.20 | 6.66 | outside | open |
+| `full_res_wcs_27_108` | 1.21 | 1.83 | 1.09 | 0.31 | 2.69 | 1.60 | 1.53 | 1.58 | 0.542 | 0.292 | within | 2.95 | within | 2.07 | within | 0.57 | 2.43 | 4.84 | outside | open |
+| `full_res_wcs_27_120` | 1.21 | 1.83 | 1.06 | 0.31 | 2.69 | 1.63 | 1.26 | 1.47 | 0.611 | 0.290 | within | n/a | outside | 2.29 | within | 0.57 | 2.43 | 5.05 | outside | open |
+| `full_res_wcs_27_132` | 1.21 | 1.83 | 1.05 | 0.31 | 2.69 | 1.64 | 1.10 | 1.38 | 0.677 | 0.288 | within | n/a | outside | 2.47 | within | 0.57 | 2.43 | 5.24 | outside | open |
+| `full_res_wcs_125_108` | 1.21 | 1.83 | 1.03 | 0.33 | 2.67 | 1.64 | 1.45 | 1.57 | 0.559 | 0.291 | within | 2.90 | within | 2.14 | within | 0.43 | 2.57 | 4.08 | outside | open |
+| `full_res_wcs_125_120` | 1.21 | 1.83 | 1.01 | 0.33 | 2.67 | 1.66 | 1.20 | 1.46 | 0.629 | 0.289 | within | n/a | outside | n/a | unscored | 0.43 | 2.57 | 4.28 | outside | open |
+| `full_res_wcs_125_132` | 1.21 | 1.83 | 1.00 | 0.33 | 2.67 | 1.67 | 1.05 | 1.37 | 0.696 | 0.287 | within | n/a | outside | 2.54 | within | 0.43 | 2.57 | 4.47 | outside | open |
+| `full_hbt_bcs_m40_108` | 1.00 | 1.51 | 1.09 | 0.31 | 2.69 | 1.60 | 1.86 | 1.91 | 0.477 | -0.540 | outside | 2.65 | within | 1.66 | within | 0.75 | 2.25 | 5.35 | outside | open |
+| `full_hbt_bcs_m40_120` | 1.00 | 1.51 | 1.06 | 0.31 | 2.69 | 1.62 | 1.53 | 1.78 | 0.540 | -0.390 | outside | 2.82 | within | 1.84 | within | 0.75 | 2.25 | 5.55 | outside | open |
+| `full_hbt_bcs_m40_132` | 1.00 | 1.51 | 1.05 | 0.31 | 2.69 | 1.64 | 1.33 | 1.67 | 0.599 | 0.289 | within | 2.97 | within | 1.99 | within | 0.75 | 2.25 | 5.74 | outside | open |
+| `full_hbt_bcs_27_108` | 1.00 | 1.51 | 1.08 | 0.29 | 2.71 | 1.64 | 1.83 | 1.92 | 0.483 | -0.459 | outside | 2.49 | within | 1.73 | within | 0.53 | 2.47 | 4.14 | outside | open |
+| `full_hbt_bcs_27_120` | 1.00 | 1.51 | 1.05 | 0.29 | 2.71 | 1.66 | 1.51 | 1.79 | 0.545 | 0.290 | within | 2.65 | within | 1.91 | within | 0.53 | 2.47 | 4.31 | outside | open |
+| `full_hbt_bcs_27_132` | 1.00 | 1.51 | 1.04 | 0.29 | 2.71 | 1.67 | 1.32 | 1.68 | 0.604 | 0.288 | within | 2.80 | within | 2.07 | within | 0.53 | 2.47 | 4.47 | outside | open |
+| `full_hbt_bcs_125_108` | 1.00 | 1.51 | 1.02 | 0.30 | 2.70 | 1.68 | 1.74 | 1.92 | 0.499 | 0.098 | within | 2.44 | within | 1.80 | within | 0.40 | 2.60 | 3.45 | outside | open |
+| `full_hbt_bcs_125_120` | 1.00 | 1.51 | 1.00 | 0.30 | 2.70 | 1.70 | 1.45 | 1.78 | 0.562 | 0.286 | within | 2.60 | within | n/a | unscored | 0.40 | 2.60 | 3.62 | outside | open |
+| `full_hbt_bcs_125_132` | 1.00 | 1.51 | 0.99 | 0.30 | 2.70 | 1.71 | 1.26 | 1.68 | 0.623 | 0.287 | within | 2.76 | within | 2.13 | within | 0.40 | 2.60 | 3.77 | outside | open |
+| `full_hbt_wcs_m40_108` | 1.00 | 1.51 | 1.09 | 0.31 | 2.69 | 1.60 | 1.86 | 1.91 | 0.477 | -0.540 | outside | 2.65 | within | 1.66 | within | 0.75 | 2.25 | 5.35 | outside | open |
+| `full_hbt_wcs_m40_120` | 1.00 | 1.51 | 1.06 | 0.31 | 2.69 | 1.62 | 1.53 | 1.78 | 0.540 | -0.390 | outside | 2.82 | within | 1.84 | within | 0.75 | 2.25 | 5.55 | outside | open |
+| `full_hbt_wcs_m40_132` | 1.00 | 1.51 | 1.05 | 0.31 | 2.69 | 1.64 | 1.33 | 1.67 | 0.599 | 0.289 | within | 2.97 | within | 1.99 | within | 0.75 | 2.25 | 5.74 | outside | open |
+| `full_hbt_wcs_27_108` | 1.00 | 1.51 | 1.08 | 0.29 | 2.71 | 1.64 | 1.83 | 1.92 | 0.483 | -0.459 | outside | 2.49 | within | 1.73 | within | 0.53 | 2.47 | 4.14 | outside | open |
+| `full_hbt_wcs_27_120` | 1.00 | 1.51 | 1.05 | 0.29 | 2.71 | 1.66 | 1.51 | 1.79 | 0.545 | 0.290 | within | 2.65 | within | 1.91 | within | 0.53 | 2.47 | 4.31 | outside | open |
+| `full_hbt_wcs_27_132` | 1.00 | 1.51 | 1.04 | 0.29 | 2.71 | 1.67 | 1.32 | 1.68 | 0.604 | 0.288 | within | 2.80 | within | 2.07 | within | 0.53 | 2.47 | 4.47 | outside | open |
+| `full_hbt_wcs_125_108` | 1.00 | 1.51 | 1.02 | 0.30 | 2.70 | 1.68 | 1.74 | 1.92 | 0.499 | 0.098 | within | 2.44 | within | 1.80 | within | 0.40 | 2.60 | 3.45 | outside | open |
+| `full_hbt_wcs_125_120` | 1.00 | 1.51 | 1.00 | 0.30 | 2.70 | 1.70 | 1.45 | 1.78 | 0.562 | 0.286 | within | 2.60 | within | n/a | unscored | 0.40 | 2.60 | 3.62 | outside | open |
+| `full_hbt_wcs_125_132` | 1.00 | 1.51 | 0.99 | 0.30 | 2.70 | 1.71 | 1.26 | 1.68 | 0.623 | 0.287 | within | 2.76 | within | 2.13 | within | 0.40 | 2.60 | 3.77 | outside | open |
+| `full_bcs_m40_108` | 0.81 | 1.23 | 1.07 | 0.26 | 2.74 | 1.67 | 2.24 | 2.40 | 0.410 | -0.540 | outside | 2.01 | within | 1.38 | within | 0.48 | 2.52 | 3.50 | outside | open |
+| `full_bcs_m40_120` | 0.81 | 1.23 | 1.05 | 0.26 | 2.74 | 1.70 | 1.86 | 2.24 | 0.464 | -0.600 | outside | 2.14 | within | 1.53 | within | 0.48 | 2.52 | 3.63 | outside | open |
+| `full_bcs_m40_132` | 0.81 | 1.23 | 1.04 | 0.26 | 2.74 | 1.71 | 1.62 | 2.10 | 0.515 | -0.660 | outside | 2.25 | within | 1.66 | within | 0.48 | 2.52 | 3.76 | outside | open |
+| `full_bcs_27_108` | 0.81 | 1.23 | 1.04 | 0.26 | 2.74 | 1.70 | 2.19 | 2.40 | 0.419 | -0.540 | outside | 1.98 | within | 1.49 | within | 0.39 | 2.61 | 2.98 | within | open |
+| `full_bcs_27_120` | 0.81 | 1.23 | 1.02 | 0.26 | 2.74 | 1.72 | 1.82 | 2.24 | 0.473 | -0.600 | outside | 2.11 | within | 1.63 | within | 0.39 | 2.61 | 3.11 | outside | open |
+| `full_bcs_27_132` | 0.81 | 1.23 | 1.01 | 0.26 | 2.74 | 1.73 | 1.59 | 2.10 | 0.525 | -0.660 | outside | 2.23 | within | 1.75 | within | 0.39 | 2.61 | 3.23 | outside | open |
+| `full_bcs_125_108` | 0.81 | 1.23 | 1.00 | 0.28 | 2.72 | 1.72 | 2.09 | 2.38 | 0.435 | -0.540 | outside | 1.99 | within | 1.43 | within | 0.34 | 2.66 | 2.72 | within | open |
+| `full_bcs_125_120` | 0.81 | 1.23 | 0.98 | 0.28 | 2.72 | 1.74 | 1.75 | 2.22 | 0.490 | -0.600 | outside | 2.12 | within | n/a | unscored | 0.34 | 2.66 | 2.86 | within | open |
+| `full_bcs_125_132` | 0.81 | 1.23 | 0.97 | 0.28 | 2.72 | 1.74 | 1.52 | 2.08 | 0.542 | -0.660 | outside | 2.24 | within | 1.70 | within | 0.34 | 2.66 | 2.98 | within | open |
+| `full_wcs_m40_108` | 1.21 | 1.83 | 1.10 | 0.39 | 2.61 | 1.51 | 1.55 | 1.53 | 0.538 | 0.290 | within | n/a | outside | 2.01 | within | 1.72 | 1.28 | 10.42 | outside | empty |
+| `full_wcs_m40_120` | 1.21 | 1.83 | 1.07 | 0.39 | 2.61 | 1.54 | 1.27 | 1.43 | 0.608 | 0.287 | within | n/a | outside | 2.22 | within | 1.72 | 1.28 | 10.84 | outside | open |
+| `full_wcs_m40_132` | 1.21 | 1.83 | 1.05 | 0.39 | 2.61 | 1.56 | 1.10 | 1.34 | 0.675 | 0.285 | within | n/a | outside | 2.41 | within | 1.72 | 1.28 | 11.23 | outside | open |
+| `full_wcs_27_108` | 1.21 | 1.83 | 1.09 | 0.35 | 2.65 | 1.56 | 1.54 | 1.56 | 0.540 | 0.290 | within | n/a | outside | 2.03 | within | 0.82 | 2.18 | 6.18 | outside | open |
+| `full_wcs_27_120` | 1.21 | 1.83 | 1.06 | 0.35 | 2.65 | 1.59 | 1.27 | 1.45 | 0.611 | 0.287 | within | n/a | outside | 2.24 | within | 0.82 | 2.18 | 6.46 | outside | open |
+| `full_wcs_27_132` | 1.21 | 1.83 | 1.05 | 0.35 | 2.65 | 1.60 | 1.10 | 1.36 | 0.677 | 0.285 | within | n/a | outside | n/a | unscored | 0.82 | 2.18 | 6.71 | outside | open |
+| `full_wcs_125_108` | 1.21 | 1.83 | 1.06 | 0.31 | 2.69 | 1.63 | 1.48 | 1.58 | 0.552 | 0.290 | within | 2.94 | within | 2.12 | within | 0.50 | 2.50 | 4.40 | outside | open |
+| `full_wcs_125_120` | 1.21 | 1.83 | 1.03 | 0.31 | 2.69 | 1.65 | 1.23 | 1.47 | 0.621 | 0.287 | within | n/a | outside | 2.34 | within | 0.50 | 2.50 | 4.61 | outside | open |
+| `full_wcs_125_132` | 1.21 | 1.83 | 1.02 | 0.31 | 2.69 | 1.67 | 1.07 | 1.38 | 0.688 | 0.285 | within | n/a | outside | 2.53 | within | 0.50 | 2.50 | 4.81 | outside | open |

@@ -14,7 +14,7 @@ generic sim-harness-core, extended in place for this block -- see
 | `decks/ideal_por_ptat.spice` | Ideal behavioral stand-in used by the smoke run only |
 | `por-vref-startup/` | Startup, negative-control and DC benches for `design/por_vref` (issue #24); run through `klt sim` on the batch fleet, see `run.py` |
 | `por-vref-brownout/` | Brown-out, restart and mismatch benches for `design/por_vref` (issue #86): the section 3 waveforms plus 0 V dips and partly discharged restarts on the reference alone, the `nostartup` copy, and 200 seeded `*_mismatch` draws at `tt` / `ss` / `ff`; run through `klt sim`, see `run.py` |
-| `temp-core/` | PTAT/CTAT temperature, startup and inserted-offset benches for `design/ptat_ctat_core` (issue #26); run through `klt sim`, see `run.py` |
+| `temp-core/` | PTAT/CTAT temperature, startup and inserted-offset benches for `design/ptat_ctat_core` with `design/por_vref` supplying its bias (issues #26, #85); `first-cut/` freezes the `a72ccdf` core and `breakdown.py` its 1.08 V error breakdown; run through `klt sim`, see `run.py` |
 | `clock-gen/` | `tt` feasibility bench of `design/clock_gen` (issue #97): a loaded generator on a 10 us and a 100 ms ramp, counted period by period over a 1 ms window at two steps; single decks run locally, see `run.py` |
 | `reset-path/` | Trip, dip, fault, 0.4 V and negative-control benches for `design/por_reset` (issue #25) with an ideal reference; run through `klt sim`, see `run.py` |
 | `smoke-*/` | The two smoke testbenches (slow ramp, PTAT transfer) |
@@ -39,6 +39,30 @@ can lower the time budget. Below 3420 s, batch submission refuses the job.
 The archived `klt` reports also give a conservative serial bound that adds
 all deck timeouts together.
 
+The first cut's filter budget is `python3 sim/reset-path/budget.py`
+(`--corner-summary` for one row per corner): per point, the comparator pulse
+the filter must outlast, read from the filter node's minimum in the 1 µs dip,
+the comparator and loaded output time from the `nocap` control, and the
+single-pole time constant range that would satisfy rows 4a and 4b. Deglitch
+candidates are compared with `python3 sim/reset-path/compare.py submit OUT ID`
+and `record OUT ID`. The five original candidates run at TT and the four
+limiting points. `combined` (the original #83 filter with the #82 comparator)
+and `export` (the schematic netlist in `design/por_reset.spice`) also run
+`tt` and `res_wcs` at −40 °C and 1.20 V. To repeat the
+[cold comparison](reset-path/records/2026-12-28-cold-start.md) locally with
+the pinned PDK and ngspice, use a fresh ID and a scratch output directory:
+
+```sh
+python3 sim/reset-path/compare.py submit OUT ID --only combined,export --local
+python3 sim/reset-path/compare.py record OUT ID
+```
+
+The comparison benches omit the 10 ns return. Each distinct requested unit
+and each verified point borrowed from another record contributes six checks
+to the rows 4a–4c tally. Retries count once. A missing report or a failed
+unit contributes six **No run** entries unless a verified run supplies that
+unit. The archive lists the expected IDs in `expected.json.gz`.
+
 When recording a partial reset-path campaign, pass a nonblank
 `--subset-reason` to `sim/reset-path/run.py record`. This includes a campaign
 with a fleet refusal and no completed units. Use the output directory of the
@@ -58,10 +82,11 @@ largest movements before the return. The optional `EARLIER_ID` arguments
 select the comparison records in commit order. By default, the tool compares
 against the three fleet records whose decks predate the 10 ns return.
 
-Coverage totals use the target record, the comparison records, and any
-additional earlier records named after `--prior-coverage` in commit order.
-Run this command to reproduce the first December 27 record's historical
-total of 45 units, including 23 from earlier records.
+Coverage totals automatically include existing campaign bundles with the
+same recorded DUT SHA-256. Use `--prior-coverage` to limit a replay to the
+comparison records and the named bundles. This command reproduces the first
+December 27 record's historical total of 45 units, including 23 from earlier
+records.
 
 ```sh
 python3 sim/reset-path/differences.py 2026-12-27-return-sf-res-bcs-wcs \

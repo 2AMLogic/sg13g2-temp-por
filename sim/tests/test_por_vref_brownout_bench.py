@@ -6,6 +6,7 @@ import hashlib
 import importlib.util
 import io
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -419,6 +420,26 @@ class CampaignTests(unittest.TestCase):
             checked += 1
         self.assertEqual(checked, 12)
 
+    def test_every_deck_connects_all_reference_ports(self):
+        ports = next(ln for ln in run.NETLIST.read_text().splitlines()
+                     if ln.startswith(".subckt por_vref")).split()[2:]
+        for u in run.units():
+            call = next(ln for ln in run.deck(u).splitlines() if ln.startswith("Xdut "))
+            self.assertEqual(len(call.split()[1:-1]), len(ports), u.uid)
+
+    def test_every_deck_probes_ports_as_top_level_nets(self):
+        ports = next(ln for ln in run.NETLIST.read_text().splitlines()
+                     if ln.startswith(".subckt por_vref")).split()[2:]
+        for u in run.units():
+            text = run.deck(u)
+            for port in ports:
+                self.assertNotIn(f"v(xdut.{port})", text, u.uid)
+            saved = next(ln for ln in text.splitlines() if ln.startswith("save v(vdd)"))
+            self.assertIn("v(nbias)", saved.split(), u.uid)
+            self.assertRegex(text, r"meas (tran|dc) v_nbias_end FIND v\(nbias\) ", u.uid)
+            if "meas tran vref_bottom " in text:
+                self.assertIn("meas tran v_nbias_bottom FIND v(nbias) ", text, u.uid)
+
     def test_deck_hashes_bind_to_the_generator(self):
         u = unit("full_4a-100ns_tt_27")
         netlist = run.netlist_text(run.NETLIST.read_bytes())
@@ -442,8 +463,13 @@ class LabelTests(unittest.TestCase):
         self.assertEqual(record.extrapolation({**v, "ic1_end": 1e-12}), "")
 
     def test_start_up_evidence_is_inherited_only_for_the_same_netlist(self):
+        start_up = SIM / "por-vref-startup" / "records" / "2026-12-26-pvt-spec.md"
+        recorded = re.search(r"DUT netlist: `design/por_vref\.spice`, sha256 `([0-9a-f]{64})`",
+                             start_up.read_text())[1]
+        self.assertIn("the same netlist as", record.startup_identity(recorded))
+        # The `nbias` port (issue #85) changed the export after those records.
         current = hashlib.sha256(run.NETLIST.read_bytes()).hexdigest()
-        self.assertIn("the same netlist as", record.startup_identity(current))
+        self.assertIn("**differs**", record.startup_identity(current))
         self.assertIn("do not describe this circuit", record.startup_identity("0" * 64))
 
 
@@ -489,6 +515,24 @@ class CommandTests(unittest.TestCase):
         self.assertEqual(request["decks"][0]["id"], uid)
         self.assertEqual(request["batch"]["capacity"], "on-demand")
         self.assertFalse((self.out / "retry1/full").exists())
+
+    def test_retry_refuses_an_archived_campaign_of_another_generator(self):
+        bundle = run.HERE / "records" / "2026-12-28-mismatch-tt-ss-ff-a1"
+        reports = json.loads(gzip.decompress((bundle / "reports.json.gz").read_bytes()))
+        uid = "full_slow100ms_tt_mm_m40_s001"
+        entry = next(e for j in reports if j["attempt"] == 0
+                     for e in j["report"]["units"] if e["id"] == uid)
+        self.assertEqual(entry["status"], "timeout")
+        directory = self.out / "mm-tt"
+        directory.mkdir()
+        (directory / "request.json").write_text(json.dumps({"decks": [{"id": uid}]}))
+        (directory / "report.json").write_text(json.dumps({"units": [entry]}))
+        for dry in (["--dry-run"], []):
+            with self.subTest(dry=dry), contextlib.redirect_stdout(io.StringIO()):
+                with self.assertRaisesRegex(SystemExit, "does not match this generator"):
+                    run.main(["retry", str(self.out), "--attempt", "1", *dry])
+        self.assertFalse((self.out / "retry1").exists())
+        self.launch.assert_not_called()
 
     def test_request_pins_one_simulator_thread_without_changing_decks(self):
         u = unit("full_z-1us-100ns_tt_27")

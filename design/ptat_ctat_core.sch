@@ -12,6 +12,7 @@ C {devices/ipin.sym} -300 -240 0 0 {name=pin4 lab=chop}
 C {devices/ipin.sym} -300 -200 0 0 {name=pin5 lab=p1}
 C {devices/ipin.sym} -300 -160 0 0 {name=pin6 lab=p2}
 C {devices/ipin.sym} -300 -120 0 0 {name=pin7 lab=p3}
+C {devices/ipin.sym} -300 -80 0 0 {name=pin8 lab=nbias}
 T {Core: mirrors M1-M3, DEM switches, pnpMPA pair (1x / 8x), R1, PTAT gain R2 and filter CF} 0 -480 0 0 0.4 0.4 {}
 C {sg13g2_pr/sg13_lv_pmos.sym} 0 -380 0 0 {name=M1
 model=sg13_lv_pmos
@@ -277,11 +278,11 @@ C {devices/lab_pin.sym} 820 -350 0 0 {name=l93 lab=pt}
 C {devices/lab_pin.sym} 780 -380 0 0 {name=l94 lab=vc}
 C {devices/lab_pin.sym} 820 -410 0 0 {name=l95 lab=sp}
 C {devices/lab_pin.sym} 820 -380 0 0 {name=l96 lab=vdd}
-T {Cascode bias: vc = vdd - I*RC - |Vgs(MCB)|, so every mirror drain sits at about vdd - I*RC} 0 2860 0 0 0.4 0.4 {}
+T {Cascode bias: MCS takes a quarter of nbias through RC, so vc = vdd - I*RC - |Vgs(MCB)| and every mirror drain sits at about vdd - 0.12 V} 0 2860 0 0 0.4 0.4 {}
 C {sg13g2_pr/rppd.sym} 0 2960 0 0 {name=RC
 model=rppd
 w=0.5e-6
-l=600u
+l=1530u
 body=vss
 b=0
 m=1
@@ -301,7 +302,7 @@ C {devices/lab_pin.sym} 180 2930 0 0 {name=l101 lab=cs}
 C {devices/lab_pin.sym} 180 2960 0 0 {name=l102 lab=vdd}
 C {sg13g2_pr/sg13_lv_nmos.sym} 320 2960 0 0 {name=MCS
 model=sg13_lv_nmos
-w=4u
+w=1u
 l=2u
 ng=1
 m=1
@@ -350,8 +351,8 @@ C {devices/lab_pin.sym} 1420 -270 0 0 {name=l115 lab=pt}
 C {devices/lab_pin.sym} 1420 -210 0 0 {name=l116 lab=vss}
 C {sg13g2_pr/cap_cmim.sym} 1540 -240 0 0 {name=CF
 model=cap_cmim
-w=70e-6
-l=70e-6
+w=50e-6
+l=50e-6
 m=1
 spiceprefix=X}
 C {devices/lab_pin.sym} 1540 -270 0 0 {name=l117 lab=pt}
@@ -498,7 +499,7 @@ ng=1
 m=1
 spiceprefix=X}
 C {devices/lab_pin.sym} 660 670 0 0 {name=l167 lab=Atail}
-C {devices/lab_pin.sym} 620 700 0 0 {name=l168 lab=nbias}
+C {devices/lab_pin.sym} 620 700 0 0 {name=l168 lab=nbias_c}
 C {devices/lab_pin.sym} 660 730 0 0 {name=l169 lab=vss}
 C {devices/lab_pin.sym} 660 700 0 0 {name=l170 lab=vss}
 C {sg13g2_pr/sg13_lv_nmos.sym} 0 980 0 0 {name=MNAI1
@@ -679,8 +680,8 @@ C {devices/lab_pin.sym} 1140 1090 0 0 {name=l233 lab=vg}
 C {devices/lab_pin.sym} 1140 1120 0 0 {name=l234 lab=vdd}
 C {sg13g2_pr/cap_cmim.sym} 1000 700 0 0 {name=CC
 model=cap_cmim
-w=82e-6
-l=82e-6
+w=58e-6
+l=58e-6
 m=1
 spiceprefix=X}
 C {devices/lab_pin.sym} 1000 670 0 0 {name=l235 lab=vdd}
@@ -732,7 +733,7 @@ C {devices/lab_pin.sym} 500 1410 0 0 {name=l251 lab=Btail}
 C {devices/lab_pin.sym} 500 1380 0 0 {name=l252 lab=vss}
 C {sg13g2_pr/sg13_lv_nmos.sym} 640 1380 0 0 {name=BMT
 model=sg13_lv_nmos
-w=4u
+w=1u
 l=2u
 ng=1
 m=1
@@ -930,7 +931,7 @@ C {devices/lab_pin.sym} 920 1350 0 0 {name=l323 lab=vdd}
 C {devices/lab_pin.sym} 920 1380 0 0 {name=l324 lab=vdd}
 C {sg13g2_pr/sg13_lv_nmos.sym} 1060 1380 0 0 {name=BMNO
 model=sg13_lv_nmos
-w=4u
+w=2u
 l=2u
 ng=1
 m=1
@@ -1004,7 +1005,7 @@ C {devices/lab_pin.sym} 500 2010 0 0 {name=l347 lab=Ctail}
 C {devices/lab_pin.sym} 500 1980 0 0 {name=l348 lab=vss}
 C {sg13g2_pr/sg13_lv_nmos.sym} 640 1980 0 0 {name=CMT
 model=sg13_lv_nmos
-w=4u
+w=1u
 l=2u
 ng=1
 m=1
@@ -1026,7 +1027,7 @@ C {devices/lab_pin.sym} 920 1950 0 0 {name=l355 lab=vdd}
 C {devices/lab_pin.sym} 920 1980 0 0 {name=l356 lab=vdd}
 C {sg13g2_pr/sg13_lv_nmos.sym} 1060 1980 0 0 {name=CMNO
 model=sg13_lv_nmos
-w=4u
+w=2u
 l=2u
 ng=1
 m=1
@@ -1053,32 +1054,10 @@ m=1
 spiceprefix=X}
 C {devices/lab_pin.sym} 1320 1950 0 0 {name=l363 lab=cz}
 C {devices/lab_pin.sym} 1320 2010 0 0 {name=l364 lab=ctat}
-T {Bias copy (MPC, MND) and startup: MSP senses the mirror current; MSUSW pulls vg low until it flows} 0 2200 0 0 0.4 0.4 {}
-C {sg13g2_pr/sg13_lv_pmos.sym} 0 2300 0 0 {name=MPC
-model=sg13_lv_pmos
-w=20u
-l=4u
-ng=1
-m=1
-spiceprefix=X}
-C {devices/lab_pin.sym} 20 2330 0 0 {name=l365 lab=nbias}
-C {devices/lab_pin.sym} -20 2300 0 0 {name=l366 lab=vg}
-C {devices/lab_pin.sym} 20 2270 0 0 {name=l367 lab=vdd}
-C {devices/lab_pin.sym} 20 2300 0 0 {name=l368 lab=vdd}
-C {sg13g2_pr/sg13_lv_nmos.sym} 160 2300 0 0 {name=MND
-model=sg13_lv_nmos
-w=4u
-l=2u
-ng=1
-m=1
-spiceprefix=X}
-C {devices/lab_pin.sym} 180 2270 0 0 {name=l369 lab=nbias}
-C {devices/lab_pin.sym} 140 2300 0 0 {name=l370 lab=nbias}
-C {devices/lab_pin.sym} 180 2330 0 0 {name=l371 lab=vss}
-C {devices/lab_pin.sym} 180 2300 0 0 {name=l372 lab=vss}
+T {Startup: MSP copies half the mirror current into a 36-device pull-down; MSUSW pulls vg low until it flows. nbias comes from por_vref (issue #85); the core amplifier keeps its own tail bias (MPC, MND: half the mirror current), so its load stays at the mirror's current density} 0 2200 0 0 0.4 0.4 {}
 C {sg13g2_pr/sg13_lv_pmos.sym} 320 2300 0 0 {name=MSP
 model=sg13_lv_pmos
-w=20u
+w=10u
 l=4u
 ng=1
 m=1
@@ -1283,8 +1262,228 @@ m=1
 spiceprefix=X}
 C {devices/lab_pin.sym} 820 2970 0 0 {name=l445 lab=su_m17}
 C {devices/lab_pin.sym} 780 3000 0 0 {name=l446 lab=vdd}
-C {devices/lab_pin.sym} 820 3030 0 0 {name=l447 lab=vss}
+C {devices/lab_pin.sym} 820 3030 0 0 {name=l447 lab=su_m18}
 C {devices/lab_pin.sym} 820 3000 0 0 {name=l448 lab=vss}
+C {sg13g2_pr/sg13_lv_nmos.sym} 1600 2300 0 0 {name=MSPD19
+model=sg13_lv_nmos
+w=0.15u
+l=10u
+ng=1
+m=1
+spiceprefix=X}
+C {devices/lab_pin.sym} 1620 2270 0 0 {name=l1002 lab=su_m18}
+C {devices/lab_pin.sym} 1580 2300 0 0 {name=l1003 lab=vdd}
+C {devices/lab_pin.sym} 1620 2330 0 0 {name=l1004 lab=su_m19}
+C {devices/lab_pin.sym} 1620 2300 0 0 {name=l1005 lab=vss}
+C {sg13g2_pr/sg13_lv_nmos.sym} 1600 2440 0 0 {name=MSPD20
+model=sg13_lv_nmos
+w=0.15u
+l=10u
+ng=1
+m=1
+spiceprefix=X}
+C {devices/lab_pin.sym} 1620 2410 0 0 {name=l1007 lab=su_m19}
+C {devices/lab_pin.sym} 1580 2440 0 0 {name=l1008 lab=vdd}
+C {devices/lab_pin.sym} 1620 2470 0 0 {name=l1009 lab=su_m20}
+C {devices/lab_pin.sym} 1620 2440 0 0 {name=l1010 lab=vss}
+C {sg13g2_pr/sg13_lv_nmos.sym} 1600 2580 0 0 {name=MSPD21
+model=sg13_lv_nmos
+w=0.15u
+l=10u
+ng=1
+m=1
+spiceprefix=X}
+C {devices/lab_pin.sym} 1620 2550 0 0 {name=l1012 lab=su_m20}
+C {devices/lab_pin.sym} 1580 2580 0 0 {name=l1013 lab=vdd}
+C {devices/lab_pin.sym} 1620 2610 0 0 {name=l1014 lab=su_m21}
+C {devices/lab_pin.sym} 1620 2580 0 0 {name=l1015 lab=vss}
+C {sg13g2_pr/sg13_lv_nmos.sym} 1600 2720 0 0 {name=MSPD22
+model=sg13_lv_nmos
+w=0.15u
+l=10u
+ng=1
+m=1
+spiceprefix=X}
+C {devices/lab_pin.sym} 1620 2690 0 0 {name=l1017 lab=su_m21}
+C {devices/lab_pin.sym} 1580 2720 0 0 {name=l1018 lab=vdd}
+C {devices/lab_pin.sym} 1620 2750 0 0 {name=l1019 lab=su_m22}
+C {devices/lab_pin.sym} 1620 2720 0 0 {name=l1020 lab=vss}
+C {sg13g2_pr/sg13_lv_nmos.sym} 1600 2860 0 0 {name=MSPD23
+model=sg13_lv_nmos
+w=0.15u
+l=10u
+ng=1
+m=1
+spiceprefix=X}
+C {devices/lab_pin.sym} 1620 2830 0 0 {name=l1022 lab=su_m22}
+C {devices/lab_pin.sym} 1580 2860 0 0 {name=l1023 lab=vdd}
+C {devices/lab_pin.sym} 1620 2890 0 0 {name=l1024 lab=su_m23}
+C {devices/lab_pin.sym} 1620 2860 0 0 {name=l1025 lab=vss}
+C {sg13g2_pr/sg13_lv_nmos.sym} 1600 3000 0 0 {name=MSPD24
+model=sg13_lv_nmos
+w=0.15u
+l=10u
+ng=1
+m=1
+spiceprefix=X}
+C {devices/lab_pin.sym} 1620 2970 0 0 {name=l1027 lab=su_m23}
+C {devices/lab_pin.sym} 1580 3000 0 0 {name=l1028 lab=vdd}
+C {devices/lab_pin.sym} 1620 3030 0 0 {name=l1029 lab=su_m24}
+C {devices/lab_pin.sym} 1620 3000 0 0 {name=l1030 lab=vss}
+C {sg13g2_pr/sg13_lv_nmos.sym} 1600 3140 0 0 {name=MSPD25
+model=sg13_lv_nmos
+w=0.15u
+l=10u
+ng=1
+m=1
+spiceprefix=X}
+C {devices/lab_pin.sym} 1620 3110 0 0 {name=l1032 lab=su_m24}
+C {devices/lab_pin.sym} 1580 3140 0 0 {name=l1033 lab=vdd}
+C {devices/lab_pin.sym} 1620 3170 0 0 {name=l1034 lab=su_m25}
+C {devices/lab_pin.sym} 1620 3140 0 0 {name=l1035 lab=vss}
+C {sg13g2_pr/sg13_lv_nmos.sym} 1600 3280 0 0 {name=MSPD26
+model=sg13_lv_nmos
+w=0.15u
+l=10u
+ng=1
+m=1
+spiceprefix=X}
+C {devices/lab_pin.sym} 1620 3250 0 0 {name=l1037 lab=su_m25}
+C {devices/lab_pin.sym} 1580 3280 0 0 {name=l1038 lab=vdd}
+C {devices/lab_pin.sym} 1620 3310 0 0 {name=l1039 lab=su_m26}
+C {devices/lab_pin.sym} 1620 3280 0 0 {name=l1040 lab=vss}
+C {sg13g2_pr/sg13_lv_nmos.sym} 1600 3420 0 0 {name=MSPD27
+model=sg13_lv_nmos
+w=0.15u
+l=10u
+ng=1
+m=1
+spiceprefix=X}
+C {devices/lab_pin.sym} 1620 3390 0 0 {name=l1042 lab=su_m26}
+C {devices/lab_pin.sym} 1580 3420 0 0 {name=l1043 lab=vdd}
+C {devices/lab_pin.sym} 1620 3450 0 0 {name=l1044 lab=su_m27}
+C {devices/lab_pin.sym} 1620 3420 0 0 {name=l1045 lab=vss}
+C {sg13g2_pr/sg13_lv_nmos.sym} 1600 3560 0 0 {name=MSPD28
+model=sg13_lv_nmos
+w=0.15u
+l=10u
+ng=1
+m=1
+spiceprefix=X}
+C {devices/lab_pin.sym} 1620 3530 0 0 {name=l1047 lab=su_m27}
+C {devices/lab_pin.sym} 1580 3560 0 0 {name=l1048 lab=vdd}
+C {devices/lab_pin.sym} 1620 3590 0 0 {name=l1049 lab=su_m28}
+C {devices/lab_pin.sym} 1620 3560 0 0 {name=l1050 lab=vss}
+C {sg13g2_pr/sg13_lv_nmos.sym} 1600 3700 0 0 {name=MSPD29
+model=sg13_lv_nmos
+w=0.15u
+l=10u
+ng=1
+m=1
+spiceprefix=X}
+C {devices/lab_pin.sym} 1620 3670 0 0 {name=l1052 lab=su_m28}
+C {devices/lab_pin.sym} 1580 3700 0 0 {name=l1053 lab=vdd}
+C {devices/lab_pin.sym} 1620 3730 0 0 {name=l1054 lab=su_m29}
+C {devices/lab_pin.sym} 1620 3700 0 0 {name=l1055 lab=vss}
+C {sg13g2_pr/sg13_lv_nmos.sym} 1600 3840 0 0 {name=MSPD30
+model=sg13_lv_nmos
+w=0.15u
+l=10u
+ng=1
+m=1
+spiceprefix=X}
+C {devices/lab_pin.sym} 1620 3810 0 0 {name=l1057 lab=su_m29}
+C {devices/lab_pin.sym} 1580 3840 0 0 {name=l1058 lab=vdd}
+C {devices/lab_pin.sym} 1620 3870 0 0 {name=l1059 lab=su_m30}
+C {devices/lab_pin.sym} 1620 3840 0 0 {name=l1060 lab=vss}
+C {sg13g2_pr/sg13_lv_nmos.sym} 1600 3980 0 0 {name=MSPD31
+model=sg13_lv_nmos
+w=0.15u
+l=10u
+ng=1
+m=1
+spiceprefix=X}
+C {devices/lab_pin.sym} 1620 3950 0 0 {name=l1062 lab=su_m30}
+C {devices/lab_pin.sym} 1580 3980 0 0 {name=l1063 lab=vdd}
+C {devices/lab_pin.sym} 1620 4010 0 0 {name=l1064 lab=su_m31}
+C {devices/lab_pin.sym} 1620 3980 0 0 {name=l1065 lab=vss}
+C {sg13g2_pr/sg13_lv_nmos.sym} 1600 4120 0 0 {name=MSPD32
+model=sg13_lv_nmos
+w=0.15u
+l=10u
+ng=1
+m=1
+spiceprefix=X}
+C {devices/lab_pin.sym} 1620 4090 0 0 {name=l1067 lab=su_m31}
+C {devices/lab_pin.sym} 1580 4120 0 0 {name=l1068 lab=vdd}
+C {devices/lab_pin.sym} 1620 4150 0 0 {name=l1069 lab=su_m32}
+C {devices/lab_pin.sym} 1620 4120 0 0 {name=l1070 lab=vss}
+C {sg13g2_pr/sg13_lv_nmos.sym} 1600 4260 0 0 {name=MSPD33
+model=sg13_lv_nmos
+w=0.15u
+l=10u
+ng=1
+m=1
+spiceprefix=X}
+C {devices/lab_pin.sym} 1620 4230 0 0 {name=l1072 lab=su_m32}
+C {devices/lab_pin.sym} 1580 4260 0 0 {name=l1073 lab=vdd}
+C {devices/lab_pin.sym} 1620 4290 0 0 {name=l1074 lab=su_m33}
+C {devices/lab_pin.sym} 1620 4260 0 0 {name=l1075 lab=vss}
+C {sg13g2_pr/sg13_lv_nmos.sym} 1600 4400 0 0 {name=MSPD34
+model=sg13_lv_nmos
+w=0.15u
+l=10u
+ng=1
+m=1
+spiceprefix=X}
+C {devices/lab_pin.sym} 1620 4370 0 0 {name=l1077 lab=su_m33}
+C {devices/lab_pin.sym} 1580 4400 0 0 {name=l1078 lab=vdd}
+C {devices/lab_pin.sym} 1620 4430 0 0 {name=l1079 lab=su_m34}
+C {devices/lab_pin.sym} 1620 4400 0 0 {name=l1080 lab=vss}
+C {sg13g2_pr/sg13_lv_nmos.sym} 1600 4540 0 0 {name=MSPD35
+model=sg13_lv_nmos
+w=0.15u
+l=10u
+ng=1
+m=1
+spiceprefix=X}
+C {devices/lab_pin.sym} 1620 4510 0 0 {name=l1082 lab=su_m34}
+C {devices/lab_pin.sym} 1580 4540 0 0 {name=l1083 lab=vdd}
+C {devices/lab_pin.sym} 1620 4570 0 0 {name=l1084 lab=su_m35}
+C {devices/lab_pin.sym} 1620 4540 0 0 {name=l1085 lab=vss}
+C {sg13g2_pr/sg13_lv_nmos.sym} 1600 4680 0 0 {name=MSPD36
+model=sg13_lv_nmos
+w=0.15u
+l=10u
+ng=1
+m=1
+spiceprefix=X}
+C {devices/lab_pin.sym} 1620 4650 0 0 {name=l1087 lab=su_m35}
+C {devices/lab_pin.sym} 1580 4680 0 0 {name=l1088 lab=vdd}
+C {devices/lab_pin.sym} 1620 4710 0 0 {name=l1089 lab=vss}
+C {devices/lab_pin.sym} 1620 4680 0 0 {name=l1090 lab=vss}
+C {sg13g2_pr/sg13_lv_pmos.sym} 1600 2100 0 0 {name=MPC
+model=sg13_lv_pmos
+w=10u
+l=4u
+ng=1
+m=1
+spiceprefix=X}
+C {devices/lab_pin.sym} 1620 2130 0 0 {name=l2000 lab=nbias_c}
+C {devices/lab_pin.sym} 1580 2100 0 0 {name=l2001 lab=vg}
+C {devices/lab_pin.sym} 1620 2070 0 0 {name=l2002 lab=vdd}
+C {devices/lab_pin.sym} 1620 2100 0 0 {name=l2003 lab=vdd}
+C {sg13g2_pr/sg13_lv_nmos.sym} 1760 2100 0 0 {name=MND
+model=sg13_lv_nmos
+w=2u
+l=2u
+ng=1
+m=1
+spiceprefix=X}
+C {devices/lab_pin.sym} 1780 2070 0 0 {name=l2000 lab=nbias_c}
+C {devices/lab_pin.sym} 1740 2100 0 0 {name=l2001 lab=nbias_c}
+C {devices/lab_pin.sym} 1780 2130 0 0 {name=l2002 lab=vss}
+C {devices/lab_pin.sym} 1780 2100 0 0 {name=l2003 lab=vss}
 C {sg13g2_pr/sg13_lv_pmos.sym} 960 2300 0 0 {name=MSIP
 model=sg13_lv_pmos
 w=1u

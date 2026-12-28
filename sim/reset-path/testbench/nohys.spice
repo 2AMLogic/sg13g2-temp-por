@@ -43,11 +43,12 @@ XCSN cmp_b nb vss vss sg13_lv_nmos w=2u l=2u ng=1 m=1
 XCSP cmp_b oa vdd vdd sg13_lv_pmos w=10u l=1u ng=1 m=1
 XIANB cmp cmp_b vss vss sg13_lv_nmos w=1u l=0.5u ng=1 m=1
 XIAPB cmp cmp_b vdd vdd sg13_lv_pmos w=3u l=0.5u ng=1 m=1
-XRF cmp flt vss rppd w=1u l=1276.6u m=1 b=0
+XRF cmp flt vss rppd w=1u l=1044u m=1 b=0
 XRPD flt vss vss rppd w=0.5u l=6422.1u m=1 b=0
-XCF flt vss cap_cmim w=58u l=58u m=1
-XIBN rst_i flt vss vss sg13_lv_nmos w=1u l=0.5u ng=1 m=1
-XIBP rst_i flt vdd vdd sg13_lv_pmos w=3u l=0.5u ng=1 m=1
+XCF flt vss cap_cmim w=54u l=54u m=1
+XCF2 flt vdd cap_cmim w=6u l=6u m=1
+XIBN rst_i flt vss vss sg13_lv_nmos w=20u l=0.5u ng=1 m=1
+XIBP rst_i flt vdd vdd sg13_lv_pmos w=12u l=0.5u ng=1 m=1
 XON rst_n rst_i vss vss sg13_lv_nmos w=100u l=0.15u ng=1 m=1
 XOP rst_n rst_i vdd vdd sg13_lv_pmos w=20u l=0.5u ng=1 m=1
 .ends
