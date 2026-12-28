@@ -515,7 +515,17 @@ def run_local(out: Path, u: Unit) -> dict:
     wall = time.monotonic() - t0
     stdout = (directory / "stdout.txt").read_text(errors="replace")
     stderr = (directory / "stderr.txt").read_text(errors="replace")
-    tlast = printed(stdout, "tlast")
+    points, tlast = printed(stdout, "n"), printed(stdout, "tlast")
+    if (points is None or tlast is None) and raw_path.is_file():
+        # A signaled simulator may have written the raw file before flushing
+        # its stdout. Recover only measurements the waveform actually contains.
+        try:
+            _, values, nvar = read_raw(raw_path)
+        except (OSError, ValueError, IndexError):
+            pass
+        else:
+            points = len(values) // nvar
+            tlast = values[-nvar]
     problems = []
     if tlast is None or not math.isfinite(tlast) or tlast < u.stop - 1e-9:
         problems.append(f"did not reach the stop time {u.stop:.6g} s: last point {tlast}")
@@ -534,7 +544,7 @@ def run_local(out: Path, u: Unit) -> dict:
         "window_step_s": u.window_step, "tick_from_s": TICK_FROM_S if u.wave == "slow100ms" else None,
         "ngspice_version": ngspice_version(), "pdk_version": pdk_version(),
         "stop_s": u.stop, "window_s": list(u.window), "ramp_s": u.ramp,
-        "exit": code, "wall_s": wall, "points": printed(stdout, "n"), "tlast": tlast,
+        "exit": code, "wall_s": wall, "points": points, "tlast": tlast,
         **parse_measurements(stdout), "solver_message": solver_message(stderr) if problems else None,
         "completed": not problems, "problems": problems,
     }

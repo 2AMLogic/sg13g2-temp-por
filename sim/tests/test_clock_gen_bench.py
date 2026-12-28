@@ -381,6 +381,24 @@ class RawTests(unittest.TestCase):
             self.assertEqual(run.main(["check", tmp]), 1)
 
 
+    def test_unflushed_stdout_can_recover_point_count_and_last_raw_sample(self):
+        unit = run.Unit("slow100ms", "max")
+
+        def crashed(cmd, cwd=None, stdout=None, stderr=None):
+            t, y = synth(0.0, 500e-9, dt=100e-9)
+            self._write_raw(cwd / f"{unit.uid}.raw", t, y)
+            stderr.write("Timestep too small; solver aborted\n")
+            return -6
+
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(run.subprocess, "call", side_effect=crashed):
+            r = run.run_local(Path(tmp), unit)
+        self.assertFalse(r["pass"])
+        self.assertEqual(r["points"], 6)
+        self.assertEqual(r["tlast"], 500e-9)
+        self.assertIn("Timestep too small", r["solver_message"])
+
+
 class RecordTests(unittest.TestCase):
     def test_record_marks_an_aborted_unit_a_failure_and_names_the_message(self):
         v = self._record()

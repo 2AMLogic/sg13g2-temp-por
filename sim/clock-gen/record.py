@@ -184,6 +184,7 @@ def write_record(out: Path, record_id: str) -> None:
             result = result.copy()
             deck = source / f"{uid}.spice"
             if deck.is_file():
+                result["deck"] = deck.name
                 result["solver"] = run.solver_of(deck)
             results[uid] = result
             (artifacts / f"{uid}.verdict.json.gz").write_bytes(
@@ -195,7 +196,7 @@ def write_record(out: Path, record_id: str) -> None:
                     (artifacts / f"{uid}.{suffix}.gz").write_bytes(
                         gzip.compress(path.read_bytes(), mtime=0))
         rendered = stage / "record.md"
-        rendered.write_text(markdown(results, record_id) + "\n")
+        rendered.write_text(markdown(results, record_id).rstrip() + "\n")
         # Reserve the append-only ID after staging. Publish the index last.
         try:
             target.mkdir()

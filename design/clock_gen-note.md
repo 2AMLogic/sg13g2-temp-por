@@ -1,7 +1,7 @@
 # `clock_gen`: oscillator and phase divider (issue #97)
 
-A loaded clock generator for `ptat_ctat_core` whose transient completes in
-ngspice and counts by two: `osc` near 400 kHz, `chop` at half of it, and the
+A loaded clock generator for `ptat_ctat_core` that counts by two on the
+10 us ramp in ngspice: `osc` near 400 kHz, `chop` at half of it, and the
 one-hot phases `p1 -> p2 -> p3` advancing once per chop period. **tt
 feasibility only** (27 C, 1.20 V): the results are in `sim/clock-gen/records/`,
 nothing here is optimised or laid out, no spec row is claimed, and mismatch
