@@ -68,10 +68,21 @@ def missing_inputs(u: run.Unit, values: dict) -> list[str]:
     return missing
 
 
+class Candidate(NamedTuple):
+    """One schematic-model run of one unit: everything read from it stays together."""
+    attempt: int
+    entry: dict
+    stdout: str
+    stderr: str
+    values: dict | None        # classifiable measurements, else None
+    missing: list[str]         # what a passing run lacks to be classifiable
+
+
 class Campaign:
     """Every job under one output directory and its retries. A unit is read from
-    the first attempt at which it passed with the schematic model, and an
-    unfinished one from its last run."""
+    the first schematic-model attempt that is classifiable with a complete
+    recovery measurement, else from the first classifiable one, else from its
+    last passing or last run."""
 
     def __init__(self, runs):
         """``runs``: (attempt, directory, report, stdout reader, stderr reader)."""
@@ -86,6 +97,10 @@ class Campaign:
         self.grid = run.units_by_id()
         self.measured: dict[str, dict] = {}
         self.incomplete: dict[str, list[str]] = {}
+        self.untimed: set[str] = set()
+        self.superseded: dict[str, dict[int, Candidate]] = {}
+        self.thread_settings: dict[str, list[str] | None] = {}
+        candidates: dict[str, list[Candidate]] = defaultdict(list)
         for attempt, directory, report, stdout, stderr in sorted(runs, key=lambda r: r[0]):
             units = report.get("units") if isinstance(report, dict) else None
             if not isinstance(units, list) or not units:
@@ -104,33 +119,55 @@ class Campaign:
                 error = stderr(uid)
                 if not passed:
                     self.failures.setdefault(uid, {})[attempt] = (entry, error)
-                if uid in self.measured:
-                    continue
-                if not passed and uid in self.incomplete:
-                    continue  # retain the partial measurements for diagnosis
-                stream = stdout(uid)
+                stream, values, missing = stdout(uid), None, []
                 if passed:
-                    values = parse(stream, run.measurement_names(self.grid[uid]))
-                    missing = missing_inputs(self.grid[uid], values)
-                    if missing:
-                        self.incomplete[uid] = missing
-                    else:
-                        self.measured[uid] = values
-                        self.incomplete.pop(uid, None)
-                self.entries[uid], self.attempts[uid] = entry, attempt
-                self.streams[uid], self.errors[uid] = stream, error
+                    parsed = parse(stream, run.measurement_names(self.grid[uid]))
+                    missing = missing_inputs(self.grid[uid], parsed)
+                    values = None if missing else parsed
+                candidates[uid].append(Candidate(attempt, entry, stream, error, values, missing))
+        self._select(candidates)
         self.unfinished = {uid: e for uid, e in self.entries.items() if e.get("status") != "pass"}
+
+    def _select(self, candidates: dict[str, list[Candidate]]) -> None:
+        dc = {}
+        for uid, runs in candidates.items():
+            u = self.grid[uid]
+            if u.kind == "dc":
+                for c in runs:
+                    if c.values is not None:
+                        dc.setdefault((u.corner, u.temp), c.values)
+        for uid, runs in candidates.items():
+            u = self.grid[uid]
+            dc_ref = dc_reference(dc, u.corner, u.temp)
+            usable = [c for c in runs if c.values is not None]
+            complete = [c for c in usable if not lacks_recovery(u, c.values, dc_ref)]
+            passed = [c for c in runs if c.entry.get("status") == "pass"]
+            chosen = (complete or usable or passed[-1:] or runs[-1:])[0 if usable else -1]
+            self.entries[uid], self.attempts[uid] = chosen.entry, chosen.attempt
+            self.streams[uid], self.errors[uid] = chosen.stdout, chosen.stderr
+            if chosen.values is not None:
+                self.measured[uid] = chosen.values
+                if not complete:
+                    self.untimed.add(uid)
+                others = {c.attempt: c for c in usable if c is not chosen}
+                if others:
+                    self.superseded[uid] = others
+            elif chosen.missing:
+                self.incomplete[uid] = chosen.missing
 
     @classmethod
     def of_run(cls, out_dir: Path) -> Campaign:
         runs = []
         pending = []
+        thread_settings = {}
         for directory in run.job_dirs(out_dir):
             report_path = directory / "report.json"
             request = directory / "request.json"
             report = json.loads(report_path.read_text()) if report_path.is_file() else None
             if request.is_file():
-                requested = {deck["id"] for deck in json.loads(request.read_text())["decks"]}
+                payload = json.loads(request.read_text())
+                thread_settings[str(directory)] = (payload.get("options") or {}).get("ngspice_init")
+                requested = {deck["id"] for deck in payload["decks"]}
                 reported = {entry["id"] for entry in report["units"]} if report else set()
                 missing = requested - reported
                 if missing:
@@ -146,6 +183,7 @@ class Campaign:
             raise SystemExit(f"no requests or collected reports under {out_dir}")
         campaign = cls(runs)
         campaign.pending = pending
+        campaign.thread_settings = thread_settings
         return campaign
 
     def verify_decks(self, netlist: str) -> None:
@@ -262,6 +300,34 @@ def settling(v: dict, t_recover: float | None, dc_ref: float | None = None) -> t
     return t_settle, over, under
 
 
+def lacks_recovery(u: run.Unit, v: dict, dc_ref: float | None) -> bool:
+    """Whether a recovering waveform lacks its extrema, or lacks a settling time
+    its end state calls for."""
+    if u.kind != "wave" or run.WAVES[u.name].t_recover is None:
+        return False
+    if "vmax_rec" not in v or "vmin_rec" not in v:
+        return True
+    return (started(v, dc_ref) is not False
+            and settling(v, run.WAVES[u.name].t_recover, dc_ref)[0] is None)
+
+
+def extrapolation(v: dict) -> str:
+    """The label of an active end state whose Q1 or Q2 VBE (the diode-connected
+    `na` and `ne` nodes) is below the model's range; empty otherwise."""
+    q1, q2 = v.get("v_na_end"), v.get("v_ne_end")
+    if q1 is None or q2 is None or v.get("ic1_end", 0) < run.ACTIVE_IC_A:
+        return ""
+    if min(q1, q2) >= run.VBE_FLOOR:
+        return ""
+    return f"model extrapolation: VBE Q1/Q2 {q1:.4f}/{q2:.4f} V"
+
+
+def extrapolation_note() -> str:
+    return (f"- **Model range**: the npn13G2 forward-active VBE range starts at {run.VBE_FLOOR:g} V "
+            "(`design/por_vref-sizing.md`). A result labelled *model extrapolation* keeps its "
+            "electrical state verdict, but Q1 or Q2 sits below that range at the end of the hold.")
+
+
 def dc_reference(dc: dict, corner: str, temp: int) -> float | None:
     return dc.get((corner, temp), {}).get("vref_120")
 
@@ -308,6 +374,12 @@ def fleet_lines(campaign: Campaign) -> list[str]:
     for (instance, capacity, state, workers), count in sorted(groups.items()):
         lines.append(f"- Fleet: {count} job(s) on `{instance}` ({capacity}), "
                      f"worker pool {workers}, state {state}.")
+    threads = defaultdict(int)
+    for init in campaign.thread_settings.values():
+        threads["; ".join(f"`{line}`" for line in init or []) or "none requested"] += 1
+    for setting, count in sorted(threads.items()):
+        lines.append(f"- Simulator threads per deck worker (`options.ngspice_init`): {setting}, "
+                     f"{count} job(s).")
     return lines
 
 
@@ -323,6 +395,7 @@ def criteria_lines() -> list[str]:
         "then reset before the transient. Earlier decks use the companion DC unit for state "
         "classification and have no DC-referenced timing scalar.",
         "- **Correct state** at a sample time: active current AND `v(vref)` inside the band.",
+        extrapolation_note(),
         "- **Wrong state** at the end: anything else, named by `wrong_state` below with the "
         "node voltages. A `nostartup` copy or a mismatch draw that never reached the "
         "correct state before a dip is a *start-up* miss, not a *restart* miss.",
@@ -354,6 +427,11 @@ def dc_lines(dc: dict) -> list[str]:
             out.append(f"| {corner} | {temp} | {fmt(v.get('vref_120'), 1, 4)} "
                        f"| {fmt(v.get('ic1_120'), 1e6)} | {fmt(v.get('idd_120'), -1e6)} "
                        f"| {lowest_in_tolerance(v)} |")
+    labelled = [f"{c}/{t}: {extrapolation({**v, 'ic1_end': v.get('ic1_120', 0)})}"
+                for (c, t), v in sorted(dc.items())
+                if v and extrapolation({**v, "ic1_end": v.get("ic1_120", 0)})]
+    if labelled:
+        out += ["", "DC points outside the model range: " + "; ".join(labelled) + "."]
     return out
 
 
@@ -375,6 +453,8 @@ def wave_row(w, v: dict, dc_ref: float | None, variant: str) -> str:
         state = "correct"
     elif verdict is False:
         state = f"**{wrong_state(v, dc_ref)}**"
+    if verdict is not None and extrapolation(v):
+        state += f" ({extrapolation(v)})"
     timing = plain(t_settle, 1e6, 1, " us") if verdict is True else "-"
     return (f"{pre} | {plain(v.get('vref_bottom'), 1, 3)} | {plain(v.get('vref_end'), 1, 4)} "
             f"| {plain(v.get('ic1_end'), 1e6, 3)} | {state} | {timing} "
@@ -432,6 +512,7 @@ def restart_summary(campaign: Campaign, dc: dict) -> list[str]:
     out = ["", "## Restart verdicts over every dip", ""]
     for variant in run.VARIANTS_WAVE:
         restarts = dict(cases=0, correct=0, wrong=0, never=0, undetermined=0, wrong_after_correct=[])
+        extrapolated = 0
         for uid in sorted(campaign.measured.keys() | campaign.incomplete.keys()):
             v = campaign.measured.get(uid, {})
             u = campaign.grid[uid]
@@ -443,6 +524,7 @@ def restart_summary(campaign: Campaign, dc: dict) -> list[str]:
             pre = released_before_dip(v, dc_reference(dc, u.corner, u.temp))
             verdict = started(v, dc_reference(dc, u.corner, u.temp))
             restarts["cases"] += 1
+            extrapolated += bool(extrapolation(v))
             if pre == "undetermined":
                 restarts["undetermined"] += 1
                 continue
@@ -459,7 +541,9 @@ def restart_summary(campaign: Campaign, dc: dict) -> list[str]:
         out.append(f"- **{variant}**: {restarts['cases']} reported dip units; correct before "
                    f"the dip and correct after it: {restarts['correct']}; correct before and "
                    f"**wrong after**: {restarts['wrong']}; not correct before the dip (a start-up "
-                   f"miss, not a restart): {restarts['never']}; undetermined: {restarts['undetermined']}.")
+                   f"miss, not a restart): {restarts['never']}; undetermined: {restarts['undetermined']}."
+                   + (f" Of these units, {extrapolated} end in a model extrapolation."
+                      if extrapolated else ""))
         if variant == "nostartup":
             out.append("  - Failed restarts (correct before, wrong after): "
                        + (", ".join(f"`{x}`" for x in restarts["wrong_after_correct"]) or "none"))
@@ -525,7 +609,10 @@ def mm_tables(campaign: Campaign) -> list[str]:
                 f"{fmt(dc_ref, 1, 4)} V; `vref` peak mean {fmt(pk['mean'], 1, 3)} V sigma "
                 f"{fmt(pk['sigma'], 1e3, 1)} mV; supply at activation mean "
                 f"{fmt(activation['mean'], 1, 3)} V sigma "
-                f"{fmt(activation['sigma'], 1e3, 1)} mV.", ""]
+                f"{fmt(activation['sigma'], 1e3, 1)} mV."
+                + (f" Model extrapolation (Q1 or Q2 VBE below {run.VBE_FLOOR:g} V) in "
+                   f"{outside} started draws." if (outside := sum(bool(extrapolation(v)) for _, v in ok))
+                   else ""), ""]
     if not points:
         out += ["No schematic mismatch draw has a collected endpoint in this campaign.", ""]
     if worst_sigma:
@@ -658,7 +745,7 @@ def unfinished_lines(campaign: Campaign) -> list[str]:
                                           sorted(campaign.failures.get(uid, {}).items())]]
     recovered = sorted(campaign.failures.keys() & campaign.measured.keys())
     if recovered:
-        out += ["", "### Failed attempts of units that later passed", ""]
+        out += ["", "### Failed attempts of units that also have a passing attempt", ""]
         for uid in recovered:
             out += [f"- `{uid}`", *[f"    - {failure_text(n, *f, uid)}" for n, f in
                                     sorted(campaign.failures[uid].items())]]
@@ -670,18 +757,26 @@ def unfinished_lines(campaign: Campaign) -> list[str]:
 
 
 def attempt_lines(campaign: Campaign) -> list[str]:
-    retried = sorted((uid, a) for uid, a in campaign.attempts.items() if a > 0)
+    retried = sorted((uid, a) for uid, a in campaign.attempts.items()
+                     if a > 0 or uid in campaign.superseded)
     if not retried:
         return []
     passed = [(uid, a) for uid, a in retried if uid in campaign.measured]
     out = ["", "## Solver attempts", "",
-           "A unit that did not finish was rerun at the next setting and is read from the first "
-           "attempt at which it passed with the schematic model:", ""]
-    out += [f"- Attempt {n}: {attempt_text(n)}" for n in range(1, 1 + max(a for _, a in retried))]
+           "A unit that did not finish, or lacked a recovery measurement, was rerun at a later "
+           "setting. It is read whole from the first schematic-model attempt with complete "
+           "measurements, else from the first classifiable one:", ""]
+    out += [f"- Attempt {n}: {attempt_text(n)}" for n in range(1, 1 + max(
+        [a for _, a in retried] + [a for others in campaign.superseded.values() for a in others]))]
     out += ["", f"{len(passed)} of the {len(retried)} rerun units finished at a later attempt, "
             "so they ran with a different setting from the rest of the grid: "
             + (", ".join(f"`{uid}` (attempt {a})" for uid, a in passed) or "none")
             + f". The other {len(retried) - len(passed)} have no classifiable result.", ""]
+    for uid, others in sorted(campaign.superseded.items()):
+        for attempt, c in sorted(others.items()):
+            out.append(f"- `{uid}` is read from attempt {campaign.attempts[uid]}. Attempt {attempt} "
+                       f"also classified, not used: vref end {fmt(c.values.get('vref_end'), 1, 4)} V, "
+                       f"I_C(Q1) {fmt(c.values.get('ic1_end'), 1e6)} uA.")
     return out
 
 
@@ -725,8 +820,10 @@ def in_part(u, part: str) -> bool:
 def filter_campaign(campaign: Campaign, part: str) -> Campaign:
     """The same campaign restricted to one record part's units."""
     keep = {uid for uid, u in campaign.grid.items() if in_part(u, part)}
-    for name in ("entries", "attempts", "streams", "errors", "measured", "failures", "incomplete", "model_variants"):
+    for name in ("entries", "attempts", "streams", "errors", "measured", "failures", "incomplete", "model_variants",
+                 "superseded"):
         setattr(campaign, name, {uid: v for uid, v in getattr(campaign, name).items() if uid in keep})
+    campaign.untimed &= keep
     campaign.pending = [job._replace(units=job.units & keep) for job in campaign.pending if job.units & keep]
     campaign.unfinished = {uid: e for uid, e in campaign.unfinished.items() if uid in keep}
     campaign.jobs = [(a, d, {**r, "units": [e for e in r["units"] if e["id"] in keep]})
@@ -735,19 +832,35 @@ def filter_campaign(campaign: Campaign, part: str) -> Campaign:
     return campaign
 
 
+def startup_identity(sha: str, records: Path = HERE.parent / "por-vref-startup" / "records") -> str:
+    """What the start-up records say about a netlist of hash ``sha``."""
+    matching, other = [], []
+    for path in sorted(records.glob("*.md")):
+        found = re.search(r"DUT netlist: `design/por_vref\.spice`, sha256 `([0-9a-f]{64})`",
+                          path.read_text())
+        if found:
+            (matching if found[1] == sha else other).append(f"`{path.stem}`")
+    if matching:
+        return "the same netlist as start-up record(s) " + ", ".join(matching)
+    if other:
+        return ("**differs** from every start-up record (" + ", ".join(other)
+                + "), so they do not describe this circuit")
+    return "no start-up record hash was found to compare it with"
+
+
 def waves_markdown(campaign: Campaign, record_id: str) -> list[str]:
     raw = run.NETLIST.read_bytes()
     campaign.verify_decks(run.netlist_text(raw))
     dc = {(u.corner, u.temp): campaign.measured.get(u.uid, {})
           for u in run.units() if u.kind == "dc"}
+    sha = hashlib.sha256(raw).hexdigest()
     out = [f"# Record {record_id}: por_vref on brown-outs, restarts and partly discharged restarts", "",
            "Characterization against **proposed** spec rows; no pass/fail verdict, no spec row or "
            "bound is claimed or changed, and the section 4 coverage ladder is not claimed. "
            "Schematic level, typical devices (no mismatch sampled; that is the companion mismatch "
            "record), no layout parasitics.",
            "",
-           f"- DUT netlist: `design/por_vref.spice`, sha256 `{hashlib.sha256(raw).hexdigest()}`; "
-           "unchanged from the start-up records, which still describe this circuit.",
+           f"- DUT netlist: `design/por_vref.spice`, sha256 `{sha}`; {startup_identity(sha)}.",
            "- Units: `tt`, `ss`, `ff` at -40, 27, 125 C; the full circuit on every waveform, the "
            "`nostartup` copy on every dip and restart; the DC sweep at the same nine points.",
            "- Simulator: ngspice, `klt sim` deck-list requests, backend "
@@ -811,7 +924,8 @@ def mm_markdown(campaign: Campaign, record_id: str) -> list[str]:
            "hold. No `vref` band applies to a mismatch draw: its spread is the measurement.",
            "- **Not started**: Q1 current below threshold with a measured endpoint. "
            "Incomplete endpoint measurements leave the draw undetermined.",
-           "- **Settled voltage**: `v(vref)` at the end of the hold.", ""]
+           "- **Settled voltage**: `v(vref)` at the end of the hold.",
+           extrapolation_note(), ""]
     out += mm_tables(campaign)
     out += mm_control_lines(campaign)
     out += wrong_state_lines(campaign, {})
@@ -828,7 +942,8 @@ def markdown(campaign: Campaign, record_id: str, part: str = "waves") -> str:
     tail = [f"Raw per-unit ngspice output is in `{record_id}/stdout.json.gz`, stderr in "
             f"`{record_id}/stderr.json.gz`, the stderr of failed attempts in "
             f"`{record_id}/stderr-failed.json.gz`, and the `klt sim` reports (deck hashes, job "
-            "ids) in `reports.json.gz`. Decks are regenerated from `run.py`.", ""]
+            "ids) in `reports.json.gz`. Decks are regenerated from `run.py`. Output of other "
+            "classifiable attempts, when there are any, is in `stdout-other-attempts.json.gz`.", ""]
     return "\n".join(out + tail)
 
 
@@ -858,12 +973,17 @@ def write_record(out_dir: Path, record_id: str, part: str = "waves",
         models = {uid: exp._asdict() for uid, exp in campaign.model_variants.items()}
         (bundle / "model-experiments.json.gz").write_bytes(gzip.compress(json.dumps(models).encode(), mtime=0))
     (bundle / "reports.json.gz").write_bytes(gzip.compress(json.dumps(
-        [{"attempt": a, "directory": str(d.relative_to(out_dir)), "report": r}
+        [{"attempt": a, "directory": str(d.relative_to(out_dir)), "report": r,
+          "ngspice_init": campaign.thread_settings.get(str(d))}
          for a, d, r in campaign.jobs], sort_keys=True).encode(), mtime=0))
     (bundle / "stdout.json.gz").write_bytes(
         gzip.compress(json.dumps(campaign.streams, sort_keys=True).encode(), mtime=0))
     (bundle / "stderr.json.gz").write_bytes(
         gzip.compress(json.dumps(campaign.errors, sort_keys=True).encode(), mtime=0))
+    if campaign.superseded:
+        others = {uid: {str(a): c.stdout for a, c in by.items()} for uid, by in campaign.superseded.items()}
+        (bundle / "stdout-other-attempts.json.gz").write_bytes(
+            gzip.compress(json.dumps(others, sort_keys=True).encode(), mtime=0))
     failed: dict[str, dict[str, str]] = {}
     for uid, by_attempt in campaign.failures.items():
         for attempt, (_, stderr) in by_attempt.items():

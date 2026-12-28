@@ -432,15 +432,36 @@ class CampaignTests(unittest.TestCase):
                     campaign.verify_decks(netlist.replace(".ends", "R x y 1\n.ends"))
 
 
+class LabelTests(unittest.TestCase):
+    def test_active_states_below_the_model_vbe_range_are_labelled(self):
+        v = {"ic1_end": 7e-7, "vref_end": 0.519, "v_na_end": 0.5117, "v_ne_end": 0.4375}
+        row = record.wave_row(run.WAVES["W-1ms"], v, 0.519, "full")
+        self.assertIn("correct (model extrapolation: VBE Q1/Q2 0.5117/0.4375 V)", row)
+        inside = {**v, "v_na_end": 0.7398, "v_ne_end": 0.6976}
+        self.assertNotIn("extrapolation", record.wave_row(run.WAVES["W-1ms"], inside, 0.519, "full"))
+        self.assertEqual(record.extrapolation({**v, "ic1_end": 1e-12}), "")
+
+    def test_start_up_evidence_is_inherited_only_for_the_same_netlist(self):
+        current = hashlib.sha256(run.NETLIST.read_bytes()).hexdigest()
+        self.assertIn("the same netlist as", record.startup_identity(current))
+        self.assertIn("do not describe this circuit", record.startup_identity("0" * 64))
+
+
 class CommandTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.out = Path(tmp.name) / "campaign"
         self.out.mkdir()
-        self.launch = self.enterContext(mock.patch.object(run, "launch"))
-        self.enterContext(mock.patch.dict(sys.modules, record=record))
-        self.enterContext(mock.patch.object(run, "capacity", "spot"))
+        self.launch = self.patch(mock.patch.object(run, "launch"))
+        self.patch(mock.patch.dict(sys.modules, record=record))
+        self.patch(mock.patch.object(run, "capacity", "spot"))
+
+    def patch(self, patcher):
+        """``enterContext`` for the Python 3.10 floor of sim/toolchain.json."""
+        value = patcher.start()
+        self.addCleanup(patcher.stop)
+        return value
 
     def job(self, path, uid, *, status=None, stdout="", refused=False):
         directory = self.out / path
@@ -468,6 +489,48 @@ class CommandTests(unittest.TestCase):
         self.assertEqual(request["decks"][0]["id"], uid)
         self.assertEqual(request["batch"]["capacity"], "on-demand")
         self.assertFalse((self.out / "retry1/full").exists())
+
+    def test_request_pins_one_simulator_thread_without_changing_decks(self):
+        u = unit("full_z-1us-100ns_tt_27")
+        directory = self.out / "full"
+        payload = json.loads(run.write_job(directory, [u], 0).read_text())
+        self.assertEqual(payload["options"]["ngspice_init"], ["set num_threads=1"])
+        self.assertEqual((directory / "decks" / f"{u.uid}.spice").read_text(), run.deck(u))
+        self.assertNotIn("num_threads", run.deck(u))
+        campaign = record.Campaign.of_run(self.out)
+        self.assertIn("`set num_threads=1`, 1 job(s)", "\n".join(record.fleet_lines(campaign)))
+
+    def test_a_later_attempt_supplies_the_whole_missing_recovery_measurement(self):
+        uid = "full_z-1us-100ns_tt_27"
+        end = "reached = 1\nic1_end = 8e-7\nvref_end = 0.498\n"
+        self.job("dc", "full_dc_tt_27", status="pass", stdout="vref_120 = 0.498")
+        self.job("full", uid, status="pass", stdout=end + "vmin_rec = -0.05\nvmax_rec = 1.19\n")
+        with contextlib.redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(run.main(["retry", str(self.out), "--attempt", "1", "--dry-run"]), 0)
+        self.assertIn("--missing-timing", output.getvalue())
+        self.assertFalse((self.out / "retry1").exists())
+        with contextlib.redirect_stdout(io.StringIO()):
+            run.main(["retry", str(self.out), "--attempt", "1", "--dry-run", "--missing-timing"])
+        request = json.loads((self.out / "retry1/preview/full/request.json").read_text())
+        self.assertEqual([d["id"] for d in request["decks"]], [uid])
+        shutil.rmtree(self.out / "retry1")
+
+        timed = end + ("vmin_rec = -0.06\nvmax_rec = 1.18\nvref_dc = 0.498\n"
+                       "t_last_out_dc = 2.101687e-3\n")
+        self.job("retry1/full", uid, status="pass", stdout=timed)
+        campaign = record.Campaign.of_run(self.out)
+        self.assertEqual(campaign.attempts[uid], 1)
+        self.assertEqual(campaign.streams[uid], timed)
+        self.assertEqual(campaign.measured[uid]["vmax_rec"], 1.18)
+        self.assertEqual(campaign.untimed, set())
+        self.assertEqual(list(campaign.superseded[uid]), [0])
+        self.assertIn("Attempt 0 also classified", "\n".join(record.attempt_lines(campaign)))
+        records = self.out.parent / "here" / "records"
+        records.mkdir(parents=True)
+        with mock.patch.object(record, "HERE", records.parent), contextlib.redirect_stdout(io.StringIO()):
+            record.write_record(self.out, "r")
+        others = json.loads(gzip.decompress((records / "r/stdout-other-attempts.json.gz").read_bytes()))
+        self.assertIn("vmax_rec = 1.19", others[uid]["0"])
 
     def test_invalid_concurrency_is_rejected_at_parse_time(self):
         for cmd in ("submit", "retry"):

@@ -65,6 +65,14 @@ before resubmitting them.
 The [correction to the December 28 records](records/2026-12-28-a1-correction.md)
 gives the whole-window undershoots and the settling times supported by the
 archived scalar measurements. It also corrects the fleet timing comparison.
+The [model-range note](records/2026-12-28-a1-extrapolation.md) marks which of
+those results put Q1 or Q2 below the model's 0.65 V VBE floor; new records
+label them in their tables.
+
+Each batch request pins `set num_threads=1` through `options.ngspice_init`, so
+deck hashes do not change; the record states the setting. `retry
+--missing-timing` also reruns units that have an endpoint but no complete
+recovery measurement, and a unit is then read whole from that attempt.
 
 `_build/` is git-ignored scratch. Run grids on the Spot fleet
 (`--wait-for-capacity` is set); `--capacity on-demand` runs outside the Spot

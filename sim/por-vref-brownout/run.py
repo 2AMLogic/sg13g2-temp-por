@@ -60,6 +60,7 @@ SEED_BASE = 0                   # deck seed = SEED_BASE + k; the same die k at e
 
 # Written-down criteria of the record.
 ACTIVE_IC_A = 0.2e-6            # Q1 collector current that counts as "active"
+VBE_FLOOR = 0.65                # npn13G2 forward-active VBE range starts here (design/por_vref-sizing.md)
 BAND = 0.02                     # settling band and wrong-state tolerance, fraction of the reference
 DC_TOP, DC_BOTTOM, DC_STEP = 1.32, 0.60, 0.005
 FINE_RETURN_S = 200e-6          # fine step kept this far into a slow return
@@ -90,6 +91,9 @@ MM_RAMPS = {"slow100ms": (0.1, 0.2, 20e-6, None),
             "fast10us": (10e-6, 300e-6, 0.5e-6, (0.0, MM_HOLD_FINE_S, 50e-9))}
 
 WORKERS = 8                     # ngspice processes per fleet instance
+#: One simulator thread per deck worker. In the request, not in the deck, so
+#: deck hashes do not depend on it.
+NGSPICE_INIT = ["set num_threads=1"]
 FLEET_JOB_CEILING_S = 3600
 JOB_OVERHEAD_S = 120
 #: group -> (units per batch job, per-unit timeout s). The fleet's whole-job
@@ -515,7 +519,8 @@ def write_job(directory: Path, members: list[Unit], attempt: int) -> Path:
         entries.append({"id": u.uid, "deck": f"decks/{u.uid}.spice", "timeout_s": timeout})
     request = directory / "request.json"
     payload = {"models": {"pdk": "ihp-sg13g2"}, "decks": entries,
-               "options": {"max_workers": WORKERS, "mem_per_worker_mb": 1500}}
+               "options": {"max_workers": WORKERS, "mem_per_worker_mb": 1500,
+                           "ngspice_init": NGSPICE_INIT}}
     if capacity != "spot":
         payload["batch"] = {"capacity": capacity}
     request.write_text(json.dumps(payload, indent=1) + "\n")
@@ -592,9 +597,12 @@ def failed(directory: Path) -> bool:
         return False
 
 
-def retry(out: Path, pattern: str, attempt: int, in_flight: int, dry: bool = False) -> int:
-    """Retry reported units without usable schematic results. An uncollected
-    request may be live; leave recovery of that request to the operator."""
+def retry(out: Path, pattern: str, attempt: int, in_flight: int, dry: bool = False,
+          missing_timing: bool = False) -> int:
+    """Retry reported units without usable schematic results and, with
+    ``missing_timing``, units whose endpoint has no complete recovery
+    measurement. An uncollected request may be live; leave recovery of that
+    request to the operator."""
     from record import Campaign
     if not 1 <= attempt < len(SOLVERS):
         raise SystemExit(f"retry attempt must be between 1 and {len(SOLVERS) - 1}")
@@ -606,7 +614,14 @@ def retry(out: Path, pattern: str, attempt: int, in_flight: int, dry: bool = Fal
             print(job.description(), flush=True)
             uncollected.update(matching)
     reported = campaign.entries.keys() | campaign.model_variants.keys()
-    retryable = reported - campaign.measured.keys() - uncollected
+    retryable = reported - campaign.measured.keys()
+    untimed = {uid for uid in campaign.untimed if re.search(pattern, uid)} - uncollected
+    if missing_timing:
+        retryable |= untimed
+    elif untimed:
+        print(f"{len(untimed)} unit(s) have an endpoint but no complete recovery measurement; "
+              "--missing-timing reruns them.", flush=True)
+    retryable -= uncollected
     members = {uid for uid in retryable if re.search(pattern, uid)}
     if not members:
         print("No reported units to retry.")
@@ -655,6 +670,8 @@ def main(argv: list[str]) -> int:
                        help="on-demand runs outside the Spot vCPU budget, at on-demand rates")
         if name == "retry":
             p.add_argument("--attempt", type=int, required=True)
+            p.add_argument("--missing-timing", action="store_true",
+                           help="also rerun units with an endpoint but no recovery timing or extrema")
     p = sub.add_parser("record"); p.add_argument("out", type=Path); p.add_argument("id")
     p.add_argument("--part", choices=("waves", "mm"), default="waves")
     p.add_argument("--bisect", type=Path, help="the fleet-speed report the record cites")
@@ -668,7 +685,8 @@ def main(argv: list[str]) -> int:
     if args.command == "submit":
         return submit(out, args.pattern, 0, args.in_flight, dry=args.dry_run)
     if args.command == "retry":
-        return retry(out, args.pattern, args.attempt, args.in_flight, dry=args.dry_run)
+        return retry(out, args.pattern, args.attempt, args.in_flight, dry=args.dry_run,
+                     missing_timing=args.missing_timing)
     from record import write_record
     write_record(out, args.id, args.part, args.bisect)
     return 0
