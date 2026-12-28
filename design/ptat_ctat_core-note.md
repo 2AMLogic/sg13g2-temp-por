@@ -77,7 +77,7 @@ full cancellation sequence is 15 us.
 | Item | Budget at 1.2 V, 27 C |
 |---|---|
 | This core with both buffers and startup (`tt`) | 6.5 uA measured; 8.4 to 8.5 uA at +125 C |
-| On-die oscillator (400 kHz) and phase divider | **1.0 uA, budget only, not designed or simulated** |
+| On-die oscillator (400 kHz) and phase divider | **1.0 uA, budget only.** A first cut is drawn (`clock_gen-note.md`, issue #84); it has no recorded result and is likely to miss this budget |
 
 The combined row 6 proposal is 10 uA for the whole macro, and the #24 reference
 alone uses about 6.5 uA. **This first cut does not fit that budget together

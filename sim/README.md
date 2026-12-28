@@ -14,6 +14,7 @@ generic sim-harness-core, extended in place for this block -- see
 | `decks/ideal_por_ptat.spice` | Ideal behavioral stand-in used by the smoke run only |
 | `por-vref-startup/` | Startup, negative-control and DC benches for `design/por_vref` (issue #24); run through `klt sim` on the batch fleet, see `run.py` |
 | `temp-core/` | PTAT/CTAT temperature, startup and inserted-offset benches for `design/ptat_ctat_core` (issue #26); run through `klt sim`, see `run.py` |
+| `clock-gen/` | Start-up, frequency, current and phase-relation benches for `design/clock_gen` (issue #84); run through `klt sim`, see `run.py`. No record yet: the first cut's transient does not finish |
 | `reset-path/` | Trip, dip, fault, 0.4 V and negative-control benches for `design/por_reset` (issue #25) with an ideal reference; run through `klt sim`, see `run.py` |
 | `smoke-*/` | The two smoke testbenches (slow ramp, PTAT transfer) |
 
