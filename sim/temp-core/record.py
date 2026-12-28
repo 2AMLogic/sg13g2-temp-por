@@ -1,6 +1,6 @@
 """Turn the `klt sim` reports of one campaign into an append-only record.
 
-Writes records/<ID>.md plus records/<ID>/{<group>.report.json,stdout.json}.gz
+Writes records/<ID>.md plus reports, stdout and selected decks under records/<ID>
 and refuses to overwrite either. A unit with a missing value stays visible as
 "not run" or "failed"; nothing here grades a result against a ratified bound.
 """
@@ -30,6 +30,8 @@ IQ_BUDGET_A = 10e-6                     # proposed row 6 (whole macro)
 IQ_OTHER_A = (("reset path, released, ideal reference", 6.35e-6),
               ("oscillator and phase divider, budget only", 1.0e-6))
 MIM_F_PER_M2 = 1.5e-15 * 1e12           # spec row 7: 1.5 fF/um2
+DECK_MISMATCH = "simulated deck differs from the current one"
+NO_DECK_HASH = "no deck hash recorded"
 
 parse = functools.partial(read_measurements, prefix="m_")
 
@@ -47,9 +49,9 @@ def first_cut_tt() -> dict:
     return out
 
 
-def aborted(text: str, out_dir: Path | None = None, u=None) -> str:
+def aborted(text: str, diagnostics: str = "") -> str:
     """The solver's reason a transient stopped early, or "not run"."""
-    for source in (text, reported(out_dir, u)[1] if out_dir and u else ""):
+    for source in (text, diagnostics):
         match = re.search(r"(?:timestep too small|Timestep too small); time = (\S+), "
                           r"timestep = \S+: (trouble with [^\n]*)", source)
         if match:
@@ -71,8 +73,10 @@ def entries(directory: Path, u) -> list[dict]:
     path = directory / u.group / "artifacts" / u.uid / "unit.json"
     if path.is_file():
         try:
-            found.append(json.loads(path.read_text())["result"])
-        except (KeyError, ValueError):
+            result = json.loads(path.read_text())["result"]
+            if result.get("id") == u.uid:
+                found.append(result)
+        except (AttributeError, KeyError, TypeError, ValueError):
             pass
     for path in sorted(directory.glob("*/report.json")):
         try:
@@ -83,21 +87,20 @@ def entries(directory: Path, u) -> list[dict]:
     return found
 
 
-def unverified(directory: Path, u, attempt: int, data: bytes) -> str | None:
-    """Why ``data`` cannot be taken as the output of this unit's deck at this
-    solver attempt (None: it can). Unit ids are reused between designs, so the
-    id alone does not say which circuit was simulated."""
-    deck = hashlib.sha256(run.deck(u, attempt).encode()).hexdigest()
-    stdout = hashlib.sha256(data).hexdigest()
-    rows = entries(directory, u)
-    if any(e.get("deck_sha256") == deck and e.get("stdout_sha256") == stdout for e in rows):
-        return None
+def verify_output(deck: str, data: bytes, rows: list[dict]) -> tuple[dict, str | None]:
+    """Hash the expected deck and stdout and match both to one simulator entry."""
+    deck_sha = hashlib.sha256(deck.encode()).hexdigest()
+    stdout_sha = hashlib.sha256(data).hexdigest()
+    evidence = {"deck": deck, "deck_sha256": deck_sha, "stdout_sha256": stdout_sha}
+    if any(e.get("deck_sha256") == deck_sha and e.get("stdout_sha256") == stdout_sha
+           for e in rows):
+        return evidence, None
     hashes = {e["deck_sha256"] for e in rows if e.get("deck_sha256")}
     if not hashes:
-        return "no deck hash recorded"
-    if deck not in hashes:
-        return "simulated deck differs from the current one"
-    return "stdout differs from the reported hash"
+        return evidence, NO_DECK_HASH
+    if deck_sha not in hashes:
+        return evidence, DECK_MISMATCH
+    return evidence, "stdout differs from the reported hash"
 
 
 def reported(out_dir: Path, u) -> tuple[str, str]:
@@ -112,14 +115,16 @@ def reported(out_dir: Path, u) -> tuple[str, str]:
 
 def disposition(out_dir: Path, u, v: dict, streams: dict) -> str:
     """Why one unit has no result."""
-    if u.uid in streams:
-        return aborted(streams[u.uid], out_dir, u)
+    text = streams.get(u.uid, "").encode(errors="surrogateescape").decode(errors="replace")
     status, message = reported(out_dir, u)
+    solver = aborted(text, message)
     parts = []
     if status:
-        solver = aborted("", out_dir, u)
         parts.append(f"attempt status `{status}`" + (
-            f", {solver}" if solver != "not run" else f", {message}" if message else ""))
+            f", {solver}" if solver not in ("not run", "stopped without a message")
+            else f", {' '.join(message.split())}" if message else ""))
+    elif solver != "not run":
+        parts.append(solver)
     if v.get("rejected"):
         parts.append(f"output not accepted ({v['rejected']})")
     return "; ".join(parts) or "not run"
@@ -151,8 +156,15 @@ def passive_area(text: str) -> tuple[float, float]:
 def completed(text: str, u: run.Unit) -> bool:
     """Whether the transient reached its stop time. An aborted ngspice run still
     evaluates every `meas`, over a truncated window, and prints zeros."""
-    match = re.search(r"^m_ptat\s*=.*\bto=\s*(\S+)", text, re.M)
-    return bool(match) and float(match.group(1)) >= run.stop_time(u.wave, u.vdd) * (1 - 1e-6)
+    match = re.search(r"^m_ptat[ \t]*=[ \t]*(\S+)[ \t]+.*\bto=[ \t]*(\S+)", text, re.M)
+    if not match:
+        return False
+    try:
+        value, end = map(float, match.groups())
+    except ValueError:
+        return False
+    return (abs(value) < float("inf")
+            and run.stop_time(u.wave, u.vdd) * (1 - 1e-6) <= end < float("inf"))
 
 
 def find_stdout(out_dir: Path, u: run.Unit) -> bytes:
@@ -161,10 +173,12 @@ def find_stdout(out_dir: Path, u: run.Unit) -> bytes:
 
 
 def collect(out_dir: Path) -> tuple[dict, dict]:
-    """({unit: values}, {unit id: raw stdout}). Takes the first solver attempt
-    whose output is verifiably this unit's deck and reached its stop time. The
-    key "attempt" is the index into run.SOLVERS that produced the values; a
-    unit with none has no values, only "rejected" if an output was refused."""
+    """({unit: values}, {unit id: selected stdout}).
+
+    Only verified completions are selected. The first schematic-model result
+    replaces a diagnostic result. Keep the last verified transcript for a
+    unit that never finishes, for its failure diagnostic.
+    """
     values, streams = {}, {}
     for u in run.units():
         values[u] = {}
@@ -174,15 +188,27 @@ def collect(out_dir: Path) -> tuple[dict, dict]:
             data = find_stdout(directory, u)
             if not data:
                 continue
-            reason = unverified(directory, u, attempt, data)
+            evidence, reason = verify_output(run.deck(u, attempt), data, entries(directory, u))
             if reason:
                 rejected.append(f"attempt {attempt}: {reason}")
                 continue
-            text = data.decode("utf-8", errors="replace")
-            streams[u.uid] = text
+            text = data.decode("utf-8", errors="surrogateescape")
             if completed(text, u):
-                values[u] = {**parse(text), "attempt": attempt}
-                break
+                diagnostic = run.diagnostic_reference(u, attempt)
+                if values[u] and diagnostic:
+                    continue  # Keep the first verified result of either model.
+                previous = values[u]
+                values[u] = {**parse(text), "attempt": attempt, "diagnostic": diagnostic,
+                             "evidence": evidence}
+                if previous:
+                    values[u]["diagnostic_result"] = {"attempt": previous["attempt"],
+                                                      **previous["evidence"],
+                                                      "stdout": streams[u.uid]}
+                streams[u.uid] = text
+                if not diagnostic:
+                    break
+            elif not values[u]:
+                streams[u.uid] = text
         if not values[u] and rejected:
             values[u] = {"rejected": ", ".join(rejected)}
     return values, streams
@@ -197,6 +223,17 @@ def span(items, scale: float = 1.0, digits: int = 3) -> str:
     if not items:
         return "n/a"
     return f"{min(items) * scale:.{digits}f} to {max(items) * scale:.{digits}f}"
+
+
+def model(v: dict) -> str:
+    if v.get("ptat") is None:
+        return "—"
+    return "D" if v.get("diagnostic") else "S"
+
+
+def marked(text: str, *rows: dict) -> str:
+    """Mark numbers or conclusions that depend on a diagnostic result."""
+    return f"{text} [D]" if text != "n/a" and any(v.get("diagnostic") for v in rows) else text
 
 
 def error_k(v_t, v_trim, temp) -> float | None:
@@ -250,6 +287,9 @@ def markdown(out_dir: Path, values: dict, record_id: str, streams: dict | None =
             if u.variant in ("fc", "full") and u.wave == "fast10us"}
     fc_trim = {c: base.get((c, 27, 1.2), {}).get("ptat") for c in ("tt", "ss", "ff")}
     done = sum(v.get("ptat") is not None for v in values.values())
+    schematic_count = sum(model(v) == "S" for u, v in values.items()
+                          if not breakdown.is_first_cut(u.variant))
+    diagnostic_count = sum(model(v) == "D" for v in values.values())
     out = [f"# Record {record_id}: ptat_ctat_core characterization", ""]
     if done < len(values):
         out += [f"> **PARTIAL RECORD: {done} of {len(values)} units have results.** "
@@ -270,6 +310,13 @@ def markdown(out_dir: Path, values: dict, record_id: str, streams: dict | None =
         "section 5), no device mismatch is sampled, and there are no layout "
         "parasitics, so this record states no 3-sigma accuracy.",
         "",
+        f"**Second-cut reference model:** {schematic_count} schematic-model results (S), "
+        f"{diagnostic_count} diagnostic results (D). "
+        "D uses `selft=0` on all three reference junctions. A number tagged [D] uses "
+        "at least one diagnostic input, including the trim where applicable. "
+        "The diagnostic units remain open for schematic-model retries. "
+        "First-cut decks run without the reference.",
+        "",
         f"- DUT netlist: `design/ptat_ctat_core.spice`, sha256 `{sha}`",
         f"- Bias: `design/por_vref.spice`, sha256 "
         f"`{hashlib.sha256(run.REF_NETLIST.read_bytes()).hexdigest()}`, simulated with the "
@@ -279,9 +326,8 @@ def markdown(out_dir: Path, values: dict, record_id: str, streams: dict | None =
         f"{list(run.TEMPS)} C; supplies {list(run.SUPPLIES)} V",
         "- `klt sim` deck-list runs and backend: " + ("; ".join(jobs) or "none"),
         "- Start state: transient `uic` from 0 V; no `.ic`, `.nodeset` or forced "
-        "bias. Solver options, tried in order until the transient finishes; units "
-        "finished per setting: " + "; ".join(
-            f"`{o[0]}`{' + reference junctions selft=0' if o[2] else ''}: "
+        "bias. Selected results by solver attempt: " + "; ".join(
+            f"{k}: `{o[0]}`{' + selft=0 where a reference is present' if o[2] else ''}, "
             f"{sum(v.get('attempt') == k for v in values.values())}"
             for k, o in enumerate(run.SOLVERS)) + ". With the reference in the deck a "
         "unit can stop on the reference's `npn13G2` startup junction (\"The temperature "
@@ -309,40 +355,42 @@ def markdown(out_dir: Path, values: dict, record_id: str, streams: dict | None =
         f"Active: |I_E(Q1)| >= {run.ACTIVE_A * 1e6:g} uA and |V(a) - V(b)| <= "
         f"{LOOP_CLOSED_V * 1e3:g} mV in the final window.",
         "",
-        "| waveform | units | with a result | bias active at end | not active |",
-        "|---|---|---|---|---|",
+        "| waveform | units | S results | S bias active | D results | D bias active | bias inactive (model) |",
+        "|---|---|---|---|---|---|---|",
     ]
     for wave in run.WAVES:
         units = {u: v for u, v in full.items() if u.group == wave}
-        ran = {u: v for u, v in units.items() if v.get("ptat") is not None}
-        bad = [f"{u.corner}/{u.temp}C/{u.vdd}V" for u, v in ran.items() if not active(v)]
-        out.append(f"| {wave} | {len(units)} | {len(ran)} "
-                   f"| {sum(active(v) for v in ran.values())} | {', '.join(bad) or 'none'} |")
+        schematic = [v for v in units.values() if model(v) == "S"]
+        diagnostic = [v for v in units.values() if model(v) == "D"]
+        bad = [f"{u.corner}/{u.temp}C/{u.vdd}V ({model(v)})" for u, v in units.items()
+               if v.get("ptat") is not None and not active(v)]
+        out.append(f"| {wave} | {len(units)} | {len(schematic)} | {sum(map(active, schematic))} "
+                   f"| {len(diagnostic)} | {sum(map(active, diagnostic))} | {', '.join(bad) or 'none'} |")
     out += unfinished(out_dir, values, streams)
     dips = [v for u, v in full.items() if u.group == "brownout" and v.get("iq1_before") is not None]
     out += ["", "Brown-out detail over the units that ran: I_E(Q1) before the dip "
-            f"{span([v.get('iq1_before') for v in dips], 1e6)} uA, at the 0.30 V bottom "
-            f"{span([v.get('iq1_dip') for v in dips], 1e6, 4)} uA.", "",
+            f"{marked(span([v.get('iq1_before') for v in dips], 1e6), *dips)} uA, at the 0.30 V bottom "
+            f"{marked(span([v.get('iq1_dip') for v in dips], 1e6, 4), *dips)} uA.", "",
             "## PTAT, CTAT and temperature error at every point", "",
             "Values from `fast10us`. Slope is (V(125) - V(-40)) / 165 K at that supply. "
             "`curv` is PTAT at 27 C minus the straight line through the -40 and "
             "125 C points (CTAT likewise). Headroom is min(V, VDD - V) less half "
             "the peak-to-peak ripple.", "",
-            "The last two columns are the first cut's error after its own 27 C / 1.20 V "
-            "trim (recorded tt values, or this campaign's reruns of the frozen netlist at "
-            "`ss` and `ff`; `n/a` where neither exists) and, at +125 C, the `pt`-branch "
+            "The first-cut table uses its own 27 C / 1.20 V trim "
+            "(recorded tt values or reruns of the frozen netlist at ss and ff). "
+            "At +125 C, the second-cut table gives the `pt`-branch "
             "cascode's drain-source voltage `sp - pt` (mV): below about 0.1 V at 125 C "
             "the cascode no longer pins the output mirror's drain to the other two.",
             "", "Second cut:", "",
             "| corner | VDD | PTAT -40/27/125 (V) | slope (mV/K) | PTAT curv (mV) "
             "| E -40 (K) | E 27 (K) | E 125 (K) | CTAT -40/27/125 (V) "
             "| CTAT slope (mV/K) | CTAT curv (mV) | PTAT headroom (V) | CTAT headroom (V) "
-            "| cascode sp-pt at 125 C (mV) |",
-            "|" + "---|" * 14]
+            "| cascode sp-pt at 125 C (mV) | model -40/27/125 (trim) |",
+            "|" + "---|" * 15]
     errors, heads = [], {"ptat": [], "ctat": []}
-    slopes = []
+    slopes, slope_inputs = [], []
     for corner in corners:
-        trim = g.get("full", "fast10us", corner, 27, 1.2).get("ptat")
+        trim = g.get("full", "fast10us", corner, 27, 1.2)
         for vdd in run.SUPPLIES:
             pts = {t: g.get("full", "fast10us", corner, t, vdd) for t in run.TEMPS}
             cells, extra = [corner, f"{vdd}"], {}
@@ -358,27 +406,30 @@ def markdown(out_dir: Path, values: dict, record_id: str, streams: dict | None =
                     if x is not None and pp is not None:
                         h = min(x, vdd - x) - pp / 2
                         room.append(h)
-                        heads[name].append((h, corner, t, vdd))
+                        heads[name].append((h, corner, t, vdd, (pts[t],)))
                 extra[name] = ("/".join(fmt(x) for x in v), slope, curv,
                                min(room) if len(room) == 3 else None)
-            errs = [error_k(pts[t].get("ptat"), trim, t) for t in run.TEMPS]
-            errors += [(e, corner, t, vdd) for e, t in zip(errs, run.TEMPS) if e is not None]
+            errs = [error_k(pts[t].get("ptat"), trim.get("ptat"), t) for t in run.TEMPS]
+            errors += [(e, corner, t, vdd, (pts[t], trim))
+                       for e, t in zip(errs, run.TEMPS) if e is not None]
             p, c = extra["ptat"], extra["ctat"]
             if p[1] is not None:
                 slopes.append(p[1])
+                slope_inputs.extend(pts.values())
             cells += [p[0], fmt(p[1], 1e3), fmt(p[2], 1e3, 2)]
             cells += [fmt(e, 1, 2) for e in errs]
             cells += [c[0], fmt(c[1], 1e3), fmt(c[2], 1e3, 2), fmt(p[3]), fmt(c[3])]
             hot = pts[125]
             cells += [fmt(None if None in (hot.get("sp"), hot.get("pt"))
                           else hot["sp"] - hot["pt"], 1e3, 0)]
+            cells.append("/".join(model(pts[t]) for t in run.TEMPS) + f" ({model(trim)})")
             out.append("| " + " | ".join(cells) + " |")
 
     def worst(items, key):
         if not items:
             return "n/a"
-        v, corner, t, vdd = key(items)
-        return f"{v:.3f} at {corner} / {t} C / {vdd} V"
+        v, corner, t, vdd, rows = key(items, key=lambda item: item[:4])
+        return marked(f"{v:.3f} at {corner} / {t} C / {vdd} V", *rows)
 
     out += ["", "First cut beside it, error after its own 27 C / 1.20 V trim (K):", "",
             "| corner | VDD | E -40 (K) | E 27 (K) | E 125 (K) | source |", "|---|---|---|---|---|---|"]
@@ -391,24 +442,28 @@ def markdown(out_dir: Path, values: dict, record_id: str, streams: dict | None =
                        + f" | {src} |" if fc_trim[corner] else
                        f"| {corner} | {vdd} | n/a | n/a | n/a | no 27 C / 1.20 V value |")
 
+    def named_points(pin, temp):
+        points = []
+        for corner in corners:
+            v = g.get("full", "fast10us", corner, temp, 1.08)
+            points.append(f"{corner} {marked(fmt(v.get(pin)), v)}")
+        return ", ".join(points)
+
     out += ["", f"- Error range: {worst(errors, min)} to {worst(errors, max)} (K)",
-            f"- PTAT slope: {span(slopes, 1e3)} mV/K (proposed row 5: >= "
+            f"- PTAT slope: {marked(span(slopes, 1e3), *slope_inputs)} mV/K (proposed row 5: >= "
             f"{SLOPE_MIN * 1e3:g})",
             f"- Smallest PTAT headroom: {worst(heads['ptat'], min)}; smallest CTAT "
             f"headroom: {worst(heads['ctat'], min)}; values are volts (proposed: >= {HEADROOM_V} V)",
-            "- Named points at 1.08 V, PTAT at +125 C: "
-            + ", ".join(f"{c} {fmt(g.get('full', 'fast10us', c, 125, 1.08).get('ptat'))}"
-                        for c in corners),
-            "- Named points at 1.08 V, CTAT at -40 C: "
-            + ", ".join(f"{c} {fmt(g.get('full', 'fast10us', c, -40, 1.08).get('ctat'))}"
-                        for c in corners),
+            f"- Named points at 1.08 V, PTAT at +125 C: {named_points('ptat', 125)}",
+            f"- Named points at 1.08 V, CTAT at -40 C: {named_points('ctat', -40)}",
             "", "## Signed error at tt, 1.20 V", "",
-            "| T (C) | PTAT (V) | CTAT (V) | E (K) |", "|---|---|---|---|"]
-    trim = g.get("full", "fast10us", "tt", 27, 1.2).get("ptat")
+            "| T (C) | PTAT (V) | CTAT (V) | E (K) | model (trim) |", "|---|---|---|---|---|"]
+    trim = g.get("full", "fast10us", "tt", 27, 1.2)
     for t in (-40, 0, 27, 50, 85, 125):
         v = g.get("full", "fast10us", "tt", t, 1.2)
         out.append(f"| {t} | {fmt(v.get('ptat'), 1, 4)} | {fmt(v.get('ctat'), 1, 4)} "
-                   f"| {fmt(error_k(v.get('ptat'), trim, t), 1, 2)} |")
+                   f"| {fmt(error_k(v.get('ptat'), trim.get('ptat'), t), 1, 2)} "
+                   f"| {model(v)} ({model(trim)}) |")
 
     def control(variant, t):
         if variant == "full":
@@ -418,6 +473,9 @@ def markdown(out_dir: Path, values: dict, record_id: str, streams: dict | None =
     def ctrl_error(variant, t):
         # Each die is trimmed at 27 C with its own inserted error present.
         return error_k(control(variant, t).get("ptat"), control(variant, 27).get("ptat"), t)
+
+    def ctrl_mark(text, t, *variants):
+        return marked(text, *(control(v, temp) for v in variants for temp in (t, 27)))
 
     def diff(a, b):
         return None if a is None or b is None else a - b
@@ -442,9 +500,13 @@ def markdown(out_dir: Path, values: dict, record_id: str, streams: dict | None =
             on0, on1 = ctrl_error("full", t), ctrl_error(on_v, t)
             induced = diff(off1, off0)
             agree = "n/a" if induced is None else ("yes" if abs(induced - hand) <= agree_k else "**no**")
-            out.append(f"| {t} | {hand:.2f} | {fmt(off0, 1, 2)} | {fmt(off1, 1, 2)} "
-                       f"| {fmt(induced, 1, 2)} | {agree} | {fmt(on0, 1, 2)} | {fmt(on1, 1, 2)} "
-                       f"| {fmt(diff(on1, on0), 1, 2)} |")
+            out.append(f"| {t} | {hand:.2f} | {ctrl_mark(fmt(off0, 1, 2), t, 'off')} "
+                       f"| {ctrl_mark(fmt(off1, 1, 2), t, off_v)} "
+                       f"| {ctrl_mark(fmt(induced, 1, 2), t, 'off', off_v)} "
+                       f"| {ctrl_mark(agree, t, 'off', off_v)} "
+                       f"| {ctrl_mark(fmt(on0, 1, 2), t, 'full')} "
+                       f"| {ctrl_mark(fmt(on1, 1, 2), t, on_v)} "
+                       f"| {ctrl_mark(fmt(diff(on1, on0), 1, 2), t, 'full', on_v)} |")
     out += ["", "## Buffer-offset and mirror-mismatch controls (tt, 1.20 V)", "",
             f"`bvos`: {run.BUF_VOS_V * 1e3:+g} mV at the PTAT buffer input. `mm`: output "
             f"mirror `M3` {run.MIRROR_MISMATCH:.0%} wider. A mirror error that is a "
@@ -457,18 +519,20 @@ def markdown(out_dir: Path, values: dict, record_id: str, streams: dict | None =
             ("buffer offset, cancellation on", "on_bvos", "full"),
             ("mirror mismatch, cancellation off", "off_mm", "off"),
             ("mirror mismatch, cancellation on", "on_mm", "full")):
-        shift = diff(control(variant, 27).get("ptat"), control(base, 27).get("ptat"))
-        out.append(f"| {label} | {fmt(shift, 1e3, 2)} "
-                   f"| {fmt(diff(ctrl_error(variant, -40), ctrl_error(base, -40)), 1, 2)} "
-                   f"| {fmt(diff(ctrl_error(variant, 125), ctrl_error(base, 125)), 1, 2)} |")
+        point, baseline = control(variant, 27), control(base, 27)
+        shift = diff(point.get("ptat"), baseline.get("ptat"))
+        induced = [diff(ctrl_error(variant, t), ctrl_error(base, t)) for t in (-40, 125)]
+        out.append(f"| {label} | {marked(fmt(shift, 1e3, 2), point, baseline)} "
+                   f"| {ctrl_mark(fmt(induced[0], 1, 2), -40, variant, base)} "
+                   f"| {ctrl_mark(fmt(induced[1], 1, 2), 125, variant, base)} |")
     out += ["", "## Supply current, ripple and settling", "",
-            "`IDD` includes core, buffers, startup and clock-driven switches, with the "
+            "`IDD` includes the reference, core, buffers, startup and clock-driven switches, with the "
             "section 1 analog loads; it excludes the oscillator. Settling: time after "
             "the supply arrives until every later sequence mean of PTAT stays within "
             f"+/-{SETTLE_BAND_K} K of the final value (observed for "
             f"{run.SETTLE_CYCLES * run.SEQ_S * 1e6:.0f} us).", "",
             "| waveform | T (C) | IDD (uA) | PTAT ripple p-p (mV) | CTAT ripple p-p (mV) "
-            "| settling (us) | units not settled |", "|" + "---|" * 7]
+            "| settling (us) | units not settled | S/D results |", "|" + "---|" * 8]
     for wave in run.WAVES:
         for t in run.TEMPS:
             rows = [v for u, v in full.items()
@@ -477,21 +541,26 @@ def markdown(out_dir: Path, values: dict, record_id: str, streams: dict | None =
             out.append(f"| {wave} | {t} | {span([v.get('idd') for v in rows], 1e6, 2)} "
                        f"| {span([v.get('ptat_pp') for v in rows], 1e3, 2)} "
                        f"| {span([v.get('ctat_pp') for v in rows], 1e3, 2)} "
-                       f"| {span(settle, 1, 0)} | {sum(s is None for s in settle)} |")
+                       f"| {span(settle, 1, 0)} | {sum(s is None for s in settle)} "
+                       f"| {sum(model(v) == 'S' for v in rows)}/{sum(model(v) == 'D' for v in rows)} |")
     q = g.get("full", "fast10us", "tt", 27, 1.2)
     q25 = g.get("full", "fast10us", "tt", run.QUOTED_TEMP, 1.2)
     drift = [abs(v[f"{n}_x2"] / v[n] - 1) for v in full.values() for n in ("ptat", "idd")
              if v.get(n) and v.get(f"{n}_x2") is not None]
     out += ["", f"Quoted row 6 point (`tt`, 25 C, 1.20 V; nearest run 27 C where 25 C "
-            f"is missing): **{fmt(q25.get('idd'), 1e6, 2)} uA** (27 C: "
-            f"{fmt(q.get('idd'), 1e6, 2)} uA) over {run.AVG_SEQS * run.SEQ_S * 1e6:.0f} us. "
+            f"is missing): **{marked(fmt(q25.get('idd'), 1e6, 2), q25)} uA** (27 C: "
+            f"{marked(fmt(q.get('idd'), 1e6, 2), q)} uA) over {run.AVG_SEQS * run.SEQ_S * 1e6:.0f} us. "
             "Largest change of a mean (PTAT or IDD) when the window is doubled, over "
-            f"all full-circuit units: {'n/a' if not drift else f'{max(drift):.3%}'}."]
-    out += current_table(g, fc)
-    out += breakdown_table(g, fc, streams)
+            f"all full-circuit units: {marked(f'{max(drift):.3%}', *full.values()) if drift else 'n/a'}."]
+    out += current_table(g)
+    out += breakdown_table(g, fc)
     out += area_table()
-    out += ["", "No unit is graded. Raw per-unit ngspice output is in "
-            f"`{record_id}/stdout.json.gz`; decks are regenerated by `run.py`.", ""]
+    out += ["", "No unit is graded. `stdout.json.gz` has each unit's transcript "
+            "in reversible UTF-8 (Python `surrogateescape`). `selected.json.gz` "
+            "has each selected unit's solver attempt, deck text and reported SHA-256 "
+            "hashes of the deck and stdout. A superseded diagnostic run is retained "
+            "as `diagnostic_result` with its own transcript and hashes. "
+            f"Both files are in `{record_id}/`.", ""]
     return "\n".join(out)
 
 
@@ -512,12 +581,9 @@ def unfinished(out_dir: Path, values: dict, streams: dict) -> list[str]:
     return out
 
 
-def current_table(g: Grid, fc: dict) -> list[str]:
+def current_table(g: Grid) -> list[str]:
     """Total VDD current of reference + core against the proposed row 6 budget."""
-    rows = []
-    for t in (25, 27, 125):
-        v = g.get("full", "fast10us", "tt", t, 1.2)
-        rows.append((t, v.get("idd"), v.get("vref")))
+    rows = {t: g.get("full", "fast10us", "tt", t, 1.2) for t in (25, 27, 125)}
     out = ["", "## Supply current against the budget", "",
            "`IDD` is the total into the VDD pin of the reference (`por_vref`) and the "
            "core with both buffers, startup and the section 1 analog loads, averaged over "
@@ -525,31 +591,42 @@ def current_table(g: Grid, fc: dict) -> list[str]:
            "The first cut's core alone drew 6.49 uA at 27 C and 8.44 uA at 125 C "
            f"({FIRST_RECORD}). The reference alone drew 5.8 to 7.4 uA over its grid "
            "(2026-12-26-pvt-spec).", "",
-           "| T (C) | reference + core (uA) | vref (V) | proposed row 6 (uA) |",
-           "|---|---|---|---|"]
-    for t, i, vref in rows:
-        out.append(f"| {t} | {fmt(i, 1e6, 2)} | {fmt(vref, 1, 3)} | {IQ_BUDGET_A * 1e6:g} |")
-    measured = {t: i for t, i, _ in rows}
+           "| T (C) | reference + core (uA) | vref (V) | proposed row 6 (uA) | model |",
+           "|---|---|---|---|---|"]
+    for t, v in rows.items():
+        out.append(f"| {t} | {fmt(v.get('idd'), 1e6, 2)} | {fmt(v.get('vref'), 1, 3)} "
+                   f"| {IQ_BUDGET_A * 1e6:g} | {model(v)} |")
+    quoted, nearest = rows[25], rows[27]
+    diagnostic = (quoted if quoted.get("idd") is not None else nearest).get("diagnostic", False)
     others = sum(i for _, i in IQ_OTHER_A)
     out += ["", "Other consumers of the proposed row 6 (recorded or budgeted elsewhere, "
             "not simulated here): " + "; ".join(f"{name} {i * 1e6:.2f} uA" for name, i in IQ_OTHER_A)
-            + ".", "", budget_conclusion(measured.get(25), measured.get(27), others), ""]
+            + ".", "", budget_conclusion(quoted.get("idd"), nearest.get("idd"), others, diagnostic), ""]
     return out
 
 
-def budget_conclusion(i25: float | None, i27: float | None, others: float) -> str:
+def budget_conclusion(i25: float | None, i27: float | None, others: float,
+                      diagnostic: bool = False) -> str:
     """What the measured reference + core current says about row 6."""
     limit = f"{IQ_BUDGET_A * 1e6:g} uA"
-    quoted = ("The 25 C quoted point was measured." if i25 is not None else
-              "The 25 C quoted point is not available.")
+    quoted = "The 25 C quoted point is not available."
+    if i25 is not None:
+        quoted = ("The 25 C quoted point has a diagnostic result [D]." if diagnostic else
+                  "The 25 C quoted point was measured.")
     t, i = (25, i25) if i25 is not None else (27, i27)
     if i is None:
         return (f"{quoted} Reference + core was not measured at 25 or 27 C, so this "
                 "record draws no conclusion about row 6.")
     total = i + others
-    text = (f"{quoted} Measured subtotal (reference + core, {t} C): {i * 1e6:.2f} uA. "
+    label = " [D]" if diagnostic else ""
+    text = (f"{quoted} Measured subtotal (reference + core, {t} C): {i * 1e6:.2f} uA{label}. "
             f"Macro estimate (that subtotal plus the figures above, not a measurement): "
-            f"{total * 1e6:.2f} uA. ")
+            f"{total * 1e6:.2f} uA{label}. ")
+    if diagnostic:
+        relation = "exceeds" if i > IQ_BUDGET_A else "is within"
+        estimate = "exceeds" if total > IQ_BUDGET_A else "is within"
+        return (text + f"The diagnostic subtotal {relation} {limit} and the estimate {estimate} it. "
+                "The schematic-model subtotal is still open at this point.")
     if i > IQ_BUDGET_A:
         return text + (f"**The measured subtotal alone exceeds {limit}: row 6 is not met "
                        "by this design.**")
@@ -560,8 +637,8 @@ def budget_conclusion(i25: float | None, i27: float | None, others: float) -> st
                    "demonstrate that row 6 is met.")
 
 
-def breakdown_table(g: Grid, fc: dict, streams: dict) -> list[str]:
-    """The first cut's supply-induced error at 125 C split by idealisation."""
+def breakdown_table(g: Grid, fc: dict) -> list[str]:
+    """Paired-supply effects and single-supply observations at 125 C."""
     def e(variant, vdd, trim):
         v = g.get(variant, "fast10us", "tt", 125, vdd).get("ptat")
         return error_k(v, trim, 125)
@@ -576,12 +653,12 @@ def breakdown_table(g: Grid, fc: dict, streams: dict) -> list[str]:
     out = ["", "## First cut: the 1.08 V error at 125 C by term", "",
            f"The frozen first cut (`a72ccdf`, sha256 `{breakdown.SHA256[:12]}`) at `tt`, "
            "125 C, with the trim of its recorded 27 C / 1.20 V point "
-           f"({fmt(trim, 1, 4)} V). Each variant replaces one limit by an ideal element "
-           "(breakdown.py); its share is the supply-induced error it removes: "
-           "[E(1.08 V) - E(1.20 V)] of the first cut minus the same difference of the "
-           "variant. The loop-gain term is also read directly from the recorded residual "
-           "V(a) - V(b) (`ab`), which enters the PTAT as -R2/R1 * d(ab).", "",
-           "| variant | idealised | E 125 C, 1.08 V (K) | E 125 C, 1.20 V (K) | supply-induced (K) | share (K) |",
+           f"({fmt(trim, 1, 4)} V). The paired effect is [E(1.08 V) - E(1.20 V)] "
+           "of the first cut minus the same difference of the variant. "
+           "`fc_cascode` raises the mirror, cascodes, bias copy, startup and amplifier "
+           "PMOS rail by 0.24 V. The paired effect of that intervention covers all of "
+           "those changes. An individual cascode-headroom share remains unassigned.", "",
+           "| variant | experiment | E 125 C, 1.08 V (K) | E 125 C, 1.20 V (K) | supply-induced (K) | paired effect (K) |",
            "|---|---|---|---|---|---|"]
     ab = {(v, vdd): g.get(v, "fast10us", "tt", 125, vdd).get("ab")
           for v in ("fc", "fc_gain") for vdd in (1.08, 1.2)}
@@ -590,49 +667,56 @@ def breakdown_table(g: Grid, fc: dict, streams: dict) -> list[str]:
         abs(ab["fc_gain", vdd]) <= GAIN_RESIDUAL_MAX * abs(ab["fc", vdd])
         for vdd in (1.08, 1.2))
     shares, single, no_share = {}, [], []
+    rail_effect = None
     for v in breakdown.VARIANTS:
         e1, e2 = e(v, 1.08, trim), e(v, 1.2, trim)
-        share = None
-        if None not in (e1, e2, first[1.08], first[1.2]) and (v != "fc_gain" or gain_verified):
-            share = (first[1.08] - first[1.2]) - (e1 - e2)
-        if v != "fc":
-            if share is None:
+        effect = None
+        if v != "fc" and None not in (e1, e2, first[1.08], first[1.2]):
+            effect = (first[1.08] - first[1.2]) - (e1 - e2)
+        if v == "fc_cascode":
+            rail_effect = effect
+        elif v != "fc":
+            if effect is None or (v == "fc_gain" and not gain_verified):
                 no_share.append(v)
             else:
-                shares[v] = share
+                shares[v] = effect
+        if v != "fc":
             for vdd, mine, other in ((1.08, e1, e2), (1.2, e2, e1)):
                 if other is None and None not in (mine, first[vdd]):
                     single.append(f"`{v}` changes E at {vdd:.2f} V by {mine - first[vdd]:+.2f} K")
         out.append(f"| `{v}` | {breakdown.idealisation(v)} | {fmt(e1, 1, 2)} | {fmt(e2, 1, 2)} "
                    f"| {fmt(None if None in (e1, e2) else e1 - e2, 1, 2)} "
-                   f"| {fmt(share, 1, 2)} |")
+                   f"| {fmt(effect, 1, 2)} |")
     if single:
-        out += ["", "Single-supply observations (not supply-induced shares, and not in "
-                "the sum below): " + "; ".join(single) + "."]
+        out += ["", "At a single supply: " + "; ".join(single) + "."]
     if not gain_verified:
         out += ["", "No share is attributed to loop gain: `fc_gain` adds "
                 f"{breakdown.GAIN_BOOST} V/V to the amplifier's transfer, and no run shows "
                 f"it cutting |V(a) - V(b)| to {GAIN_RESIDUAL_MAX:g} of the unmodified value "
                 "at both supplies."]
-    ab = {vdd: g.get("fc", "fast10us", "tt", 125, vdd).get("ab") for vdd in (1.08, 1.2)}
-    if None not in ab.values():
-        out += ["", f"Residual V(a) - V(b) of the first cut at 125 C: {ab[1.08] * 1e3:.3f} mV at "
-                f"1.08 V and {ab[1.2] * 1e3:.3f} mV at 1.20 V; through -{RATIO:g} x d(ab) that is "
-                f"{-RATIO * (ab[1.08] - ab[1.2]) * 1e3:+.3f} mV of PTAT, or "
-                f"{run.T0 * -RATIO * (ab[1.08] - ab[1.2]) / (trim or 1) * 1e0:+.2f} K"
-                " of supply-induced error (a positive value opposes the cascode term)."]
+    for variant, label in (("fc", "unmodified first cut"), ("fc_cascode", "combined rail lift")):
+        a1 = g.get(variant, "fast10us", "tt", 125, 1.08).get("ab")
+        a2 = g.get(variant, "fast10us", "tt", 125, 1.2).get("ab")
+        if None not in (a1, a2) and trim:
+            delta = a1 - a2
+            residual_k = -RATIO * delta * run.T0 / trim
+            out += ["", f"Loop residual change, {label}: d(V(a) - V(b)) = {delta * 1e6:+.2f} uV "
+                    f"from 1.20 V to 1.08 V. Via -{RATIO:g} x d(ab), this contributes "
+                    f"{residual_k:+.2f} K to the supply-induced error."]
     if None not in first.values():
         total = first[1.08] - first[1.2]
         known = list(shares.values())
         head = (f"Total supply-induced error of the first cut at 125 C: {total:+.2f} K "
                 f"(recorded: {recorded[1.08] - recorded[1.2]:+.2f} K). ")
-        out += ["", head + (
-            f"Sum of the shares measured at both supplies ({len(known)}): {sum(known):+.2f} K; "
-            f"remainder against the total: **{total - sum(known):+.2f} K**. The shares are "
-            "each measured against the unmodified first cut and need not add to the total "
-            "where two limits act on the same node." if known else
-            "No variant has a share measured at both supplies.")
-            + (" No share: " + ", ".join(f"`{v}`" for v in no_share) + "." if no_share else "")]
+        out += ["", head +
+                f"Sum of isolated shares ({len(known)}): {sum(known):+.2f} K. "
+                f"**Unassigned to individual terms: {total - sum(known):+.2f} K.**"]
+        if rail_effect is not None:
+            out += [f"The combined rail lift accounts for {rail_effect:+.2f} K as one intervention, "
+                    f"leaving {total - rail_effect:+.2f} K after subtracting that effect alone."]
+        if no_share:
+            out += ["Individual shares are also unavailable for "
+                    + ", ".join(f"`{v}`" for v in no_share) + "."]
     return out
 
 
@@ -664,5 +748,12 @@ def write_record(out_dir: Path, record_id: str) -> None:
             gzip.compress(path.read_bytes(), mtime=0))
     (bundle / "stdout.json.gz").write_bytes(
         gzip.compress(json.dumps(streams, sort_keys=True).encode(), mtime=0))
+    selected = {u.uid: {"attempt": v["attempt"], **v["evidence"]}
+                for u, v in values.items() if "evidence" in v}
+    for u, v in values.items():
+        if "diagnostic_result" in v:
+            selected[u.uid]["diagnostic_result"] = v["diagnostic_result"]
+    (bundle / "selected.json.gz").write_bytes(
+        gzip.compress(json.dumps(selected, sort_keys=True).encode(), mtime=0))
     md.write_text(text)
     print(md)

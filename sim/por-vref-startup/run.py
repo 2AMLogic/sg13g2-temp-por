@@ -26,7 +26,8 @@ record reads each unit from the first attempt that passed and reports any
 Q3 self-heating overrides separately. ``--dry-run`` writes to OUT/preview and
 uses no attempt. A retry that launched no job (NOT_LAUNCHED) is removed, so
 the same setting runs next time. ``resume`` writes an archived record's own
-reports back as run directories, so ``retry`` continues that campaign. With
+reports back as run directories if their deck hashes match this generator.
+Both ``resume`` and ``retry`` require the generator used for the earlier runs. With
 ``PREVIOUS`` (an earlier record ID), the record compares measurements at
 matching points.
 Characterization against proposed spec rows: no pass/fail limit is applied.
@@ -238,7 +239,7 @@ def generated() -> dict[str, str]:
 
 
 def write_campaign(out: Path, capacity: str = "spot", attempt: int = 0,
-                   only: set[str] | None = None) -> Path:
+                   only: set[str] | None = None, netlist: str | None = None) -> Path:
     """Write the unit decks and the one deck-list request into ``out``.
 
     Every deck is rendered from one read of the exported netlist, so a request
@@ -247,7 +248,8 @@ def write_campaign(out: Path, capacity: str = "spot", attempt: int = 0,
     reads as Spot. ``only`` limits the request to those unit ids.
     """
     (out / "decks").mkdir(parents=True, exist_ok=True)
-    netlist = NETLIST.read_text()
+    if netlist is None:
+        netlist = NETLIST.read_text()
     entries = []
     for uid, variant, kind, corner, temp, vdd in units():
         if only is not None and uid not in only:
@@ -286,12 +288,12 @@ def klt_sim(request: Path, args: list[str]) -> int:
 
 
 def submit(out: Path, extra: list[str], capacity: str = "spot", attempt: int = 0,
-           only: set[str] | None = None) -> int:
+           only: set[str] | None = None, netlist: str | None = None) -> int:
     """Launch one attempt and wait for it. The job id is printed at launch.
     A dry run goes to ``out``/preview, outside the executed attempts."""
     if is_dry_run(extra):
         out = out / "preview"
-    request = write_campaign(out, capacity, attempt, only)
+    request = write_campaign(out, capacity, attempt, only, netlist)
     wait = os.environ.get("KLT_BATCH_CAPACITY_WAIT_S", "600")
     return klt_sim(request, ["--wait-for-capacity", wait, *extra])
 
@@ -364,6 +366,8 @@ def retry(out: Path, extra: list[str], capacity: str = "spot", compare: set[str]
     no schematic-model result, and the units of ``compare``, which have one."""
     from record import Campaign
     campaign = Campaign.of_run(out)
+    netlist = NETLIST.read_text()
+    campaign.verify_decks(netlist)
     pending = pending_ids(campaign)
     if not pending and not compare:
         print("All units passed. Nothing to compare. No retry needed.")
@@ -373,10 +377,10 @@ def retry(out: Path, extra: list[str], capacity: str = "spot", compare: set[str]
     if attempt >= len(SOLVERS):
         raise SystemExit(f"solver ladder exhausted after {len(SOLVERS)} attempts")
     if is_dry_run(extra):
-        return submit(out, extra, capacity, attempt, only)
+        return submit(out, extra, capacity, attempt, only, netlist)
     directory = out / f"retry{attempt}"
     directory.mkdir()  # Reserve the attempt before writing its request.
-    status = submit(directory, extra, capacity, attempt, only)
+    status = submit(directory, extra, capacity, attempt, only, netlist)
     if launched_nothing(directory):
         print((directory / "stdout.json").read_text(), file=sys.stderr)
         shutil.rmtree(directory)
@@ -403,9 +407,10 @@ def resume(record_id: str, out: Path) -> None:
     from record import Campaign
     if out.exists() and any(out.iterdir()):
         raise SystemExit(f"{out} is not empty; resume needs a fresh directory")
+    archived = Campaign.of_record(record_id)
+    archived.verify_decks(NETLIST.read_text())
     (out / "resumed-from").parent.mkdir(parents=True, exist_ok=True)
     (out / "resumed-from").write_text(record_id + "\n")
-    archived = Campaign.of_record(record_id)
     for attempt, raw in sorted(archived.report_bytes.items()):
         directory = out if attempt == 0 else out / f"retry{attempt}"
         (directory / "decks").mkdir(parents=True)

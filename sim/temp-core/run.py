@@ -146,6 +146,11 @@ def units() -> list[Unit]:
     return out
 
 
+def diagnostic_reference(u: Unit, attempt: int) -> bool:
+    """Whether this attempt disables self-heating on the reference junctions."""
+    return SOLVERS[attempt][2] and not breakdown.is_first_cut(u.variant)
+
+
 def timing(wave: str, vdd: float) -> tuple[float, float, list[tuple[float, float]]]:
     """(clock start, supply settled time, VDD PWL points); tstop follows."""
     scale = vdd / 1.2
@@ -348,32 +353,56 @@ def submit(out: Path, pattern: str, backend: str = "batch", attempt: int = 0,
 
 
 def retry(out: Path) -> int:
-    """Rerun, here, every unit under ``out`` that ran but did not finish."""
-    from record import completed, find_stdout, unverified
+    """Rerun attempted units until they finish with the schematic model."""
+    from record import (DECK_MISMATCH, NO_DECK_HASH, attempt_dir, completed, entries,
+                        find_stdout, verify_output)
 
-    pending = {}
-    for u in units():
-        data = find_stdout(out, u)
+    tried, complete = set(), set()
+
+    def inspect(u: Unit, attempt: int) -> None:
+        directory = attempt_dir(out, attempt)
+        data, rows = find_stdout(directory, u), entries(directory, u)
+        if not data and not rows:
+            return
+        tried.add(u.uid)
+        expected = deck(u, attempt)
+        saved = directory / u.group / "decks" / f"{u.uid}.spice"
+        has_deck = saved.is_file()
+        if has_deck and saved.read_bytes() != expected.encode():
+            raise SystemExit(f"{u.uid} at attempt {attempt}: {saved} differs from the current deck; "
+                             "use the matching generator or start a fresh campaign")
+        _, reason = verify_output(expected, data, rows)
+        if reason == DECK_MISMATCH:
+            raise SystemExit(f"{u.uid} at attempt {attempt}: {reason}; "
+                             "use the matching generator or start a fresh campaign")
+        if reason == NO_DECK_HASH and not has_deck:
+            raise SystemExit(f"{u.uid} at attempt {attempt}: no submitted deck or recorded deck hash")
         if not data:
-            continue
-        # A campaign of another design or generator has the same unit ids.
-        path = out / u.group / "decks" / f"{u.uid}.spice"
-        if not path.is_file() or path.read_text() != deck(u):
-            raise SystemExit(f"{u.uid}: {path} is not the current deck; "
-                             "not retrying this campaign")
-        if not completed(data.decode("utf-8", errors="replace"), u):
-            pending[u.uid] = u
-    for attempt in range(1, len(SOLVERS)):
+            return
+        if reason:
+            print(f"{u.uid} at attempt {attempt}: output not accepted ({reason})", file=sys.stderr)
+        elif not diagnostic_reference(u, attempt) and completed(data.decode(errors="replace"), u):
+            complete.add(u.uid)
+
+    members = units()
+    last_attempt = max((n for n in range(1, len(SOLVERS)) if attempt_dir(out, n).exists()),
+                       default=0)
+    for attempt in range(last_attempt + 1):
+        for u in members:
+            inspect(u, attempt)
+    pending_ids = tried - complete
+    pending = {u.uid: u for u in members if u.uid in pending_ids}
+    for attempt in range(last_attempt + 1, len(SOLVERS)):
         if not pending:
             break
-        directory = out / f"retry{attempt}"
+        directory = attempt_dir(out, attempt)
+        directory.mkdir()
         submit(directory, "", "local", attempt, set(pending))
         for uid, u in list(pending.items()):
-            data = find_stdout(directory, u)
-            if (data and not unverified(directory, u, attempt, data)
-                    and completed(data.decode("utf-8", errors="replace"), u)):
+            inspect(u, attempt)
+            if uid in complete:
                 del pending[uid]
-    print(f"still not finished: {sorted(pending) or 'none'}")
+    print(f"still without a schematic-model result: {sorted(pending) or 'none'}")
     return 0
 
 

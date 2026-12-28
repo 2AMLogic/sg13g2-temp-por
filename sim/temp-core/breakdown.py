@@ -1,12 +1,12 @@
-"""1.08 V error breakdown of the first cut (`a72ccdf`), one idealisation each.
+"""1.08 V error breakdown experiments on the first cut (`a72ccdf`).
 
 The first cut's netlist is frozen in first-cut/ptat_ctat_core-a72ccdf.spice.
-Each variant replaces one suspected limit by an ideal element at the same
-operating point, so the error it removes is that limit's share:
+The variants probe how changes to the circuit affect the 1.08 V error:
 
-- ``cascode``: the PMOS mirror with its bias copy and startup, the cascodes
-  and the core amplifier's PMOS side run from an ideal supply 0.24 V above
-  VDD, so the cascode stack above ``pt`` has the headroom it has at 1.32 V.
+- ``cascode``: an ideal supply 0.24 V above VDD lifts the PMOS mirror, its
+  bias copy and startup, the cascodes and the core amplifier's PMOS side.
+  It changes cascode headroom and the amplifier operating point together.
+  The historical unit ID identifies this combined experiment.
 - ``gain``: an ideal source in series with the amplifier output adds 10 V/V
   to its transfer. This does not multiply the amplifier's gain, so a share is
   read from it only if the residual V(a) - V(b) is seen to shrink (record.py).
@@ -97,4 +97,6 @@ def is_first_cut(variant: str) -> bool:
 
 
 def idealisation(variant: str) -> str:
+    if variant == "fc_cascode":
+        return "combined PMOS rail lift"
     return variant[3:] or "none"

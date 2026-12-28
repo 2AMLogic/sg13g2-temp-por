@@ -1,6 +1,7 @@
 """The committed temp-core benches stay in step with the netlist and generator."""
 
 import contextlib
+import gzip
 import hashlib
 import importlib.util
 import io
@@ -145,14 +146,15 @@ class BenchTests(unittest.TestCase):
         return code, printed.getvalue().strip()
 
     def test_retry_reads_each_stdout_once_and_reruns_what_did_not_finish(self):
-        units = [run.Unit(uid, "fast10us", "full", "fast10us", "tt", 27, 1.2)
-                 for uid in ("missing", "empty", "complete", "truncated", "malformed", "error")]
+        units = [run.Unit(uid, "fast10us", "fc" if uid == "first-cut" else "full",
+                          "fast10us", "tt", 27, 1.2)
+                 for uid in ("missing", "empty", "complete", "truncated", "malformed", "error", "first-cut")]
         by = {u.uid: u for u in units}
         end = run.stop_time("fast10us", 1.2)
         first = {"missing": None, "empty": b"", "complete": _stdout(end),
                  "truncated": _stdout(end / 2, 0.0),
-                 "malformed": b"\xff\xfe m_ptat = \xff garbage\x00\n",
-                 "error": b"Error: there aren't any circuits.\n"}
+                 "malformed": b"m_ptat = 0.6 from=1e-3 to=invalid\n",
+                 "error": b"Error: there aren't any circuits.\n", "first-cut": _stdout(end / 2)}
         unfinished = {"truncated", "malformed", "error"}
         submitted, reads = [], []
         real = record.find_stdout
@@ -170,11 +172,18 @@ class BenchTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp)
             for uid, data in first.items():
-                _place(out, by[uid], data)
+                if data == b"":
+                    # No simulator entry and an empty stream supply no evidence of a run.
+                    path = out / by[uid].group / "artifacts" / uid / "stdout.bin"
+                    path.parent.mkdir(parents=True)
+                    path.write_bytes(data)
+                else:
+                    _place(out, by[uid], data)
             code, printed = self._retry(out, units, submit, counting)
-        self.assertEqual((code, printed), (0, "still not finished: none"))
+        self.assertEqual((code, printed), (0, "still without a schematic-model result: none"))
         self.assertEqual([uid for d, uid in reads if d == out], list(first))
-        self.assertEqual(submitted, [("retry1", "local", 1, unfinished)])
+        self.assertEqual(submitted, [("retry1", "local", 1, unfinished | {"first-cut"}),
+                                     ("retry2", "local", 2, unfinished)])
 
     def test_retry_judges_one_read_of_a_stdout_that_changes(self):
         u = run.Unit("changing", "fast10us", "full", "fast10us", "tt", 27, 1.2)
@@ -185,7 +194,8 @@ class BenchTests(unittest.TestCase):
                 tmp = tempfile.TemporaryDirectory()
                 self.addCleanup(tmp.cleanup)
                 out = Path(tmp.name)
-                _deck(out, u, run.deck(u))
+                if first:
+                    _place(out, u, first)
                 served, reads, submitted = [first, second], [], []
 
                 def submit(directory, pattern, backend, attempt, only):
@@ -201,7 +211,7 @@ class BenchTests(unittest.TestCase):
                 self.assertEqual([d for d in reads if d == out], [out])
                 self.assertEqual(set().union(*submitted), {"changing"} if rerun else set())
 
-    def test_first_cut_breakdown_edits_one_limit_each(self):
+    def test_first_cut_breakdown_experiments_match_their_decks(self):
         import breakdown
         base = breakdown.netlist("fc")
         self.assertEqual(hashlib.sha256(breakdown.NETLIST.read_bytes()).hexdigest(), breakdown.SHA256)
@@ -265,14 +275,17 @@ class BenchTests(unittest.TestCase):
             row = json.loads(path.read_text())
             row["result"]["deck_sha256"] = hashlib.sha256(old.encode()).hexdigest()
             path.write_text(json.dumps(row))
-            _deck(out, u, old)
             values, streams = record.collect(out)
             self.assertNotIn("ptat", values[u])
             self.assertNotIn(u.uid, streams)
             self.assertIn("deck differs", values[u]["rejected"])
+            # Even if the deck on disk was regenerated, the recorded hash is stale.
+            self.assertEqual((out / u.group / "decks" / f"{u.uid}.spice").read_text(), run.deck(u))
             with mock.patch.dict(sys.modules, {"record": record}), \
-                 self.assertRaises(SystemExit):
+                 mock.patch.object(run, "submit") as submit, \
+                 self.assertRaisesRegex(SystemExit, "attempt 0: simulated deck differs"):
                 run.retry(out)
+            submit.assert_not_called()
             path.unlink()
             self.assertEqual(record.collect(out)[0][u]["rejected"],
                              "attempt 0: no deck hash recorded")
@@ -284,6 +297,87 @@ class BenchTests(unittest.TestCase):
             out = Path(tmp)
             _place(out / "retry2", u, data, attempt=1)
             self.assertNotIn("ptat", record.collect(out)[0][u])
+
+    def test_retry_rejects_altered_complete_stdout_and_checks_new_attempt(self):
+        u = self._unit("full_fast10us_tt_27_120")
+        end = run.stop_time(u.wave, u.vdd)
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            _place(out, u, _stdout(end, 0.50))
+            stdout = out / u.group / "artifacts" / u.uid / "stdout.bin"
+            stdout.write_bytes(_stdout(end, 0.55))
+            values, streams = record.collect(out)
+            self.assertIn("stdout differs", values[u]["rejected"])
+            self.assertNotIn(u.uid, streams)
+
+            def submit(directory, pattern, backend, attempt, only):
+                _place(directory, u, _stdout(end, 0.60), attempt)
+                return 0
+
+            launch = mock.Mock(side_effect=submit)
+            errors = io.StringIO()
+            with contextlib.redirect_stderr(errors):
+                code, printed = self._retry(out, [u], launch, record.find_stdout)
+            self.assertIn("attempt 0: output not accepted (stdout differs", errors.getvalue())
+            self.assertEqual([c.args[3] for c in launch.call_args_list], [1, 2])
+            self.assertEqual((code, printed), (0, "still without a schematic-model result: none"))
+
+    def test_diagnostic_result_stays_retryable_and_a_verified_schematic_result_wins(self):
+        u = self._unit("full_fast10us_tt_m40_108")
+        end = run.stop_time(u.wave, u.vdd)
+        diagnostic = _stdout(end, 0.50) + b"m_ab = 0\nm_iq1 = 3e-7\n"
+        schematic = _stdout(end, 0.51)
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            _place(out / "retry1", u, diagnostic, 1)
+            _place(out / "retry2", u, _stdout(end / 2), 2)
+            values, streams = record.collect(out)
+            self.assertEqual((values[u]["attempt"], values[u]["ptat"]), (1, 0.50))
+            self.assertTrue(values[u]["diagnostic"])
+            self.assertEqual(streams[u.uid], diagnostic.decode())
+            report = record.markdown(out, values, "diagnostic", streams)
+            self.assertIn("0 schematic-model results (S), 1 diagnostic results (D)", report)
+            self.assertIn("| fast10us | 81 | 0 | 0 | 1 | 1 | none |", report)
+            self.assertIn("| D/—/— (—) |", report)
+
+            def submit(directory, pattern, backend, attempt, only):
+                self.assertEqual(only, {u.uid})
+                _place(directory, u, schematic, attempt)
+                return 0
+
+            launch = mock.Mock(side_effect=submit)
+            self._retry(out, [u], launch, record.find_stdout)
+            launch.assert_called_once_with(out / "retry3", "", "local", 3, {u.uid})
+            values, streams = record.collect(out)
+            self.assertEqual((values[u]["attempt"], values[u]["ptat"]), (3, 0.51))
+            self.assertFalse(values[u]["diagnostic"])
+            self.assertEqual(streams[u.uid], schematic.decode())
+            earlier = values[u]["diagnostic_result"]
+            self.assertEqual((earlier["attempt"], earlier["stdout"]), (1, diagnostic.decode()))
+            self._retry(out, [u], launch, record.find_stdout)
+            launch.assert_called_once()
+
+    def test_unit_json_only_result_archives_verifiable_bytes(self):
+        u = self._unit("full_fast10us_tt_27_120")
+        data = _stdout(run.stop_time(u.wave, u.vdd)) + b"\xff\r\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "run"
+            _place(out / "retry1", u, data, 1)
+            baseline = record.first_cut_tt()
+            with mock.patch.object(record, "HERE", Path(tmp)), \
+                 mock.patch.object(record, "first_cut_tt", return_value=baseline):
+                record.write_record(out, "from-unit-json")
+            bundle = Path(tmp) / "records" / "from-unit-json"
+            selected = json.loads(gzip.decompress((bundle / "selected.json.gz").read_bytes()))
+            streams = json.loads(gzip.decompress((bundle / "stdout.json.gz").read_bytes()))
+        self.assertEqual(set(selected), {u.uid})
+        entry = selected[u.uid]
+        self.assertEqual(entry["attempt"], 1)
+        self.assertEqual(entry["deck"], run.deck(u, 1))
+        self.assertEqual(entry["deck_sha256"], hashlib.sha256(entry["deck"].encode()).hexdigest())
+        stdout = streams[u.uid].encode(errors="surrogateescape")
+        self.assertEqual(stdout, data)
+        self.assertEqual(entry["stdout_sha256"], hashlib.sha256(stdout).hexdigest())
 
     def test_corner_baselines_come_from_the_unmodified_first_cut(self):
         values = {u: {} for u in run.units()}
@@ -315,14 +409,28 @@ class BenchTests(unittest.TestCase):
         def table(points):
             values = {self._unit(f"{v}_fast10us_tt_125_{s}"): {"ptat": p, "ab": -5e-4}
                       for v, s, p in points}
-            return "\n".join(record.breakdown_table(
-                record.Grid(values), record.first_cut_tt(), {}))
+            return "\n".join(record.breakdown_table(record.Grid(values), record.first_cut_tt()))
 
         text = table([("fc_buffer", 108, 0.80), ("fc_gain", 108, 0.80),
                       ("fc_gain", 120, 0.80)])
-        self.assertIn("Single-supply observations", text)
-        self.assertIn("No variant has a share", text)
+        self.assertIn("At a single supply", text)
+        self.assertIn("Sum of isolated shares (0)", text)
         self.assertIn("No share is attributed to loop gain", text)
+
+    def test_combined_rail_lift_is_excluded_from_the_individual_shares(self):
+        values = {}
+        for variant, lo, hi, alo, ahi in (("fc", 0.79, 0.80, -4.778e-5, 0.0),
+                                          ("fc_cascode", 0.79, 0.795, -1.817e-5, 0.0)):
+            for supply, ptat, ab in ((108, lo, alo), (120, hi, ahi)):
+                values[self._unit(f"{variant}_fast10us_tt_125_{supply}")] = {"ptat": ptat, "ab": ab}
+        text = "\n".join(record.breakdown_table(record.Grid(values), record.first_cut_tt()))
+        self.assertIn("combined PMOS rail lift", text)
+        self.assertIn("Sum of isolated shares (0): +0.00 K", text)
+        self.assertIn("Unassigned to individual terms: -4.98 K", text)
+        self.assertIn("combined rail lift accounts for -2.49 K", text)
+        self.assertIn("leaving -2.49 K", text)
+        self.assertIn("this contributes +0.26 K", text)
+        self.assertIn("this contributes +0.10 K", text)
 
     def test_budget_conclusion_follows_the_measurement(self):
         say = record.budget_conclusion
@@ -333,6 +441,9 @@ class BenchTests(unittest.TestCase):
         self.assertIn("estimate exceeds", low)
         self.assertIn("25 C quoted point was measured", say(2e-6, None, 7.35e-6))
         self.assertIn("does not demonstrate", say(2e-6, None, 7.35e-6))
+        diagnostic = say(None, 11e-6, 7.35e-6, diagnostic=True)
+        self.assertIn("11.00 uA [D]", diagnostic)
+        self.assertIn("schematic-model subtotal is still open", diagnostic)
 
 
 if __name__ == "__main__":

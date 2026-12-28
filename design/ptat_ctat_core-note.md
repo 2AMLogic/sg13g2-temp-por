@@ -92,18 +92,17 @@ full cancellation sequence is 15 us.
 
 | Item | At 1.2 V |
 |---|---|
-| Reference plus this core, measured together (`tt`, second cut, record) | 11.0 uA at 27 C and 12.0 uA at +125 C; the 25 C unit did not finish |
-| The core's share, by difference from the reference's 5.8 to 7.4 uA (not measured separately) | roughly 4.5 to 5 uA at 27 C and 5 uA at +125 C |
+| Reference plus this core (`tt`, second-cut diagnostic model) | 11.01 uA at 27 C and 12.05 uA at +125 C. The quoted 25 C point is open. |
+| Estimate of the core's share, using the diagnostic subtotal and the separate reference run | roughly 4.5 to 5 uA at 27 C and 5 uA at +125 C |
 | First cut core alone, for comparison | 6.5 uA at 27 C; 8.4 to 8.5 uA at +125 C |
 | On-die oscillator (400 kHz) and phase divider | **1.0 uA, budget only, not designed or simulated** |
 
-The combined row 6 proposal is 10 uA for the whole macro. Reference plus core
-alone draw 11.0 uA at 27 C (record), before the reset path (6.35 uA released,
-`por_reset-sizing.md`) and the oscillator. **The macro does not fit
-row 6**; the record says so against the proposed bound. No change confined to
-this core is expected to make it fit, since the reference (5.8 uA at least,
-recorded), the reset path and the oscillator budget already add to more than
-10 uA. Where the core's current went: the first cut
+Proposed row 6 budgets 10 uA for the whole macro. At 27 C the diagnostic
+subtotal exceeds that budget. Adding 6.35 uA for the released reset path
+(`por_reset-sizing.md`) and 1.0 uA for the oscillator gives an 18.36 uA
+estimate at that point. The schematic-model subtotal remains open. The
+separate reference result (at least 5.8 uA), reset-path current and
+oscillator budget already sum to more than 10 uA. The first cut
 spent 3 uA on five bias consumers at the full PTAT current and 0.6 to 0.9 uA
 on the RC branch; the second cut runs the buffers at a quarter and a half of
 the reference bias, the cascode sink at a quarter, the startup copy at a half,
@@ -120,38 +119,37 @@ First cut, `sim/temp-core/records/2026-12-25-tt-local.md` (31 of 267 units):
 - Startup at -40 C and 1.08 V did not finish in the simulator and is **not
   demonstrated**.
 
-Second cut, `sim/temp-core/records/2026-12-28-second-cut-reread-local.md`
-(supersedes `2026-12-28-second-cut-local`, same simulator outputs; partial;
-the fleet refused every job, `batch_no_capacity`, and the rest ran here two
-units at a time):
+The partial second-cut record uses the same archived simulator outputs.
+All 26 second-cut results used `selft=0` on the three reference junctions.
+The conclusions below describe that diagnostic model. All 26 units remain
+open for schematic-model retries. [Second-cut record](../sim/temp-core/records/2026-12-28-second-cut-model-evidence.md)
 
-- The cascode above `pt` keeps about 150 mV at +125 C and 1.08 V and `sp`
-  tracks `sa` to 1 mV, so the mirror and cascode no longer move the PTAT
-  output with supply: the core's `pt` differs by about 1 mV between 1.08 and
-  1.20 V at +125 C.
+- The cascode above `pt` has about 150 mV at +125 C and 1.08 V, and `sp`
+  tracks `sa` to 1 mV. The unbuffered `pt` differs by about 1 mV between
+  1.08 and 1.20 V at +125 C.
 - Error after the ideal 27 C gain trim (`tt`): +0.6 K at -40 C and -2.0 K at
   +125 C at 1.20 V; -4.9 K at +125 C and 1.08 V (`ss` -6.7 K, `ff` -1.9 K).
-  **Against the first cut's -0.16 / +0.28 K at 1.20 V and -1.36 K at 1.08 V
-  this is worse, and the proposed +/-3 K bound is not met at +125 C.** The
-  core itself is right (its `pt` differs by 1 mV between 1.08 and 1.20 V at
-  +125 C); the buffered pin reads low because the shrunk PTAT buffer's own
+  The diagnostic error at `tt` and `ss` exceeds the proposed +/-3 K bound
+  at +125 C and 1.08 V. At `tt` the first cut measured -0.16 / +0.28 K at
+  1.20 V and -1.36 K at 1.08 V. The buffered pin reads low as the PTAT buffer's
   error (pin minus `pt`) grows from -2 mV at 27 C to -4 mV at +125 C and
   -11 mV at +125 C and 1.08 V. The buffer is the first thing to redo (its
   output stage at the first cut's current, or a higher-gain first stage); the
   second is the loop residual V(a) - V(b), about -1 mV against the first cut's
   -0.25 mV, whose temperature change adds error at both ends.
-- The first cut's 1.08 V error, by term (its frozen netlist, idealised one
-  limit at a time at `tt`, +125 C): of the -1.65 K the supply induces, only the
-  cascode headroom is measured at both supplies, -1.03 K, which leaves -0.61 K
-  without a share. The ideal PTAT buffer changes the 1.08 V error by +1.06 K
-  and the ideal switches by +0.10 K; neither has a usable 1.20 V run, so these
-  are single-supply observations, not supply-induced shares. The loop residual
-  read from `ab` opposes with +0.26 K. No share is put on loop gain: the
-  `fc_gain` idealisation did not finish, and it adds 10 V/V to the amplifier
-  rather than multiplying its gain.
-- Startup at -40 C and 1.08 V finishes on the `fast10us` ramp with the
-  reference in the deck; the 100 ms ramp and the brown-out are in the record
-  where they finished.
+- Startup at -40 C and 1.08 V finished with active bias on the diagnostic
+  `fast10us` ramp at `tt`, `ss` and `ff`. The schematic-model startup
+  and the 100 ms ramp and brown-out at that point remain open.
+
+The frozen first cut's paired experiment at `tt` and +125 C raises the
+mirror, cascodes, bias copy, startup and amplifier PMOS rail by 0.24 V.
+The combined effect is -1.03 K out of the -1.65 K supply-induced error.
+Subtracting that combined effect leaves -0.61 K. The full -1.65 K remains
+unassigned to individual terms. The loop residual contributes +0.26 K
+before the lift and +0.10 K after it. At 1.08 V alone, the ideal buffer
+changes the error by +1.06 K and ideal switches by +0.10 K. The gain
+experiment adds 10 V/V and has no completed pair from which to estimate an
+isolated loop-gain share.
 
 ## Headroom at 1.08 V
 
