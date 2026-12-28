@@ -19,6 +19,7 @@ from pathlib import Path
 
 import run
 from harness.measurements import read_measurements
+from harness.por_vref import STARTUP
 
 HERE = Path(__file__).resolve().parent
 
@@ -682,7 +683,7 @@ def markdown(campaign: Campaign, record_id: str,
     out += [
         "", "## Negative controls (same discharged start)",
         "",
-        "`nostartup` removes " + ", ".join(f"`{n[1:]}`" for n in run.STARTUP)
+        "`nostartup` removes " + ", ".join(f"`{n[1:]}`" for n in STARTUP)
         + ". `disabled` keeps every device and adds 1 ohm from the mirror gate "
         "`vg` to `vdd` (the startup switch then drives that short, so IDD is "
         "large).",
