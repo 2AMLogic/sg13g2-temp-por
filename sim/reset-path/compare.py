@@ -1,14 +1,12 @@
 #!/usr/bin/env python3
 """Compare deglitch filter candidates at the limiting grid points (issue #83).
 
-    python3 sim/reset-path/compare.py submit OUT ID [--only CANDIDATE,...]
+    python3 sim/reset-path/compare.py submit OUT ID [--only CANDIDATE,...] [--local]
     python3 sim/reset-path/compare.py record OUT ID [--campaign ID] [--baseline ID]
 
-Each candidate is a complete `por_reset` subckt under candidates/ that differs
-from the first cut only in the deglitch filter and the output inverter it
-drives, except `combined`, the exported design netlist, which also carries the
-CSN/CSP comparator. Every candidate runs the trips, dips and cold benches of
-run.py at the five points of POINTS, on the decks of `run.py` except that the
+The `export` candidate reads design/por_reset.spice directly. The others are
+complete subcircuits in candidates/. All use the five limiting points. The
+CSN/CSP variants also run two cold points. Decks follow run.py except that the
 dips transient neither traces the 12 V/s return at 10 ns nor brackets its
 crossing: row 4d's slow return is measured by the full campaign, not here.
 Results are scored with record.py against the proposed rows 2 to 4 and written
@@ -43,7 +41,8 @@ CHANGES = {
     "split": "`RF` 270 kΩ, the capacitor split into 3.04 pF to `vss` and 2.06 pF to `vdd`, output inverter 1 µm / 3 µm",
     "split-wide": "`split` with the output inverter widened to 4 µm / 12 µm at 0.5 µm",
     "split-sc": "`split` with the output inverter widened to 10 µm / 30 µm at 0.15 µm",
-    "combined": "the exported design netlist: `split-wide`'s filter and output inverter with the CSN/CSP comparator of #82",
+    "combined": "the original #83 netlist: `split-wide`'s filter and output inverter with the CSN/CSP comparator of #82",
+    "export": "the current `design/por_reset.spice` export with reduced supply coupling",
 }
 #: The points the comparison runs: TT, and the four that bind the first cut.
 POINTS = {
@@ -53,22 +52,27 @@ POINTS = {
     "wcs_m40_120": "joint slow corner: the slowest 0.60 V fault and 0.4 V step",
     "ss_m40_120": "slow MOS at typical RC: the 0.4 V step takes 9.6 µs",
 }
+STARTUP = {
+    "tt_m40_120": "cold startup at typical MOS and RC",
+    "res_wcs_m40_120": "cold startup at typical MOS and slow RC",
+}
 ORDER = tuple(CHANGES)
 UNIT_TIMEOUT_S = 900
 
 
-def points() -> list[tuple[str, str, int, float]]:
-    out = []
-    for name in POINTS:
-        corner, temp, supply = name.rsplit("_", 2)
-        out.append((corner, int(temp.replace("m", "-")), int(supply) / 100))
-    return out
+def points(startup: bool = False) -> list[tuple[str, int, float]]:
+    names = POINTS | STARTUP if startup else POINTS
+    return [parse_point(name) for name in names]
+
+
+def parse_point(name: str) -> tuple[str, int, float]:
+    corner, temp, supply = name.rsplit("_", 2)
+    return corner, int(temp.replace("m", "-")), int(supply) / 100
 
 
 def split(name: str) -> tuple[str, str, int, float]:
     cand, rest = name.split("_", 1)
-    corner, temp, supply = rest.rsplit("_", 2)
-    return cand, corner, int(temp.replace("m", "-")), int(supply) / 100
+    return (cand, *parse_point(rest))
 
 
 def uid(cand: str, corner: str, temp: int, vdd: float) -> str:
@@ -97,7 +101,8 @@ def body(cand: str, vc: float) -> str:
              *run.sources(vc), "Xdut vdd 0 vref rst_n por_reset",
              "* spec section 1 reset load: 10 pF to VSS and 100 kΩ to VDD",
              "Cload rst_n 0 10p", "Bload vdd rst_n I = v(vdd, rst_n) / v(rl)"]
-    lines += run.dut_netlist("full", (CANDIDATES / f"{cand}.spice").read_text())
+    source = run.NETLIST if cand == "export" else CANDIDATES / f"{cand}.spice"
+    lines += run.dut_netlist("full", source.read_text())
     return "\n".join(lines) + "\n"
 
 
@@ -149,58 +154,68 @@ def passed(directory: Path) -> set[str]:
     return set(collect(directory)[0]) if directory.is_dir() else set()
 
 
-def submit(out: Path, record_id: str, only: tuple[str, ...] = ()) -> int:
+def submit(out: Path, record_id: str, only: tuple[str, ...] = (), *, local: bool = False) -> int:
     """Submit the units not yet passed, `only` these candidates when named."""
     directory = out / record_id
     directory.mkdir(parents=True, exist_ok=True)
     done = passed(directory)
-    members = [(cand, corner, temp, supply) for cand in ORDER for corner, temp, supply in points()
+    members = [(cand, corner, temp, supply) for cand in ORDER
+               for corner, temp, supply in points(cand in ("combined", "export"))
                if uid(cand, corner, temp, supply) not in done and (not only or cand in only)]
     if not members:
         print("nothing to run", flush=True)
         return 0
     jobs = []
-    start = max((int(p.name) for p in directory.glob("[0-9][0-9]")), default=-1) + 1
-    for i in range(0, len(members), run.WORKERS):
-        part = directory / f"{start + i // run.WORKERS:02d}"
+    start = max((int(p.name) for p in directory.iterdir() if p.name.isdecimal()), default=-1) + 1
+    workers = 1 if local else run.WORKERS
+    for i in range(0, len(members), workers):
+        part = directory / f"{start + i // workers:02d}"
         (part / "decks").mkdir(parents=True)
         entries = []
-        for cand, corner, temp, supply in members[i:i + run.WORKERS]:
+        for cand, corner, temp, supply in members[i:i + workers]:
             name = uid(cand, corner, temp, supply)
             (part / "decks" / f"{name}.spice").write_text(deck(cand, corner, temp, supply))
             entries.append({"id": name, "deck": f"decks/{name}.spice", "timeout_s": UNIT_TIMEOUT_S})
         (part / "request.json").write_text(json.dumps(
-            {"models": {"pdk": "ihp-sg13g2"}, "decks": entries, "options": {"max_workers": run.WORKERS}},
+            {"models": {"pdk": "ihp-sg13g2"}, "decks": entries, "options": {"max_workers": workers}},
             indent=1) + "\n")
         jobs.append((part, len(entries)))
+    launch = subprocess.run if local else subprocess.Popen
     running = []
+    backend = ["local"] if local else ["batch", "--wait-for-capacity", "600"]
     for part, count in jobs:
-        cmd = ["klt", "sim", str(part / "request.json"), "--backend", "batch",
-               "--wait-for-capacity", "600", "-o", str(part / "artifacts"),
+        print(f"{record_id}/{part.name}: klt sim started ({count} units)", flush=True)
+        cmd = ["klt", "sim", str(part / "request.json"), "--backend", *backend, "-o", str(part / "artifacts"),
                "--report-out", str(part / "report.json"), "--format", "json"]
         with open(part / "stdout.json", "w") as out_fh, open(part / "stderr.log", "w") as err_fh:
-            job = subprocess.Popen(cmd, stdout=out_fh, stderr=err_fh)
-        print(f"{record_id}/{part.name}: klt sim started ({count} units)", flush=True)
+            job = launch(cmd, stdout=out_fh, stderr=err_fh)
         running.append((part, job))
     status = 0
     for part, job in running:
-        code = job.wait()
+        code = job.returncode if local else job.wait()
         print(f"{record_id}/{part.name}: klt exit {code}", flush=True)
         status = status or code
     return status
 
 
-def collect(directory: Path) -> tuple[dict, dict, dict]:
+def collect(directory: Path) -> tuple[dict, dict, dict, set[str]]:
     results, streams, jobs = {}, {}, {}
-    for part in sorted(p for p in directory.iterdir() if p.is_dir() and re.fullmatch(r"\d{2}", p.name)):
+    requested = set()
+    for part in sorted(p for p in directory.iterdir() if p.name.isdecimal() and p.is_dir()):
+        request = part / "request.json"
+        if not request.is_file():
+            continue
+        names = {item["id"] for item in json.loads(request.read_text())["decks"]}
+        requested.update(names)
         path = part / "report.json"
         if not path.is_file():
             continue
         report = json.loads(path.read_text())
         jobs[part.name] = record.job_facts(report)
+        jobs[part.name]["backend"] = report.get("backend")
+        jobs[part.name]["version"] = report.get("environment", {}).get("engine_version")
         by_id = {entry["id"]: entry for entry in report.get("units", [])}
-        for request in json.loads((part / "request.json").read_text())["decks"]:
-            name = request["id"]
+        for name in names:
             entry = by_id.get(name)
             data = (part / "artifacts" / name / "stdout.bin")
             if entry is None or not data.is_file():
@@ -211,7 +226,7 @@ def collect(directory: Path) -> tuple[dict, dict, dict]:
                 streams[name], results[name] = stream, record.parse(stream)
             elif name not in results:
                 streams[name] = stream
-    return results, streams, jobs
+    return results, streams, jobs, requested
 
 
 LABEL = {True: "within", False: "outside", None: "unscored"}
@@ -226,9 +241,19 @@ def delay(v: dict, vc: float, tag: str):
     return None if start is None or event is None else (event - start) * 1e6
 
 
+def candidates(names: set[str]) -> list[str]:
+    present = {name.partition("_")[0] for name in names}
+    return [cand for cand in ORDER if cand in present]
+
+
+def selected_points(names: set[str]) -> list[tuple[str, int, float]]:
+    selected = {name.partition("_")[2] for name in names}
+    return [parse_point(key) for key in POINTS | STARTUP if key in selected]
+
+
 def table(results: dict, tag: str, label: str, cell) -> list[str]:
     out = [f"### {label}", "", "| Point | Candidate | " + tag + " |", "|---|---|---|"]
-    for corner, temp, supply in points():
+    for corner, temp, supply in selected_points(set(results)):
         for cand in ORDER:
             v = results.get(uid(cand, corner, temp, supply))
             if v is not None:
@@ -249,7 +274,7 @@ def release_cells(v: dict, vc: float) -> str:
             f"{leave(v, vc, 'rel3')} | {LABEL[record.release_score(v, vc, 'rel3')]}")
 
 
-def verdict_tables(results: dict) -> list[str]:
+def verdict_tables(results: dict, expected: set[str]) -> list[str]:
     """Score each timing check once for both its point table and the tally."""
     timing_checks = (
         ("4a, high through the 1 µs dip and 10 µs recovery", lambda v, vc: record.immunity_score(v)),
@@ -266,16 +291,21 @@ def verdict_tables(results: dict) -> list[str]:
         ("4d, 10 µs paused startup", lambda v, vc: record.release_score(v, vc, "cold2")),
         ("Bisected rising trip, 0.92 to 1.06 V", lambda v, vc: record.rising_score(v)),
     )
-    order = [c for c in ORDER if any(name.startswith(f"{c}_") for name in results)]
+    order = candidates(expected)
     tallies = {cand: Counter() for cand in order}
     tables = []
+    grid = selected_points(expected)
     for index, (label, check) in enumerate(timing_checks + other_checks):
         tables += [f"### {label}", "", "| Point | " + " | ".join(f"`{c}`" for c in order) + " |",
                    "|---|" + "---|" * len(order)]
-        for corner, temp, supply in points():
+        for corner, temp, supply in grid:
             scores = []
             for cand in order:
-                v = results.get(uid(cand, corner, temp, supply))
+                name = uid(cand, corner, temp, supply)
+                if name not in expected:
+                    scores.append("—")
+                    continue
+                v = results.get(name)
                 verdict = "no run" if v is None else LABEL[check(v, supply)]
                 scores.append(verdict)
                 if index < len(timing_checks):
@@ -283,10 +313,12 @@ def verdict_tables(results: dict) -> list[str]:
             tables.append(f"| `{corner}_{temp}_{supply}` | " + " | ".join(scores) + " |")
         tables.append("")
 
-    total = len(timing_checks) * len(POINTS)
+    if grid == points() and len(expected) == len(order) * len(grid):
+        coverage = "Six checks at each of the five points give 30 possible verdicts per candidate. "
+    else:
+        coverage = "Six checks per requested or borrowed unit. A dash marks a point outside that set. "
     summary = ["### Tally across rows 4a–4c", "",
-               f"Six checks at each of the five points give {total} possible verdicts per candidate. "
-               "The checks include both cold starts.", "",
+               coverage + "The checks include both cold starts.", "",
                "| Candidate | Within | Outside | Unscored | No run |", "|---|---:|---:|---:|---:|"]
     for cand, counts in tallies.items():
         summary.append(f"| `{cand}` | {counts['within']} | {counts['outside']} | "
@@ -294,34 +326,46 @@ def verdict_tables(results: dict) -> list[str]:
     return summary + [""] + tables
 
 
-def markdown(results: dict, streams: dict, jobs: dict, record_id: str) -> str:
+def markdown(results: dict, expected: set[str], jobs: dict, record_id: str) -> str:
     f = record.fmt
-    order = [c for c in ORDER if any(name.startswith(f"{c}_") for name in results)]
-    if "combined" in order:
-        sha = hashlib.sha256((CANDIDATES / "combined.spice").read_bytes()).hexdigest()
-        circuits = (f"`combined.spice` (SHA-256 `{sha}`) is the exported `design/por_reset.spice` with the "
-                    "CSN/CSP comparator; `split-wide` has the same filter and output inverter with the "
-                    "first-cut comparator. ")
+    order = candidates(expected)
+    if "combined" in order or "export" in order:
+        circuits = "The CSN/CSP variants use the comparator of #82. "
+        if "combined" in order:
+            sha = hashlib.sha256((CANDIDATES / "combined.spice").read_bytes()).hexdigest()
+            circuits += f"Original combined SHA-256 `{sha}`. "
+        if "export" in order:
+            sha = hashlib.sha256(run.NETLIST.read_bytes()).hexdigest()
+            circuits += f"Export SHA-256 `{sha}`. "
     else:
         circuits = ("Each candidate is the first cut with only its deglitch filter and output inverter "
                     "changed (`candidates/*.spice`); the comparator, divider and reference bench are those of "
                     "`design/por_reset.spice` at `a72ccdf`. ")
     out = [f"# Record {record_id}: por_reset deglitch filter candidates (issue #83)", "",
-           f"**{len(results)} of {len(order) * len(POINTS)} units have verified results.** "
+           f"**{len(results)} of {len(expected)} units have verified results.** "
            f"{circuits}Every unit runs the trips, dips and cold "
            "benches of `run.py`, but the dips transient does not trace the 12 V/s return "
            "at 10 ns or bracket its crossing, so row 4d is scored for the fast returns and the "
            "paused startups only. Scores compare with proposed rows 2 to 4; nothing is graded "
            "against a ratified bound.", "",
            "## Candidates", ""]
-    out += [f"- `{cand}`: {CHANGES[cand]} (`{cand}.spice`)." for cand in order]
+    for cand in order:
+        source = "design/por_reset.spice" if cand == "export" else f"{cand}.spice"
+        out.append(f"- `{cand}`: {CHANGES[cand]} (`{source}`).")
     out += ["", "## Points", ""]
-    out += [f"- `{name}`: {why}." for name, why in POINTS.items()]
+    selected = {name.partition("_")[2] for name in expected}
+    out += [f"- `{key}`: {why}." for key, why in (POINTS | STARTUP).items() if key in selected]
     out += ["", "## Jobs", ""]
-    out += [f"- `{record_id}/{part}`: {facts['job']}, {facts['instance']}, pool of {facts['pool']}, "
-            f"{facts['elapsed_s']} s." for part, facts in jobs.items()]
+    if not jobs:
+        out += ["No reports were returned for the submitted requests."]
+    for part, facts in jobs.items():
+        if facts["backend"] == "local":
+            out.append(f"- `{record_id}/{part}`: local ngspice {facts['version']}.")
+        else:
+            out.append(f"- `{record_id}/{part}`: {facts['job']}, {facts['instance']}, pool of {facts['pool']}, "
+                       f"{facts['elapsed_s']} s.")
 
-    out += ["", "## Proposed-target verdicts", "", *verdict_tables(results)]
+    out += ["", "## Proposed-target verdicts", "", *verdict_tables(results, expected)]
 
     out += ["## Measured margins", ""]
     out += table(results, "Min filter node in the 1 µs dip (V) | Min pin − VDD/2 (V) | Held high",
@@ -339,7 +383,8 @@ def markdown(results: dict, streams: dict, jobs: dict, record_id: str) -> str:
                  lambda v, vc: f"{record.trip_bracket(v, 'vrise')} | {f(record.hysteresis(v), 1e3, 2)} | {f(v.get('m_idd'), 1e6)}")
     out += table(results, "0.60 V return: leaving 0.20 V (µs) | Within 4d | trip − 50 mV return: leaving 0.20 V (µs) | Within 4d",
                  "Release after the fast returns: from 0.60 V, then from the trip − 50 mV fault", release_cells)
-    out += ["", f"Raw per-unit ngspice output is in `{record_id}/stdout.json.gz`; the `klt sim` reports "
+    out += ["", f"The requested and borrowed unit IDs are in `{record_id}/expected.json.gz`. "
+            f"Raw per-unit ngspice output is in `{record_id}/stdout.json.gz`; the `klt sim` reports "
             f"in `{record_id}/*-report.json.gz`. Decks regenerate from `compare.py` at the revision that "
             "created this record.", ""]
     return "\n".join(out)
@@ -401,12 +446,16 @@ def write_record(out: Path, record_id: str, campaign: str | None = None,
     md, bundle = HERE / "records" / f"{record_id}.md", HERE / "records" / record_id
     if md.exists() or bundle.exists():
         raise SystemExit(f"record {record_id} already exists; records are append-only")
-    results, streams, jobs = collect(directory)
-    if not results:
-        raise SystemExit(f"no verified candidate results in {directory}")
+    results, streams, jobs, requested = collect(directory)
     borrowed = from_campaign(results, streams, campaign) if campaign else 0
     compared = from_candidates(results, streams, baseline) if baseline else 0
-    text = markdown(results, streams, jobs, record_id)
+    expected = requested.union(results)
+    if not expected:
+        raise SystemExit(f"no candidate requests in {directory}")
+    known = {uid(cand, *pt) for cand in ORDER for pt in points(startup=True)}
+    if expected - known:
+        raise SystemExit(f"unknown candidate units: {sorted(expected - known)}")
+    text = markdown(results, expected, jobs, record_id)
     if compared:
         text = text.replace("## Jobs", f"The {compared} `split-wide` units are the verified runs of the "
                             f"[`{baseline}`]({baseline}.md) record, on the same bench; they are not rerun "
@@ -416,7 +465,8 @@ def write_record(out: Path, record_id: str, campaign: str | None = None,
                             f"`split-wide` points: it ran the circuit in `split-wide.spice` "
                             f"on the full decks.\n\n## Jobs", 1)
     files = {f"{part.name}-report.json.gz": gzip.compress((part / "report.json").read_bytes(), mtime=0)
-             for part in sorted(directory.glob("[0-9][0-9]")) if (part / "report.json").is_file()}
+             for part in sorted(directory.iterdir()) if part.name in jobs}
+    files["expected.json.gz"] = gzip.compress(json.dumps(sorted(expected)).encode(), mtime=0)
     files["stdout.json.gz"] = gzip.compress(json.dumps(streams, sort_keys=True).encode(), mtime=0)
     bundle.mkdir(parents=True)
     for name, data in files.items():
@@ -430,12 +480,13 @@ def main(argv: list[str]) -> int:
     parser.add_argument("command", choices=("submit", "record"))
     parser.add_argument("out", type=Path)
     parser.add_argument("record_id")
+    parser.add_argument("--local", action="store_true", help="run locally in sequence with klt sim")
     parser.add_argument("--only", default="", help="comma-separated candidates to run")
     parser.add_argument("--campaign", default=None, help="full-campaign record that measured split-wide")
     parser.add_argument("--baseline", default=None, help="candidates record whose split-wide runs are compared")
     args = parser.parse_args(argv)
     if args.command == "submit":
-        return submit(args.out, args.record_id, tuple(c for c in args.only.split(",") if c))
+        return submit(args.out, args.record_id, tuple(c for c in args.only.split(",") if c), local=args.local)
     write_record(args.out, args.record_id, args.campaign, args.baseline)
     return 0
 

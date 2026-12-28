@@ -192,23 +192,23 @@ C {devices/lab_pin.sym} 0 770 0 0 {name=l55 lab=flt}
 C {devices/lab_pin.sym} 0 830 0 0 {name=l56 lab=vss}
 C {sg13g2_pr/cap_cmim.sym} 300 800 0 0 {name=CF
 model=cap_cmim
-w=45u
-l=45u
+w=54u
+l=54u
 m=1
 spiceprefix=X}
 C {devices/lab_pin.sym} 300 770 0 0 {name=l57 lab=flt}
 C {devices/lab_pin.sym} 300 830 0 0 {name=l58 lab=vss}
 C {sg13g2_pr/cap_cmim.sym} 300 1000 0 0 {name=CF2
 model=cap_cmim
-w=37u
-l=37u
+w=6u
+l=6u
 m=1
 spiceprefix=X}
 C {devices/lab_pin.sym} 300 970 0 0 {name=l75 lab=flt}
 C {devices/lab_pin.sym} 300 1030 0 0 {name=l76 lab=vdd}
 C {sg13g2_pr/sg13_lv_nmos.sym} 600 800 0 0 {name=IBN
 model=sg13_lv_nmos
-w=4u
+w=20u
 l=0.5u
 ng=1
 m=1

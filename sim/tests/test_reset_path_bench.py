@@ -181,8 +181,8 @@ class BenchTests(unittest.TestCase):
         text = run.NETLIST.read_text()
         full = run.dut_netlist("full", text)
         cut = run.dut_netlist("nocap", text)
-        self.assertEqual(set(full) - set(cut), {"XCF flt vss cap_cmim w=45u l=45u m=1",
-                                               "XCF2 flt vdd cap_cmim w=37u l=37u m=1"})
+        self.assertEqual(set(full) - set(cut), {"XCF flt vss cap_cmim w=54u l=54u m=1",
+                                               "XCF2 flt vdd cap_cmim w=6u l=6u m=1"})
         self.assertFalse(set(cut) - set(full))
         plain = run.dut_netlist("nohys", text)
         self.assertEqual(set(full) - set(plain),
@@ -868,13 +868,70 @@ class BenchTests(unittest.TestCase):
                     artifact = part / "artifacts" / u["id"] / "stdout.bin"
                     artifact.parent.mkdir(parents=True)
                     artifact.write_text(streams[u["id"]])
-            results, _, _ = compare.collect(Path(tmp))
+            results, _, _, expected = compare.collect(Path(tmp))
         self.assertEqual(len(results), 24)
-        verdict_tables = "\n".join(compare.verdict_tables(results))
+        verdict_tables = "\n".join(compare.verdict_tables(results, expected))
         committed = (records / f"{record_id}.md").read_text()
         self.assertIn(verdict_tables, committed)
         self.assertIn("| `split-wide` | 24 | 6 | 0 | 0 |", verdict_tables)
         self.assertIn("| `split-sc` | 14 | 10 | 0 | 6 |", verdict_tables)
+
+    def test_export_holds_reset_on_both_cold_ramps_and_asserts_on_faults(self):
+        bundle = compare.HERE / "records" / "2026-12-28-cold-start"
+        streams = json.loads(gzip.decompress((bundle / "stdout.json.gz").read_bytes()))
+        passes = record.archived_passes(bundle)
+        points = compare.points(startup=True)
+        self.assertIn(("tt", -40, 1.2), points)
+        self.assertIn(("res_wcs", -40, 1.2), points)
+        for point in points:
+            name = compare.uid("export", *point)
+            with self.subTest(name=name):
+                stream = streams[name]
+                self.assertTrue(any(compare.verified(name, unit, stream) for unit in passes[name]))
+                values = record.parse(stream)
+                self.assertIs(record.cold_score(values, 1), True)
+                self.assertIs(record.cold_score(values, 2), True)
+                self.assertIs(record.fault_score(values, point[2], "4b60"), True)
+                self.assertIs(record.fault_score(values, point[2], "4bod"), True)
+
+    def test_candidate_coverage_counts_complete_failures_and_refusals_once(self):
+        names = [compare.uid("split", *point) for point in compare.points()]
+        for timeout in (True, False):
+            with self.subTest(timeout=timeout), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                for attempt in ("00", "01"):
+                    part = root / "retry" / attempt
+                    part.mkdir(parents=True)
+                    (part / "request.json").write_text(json.dumps({"decks": [{"id": n} for n in names]}))
+                    if timeout:
+                        (part / "report.json").write_text(json.dumps(
+                            {"units": [{"id": n, "status": "timeout"} for n in names]}))
+                records = root / "records"
+                records.mkdir()
+                baseline = "2026-12-28-filter-candidates"
+                (records / baseline).symlink_to(compare.HERE / "records" / baseline)
+                with mock.patch.object(compare, "HERE", root):
+                    compare.write_record(root, "retry", baseline=baseline)
+                text = (root / "records/retry.md").read_text()
+                self.assertIn("5 of 10 units have verified results", text)
+                archived = json.loads(gzip.decompress((records / "retry/expected.json.gz").read_bytes()))
+                self.assertEqual(len(archived), 10)
+                self.assertTrue(set(names).issubset(archived))
+                self.assertIn("| `split` | 0 | 0 | 0 | 30 |", text)
+                self.assertIn("| `split-wide` | 24 | 6 | 0 | 0 |", text)
+
+    def test_refused_request_without_any_report_records_zero_coverage(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            with mock.patch.object(compare.subprocess, "run", return_value=subprocess.CompletedProcess([], 1)) as sim:
+                self.assertEqual(compare.submit(root, "empty", ("export",), local=True), 1)
+                self.assertEqual(sim.call_count, 7)
+            with mock.patch.object(compare, "HERE", root):
+                compare.write_record(root, "empty")
+            text = (root / "records/empty.md").read_text()
+            self.assertIn("0 of 7 units have verified results", text)
+            self.assertIn("| `export` | 0 | 0 | 0 | 42 |", text)
+            self.assertIn("| `res_wcs_-40_1.2` | no run |", text)
 
     def test_candidate_replay_keeps_the_verified_attempt_over_a_timeout(self):
         name = compare.uid("split-wide", "tt", 27, 1.2)
@@ -897,7 +954,7 @@ class BenchTests(unittest.TestCase):
             root = Path(tmp)
             attempt(root, "00", "pass", good)
             attempt(root, "01", "timeout", partial)
-            results, streams, _ = compare.collect(root)
+            results, streams, _, _ = compare.collect(root)
             self.assertEqual(streams[name], good)
             self.assertEqual(results[name], record.parse(good))
             self.assertEqual(compare.passed(root), {name})

@@ -43,11 +43,23 @@ the filter must outlast, read from the filter node's minimum in the 1 µs dip,
 the comparator and loaded output time from the `nocap` control, and the
 single-pole time constant range that would satisfy rows 4a and 4b. Deglitch
 candidates are compared with `python3 sim/reset-path/compare.py submit OUT ID`
-and `record OUT ID` at TT and the four limiting points; each candidate is a
-complete `por_reset` subckt under `reset-path/candidates/` that changes only
-the filter and its output inverter relative to the first cut. The candidate
-benches omit the 10 ns return. The record tallies the six checks under
-rows 4a–4c across the five points.
+and `record OUT ID`. The five original candidates run at TT and the four
+limiting points. `combined` (the original #83 filter with the #82 comparator)
+and `export` (the schematic netlist in `design/por_reset.spice`) also run
+`tt` and `res_wcs` at −40 °C and 1.20 V. To repeat the
+[cold comparison](reset-path/records/2026-12-28-cold-start.md) locally with
+the pinned PDK and ngspice, use a fresh ID and a scratch output directory:
+
+```sh
+python3 sim/reset-path/compare.py submit OUT ID --only combined,export --local
+python3 sim/reset-path/compare.py record OUT ID
+```
+
+The comparison benches omit the 10 ns return. Each distinct requested unit
+and each verified point borrowed from another record contributes six checks
+to the rows 4a–4c tally. Retries count once. A missing report or a failed
+unit contributes six **No run** entries unless a verified run supplies that
+unit. The archive lists the expected IDs in `expected.json.gz`.
 
 When recording a partial reset-path campaign, pass a nonblank
 `--subset-reason` to `sim/reset-path/run.py record`. This includes a campaign

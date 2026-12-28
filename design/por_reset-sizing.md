@@ -3,11 +3,11 @@
 Divider, comparator with hysteresis, deglitch filter and push-pull `RST_N`
 driver on `sg13_lv` devices, for the 1.2 V core rail. The schematic combines
 the `CSN`/`CSP` comparator from #82 with the split-capacitor filter and wider
-inverter from #83. The dated records measure the first cut or one revision at
-a time. The combined netlist is measured at five points only (see *The
-combined circuit at the same five points*), where its step to 0.4 V is slower
-than the filter comparison's; the wider PVT characterization is pending. No spec
-row is claimed.
+inverter from #83. The [cold-start comparison](../sim/reset-path/records/2026-12-28-cold-start.md)
+measures this export at seven points. It holds reset on both paused ramps and
+asserts on every 0.60 V fault there. Six steps to 0.4 V miss the deadline.
+The wider PVT characterization is pending. No spec row is claimed.
+
 Schematic: `por_reset.sch`; netlist: `por_reset.spice` (regenerate or check
 from `design/`):
 
@@ -48,9 +48,8 @@ quoted below is a hand estimate at `tt`, 27 °C, 1.2 V unless a record is cited.
   inverter `IBN`/`IBP` (1 µm / 0.5 µm NMOS, 3 µm / 0.5 µm PMOS) threshold is
   released; `rst_i` (high = asserted) drives the output inverter `ON`/`OP`
   (100 µm / 0.15 µm NMOS, 20 µm / 0.5 µm PMOS). **Revised in #83**: `RF`
-  270 kΩ, `CF` 3.04 pF to `vss`, a second capacitor `CF2` 2.06 pF to `vdd`,
-  `IBN`/`IBP` 4 µm / 12 µm at 0.5 µm; see *Timing budget and the filter
-  choice*.
+  270 kΩ, `CF` 4.37 pF to `vss`, `CF2` 0.054 pF to `vdd`,
+  `IBN`/`IBP` 20 µm / 12 µm at 0.5 µm. See *Cold-start revision*.
 - **Low-voltage assertion path.** A low comparator output discharges `flt`
   through `RF`. If the comparator stops driving, `RPD` discharges `flt`
   with a longer time constant. Reaching valid low during a step depends
@@ -267,8 +266,8 @@ record below ran the same netlist):
   capacitor alone, 18 for the first cut, 15 for the two-pole filter, and 14
   for the short-channel inverter.
 
-**Choice.** The split capacitor with the wide output inverter matches the
-split capacitor's five 0.60 V fault passes and is the only candidate to meet
+**Choice with the first-cut comparator.** The split capacitor with the wide
+output inverter matches the split capacitor's five 0.60 V fault passes and is the only candidate to meet
 the step deadline at two points. It keeps the released level (0.92 · `VDD`),
 the trips (the comparator and divider
 are untouched) and the released current (within 0.01 µA of the first cut at
@@ -288,8 +287,8 @@ the node has recharged well past the level it asserts at. That was not
 designed or verified here.
 
 **The combined circuit at the same five points.** The figures above, and the
-choice between filters, were measured with the first-cut comparator. The design
-that merges has the `CSN`/`CSP` comparator of #82, and on the same bench it does
+choice between filters, were measured with the first-cut comparator. The
+original combined candidate has the `CSN`/`CSP` comparator of #82, and on the same bench it does
 not keep them
 ([`2026-12-28-combined-filter`](../sim/reset-path/records/2026-12-28-combined-filter.md);
 `split-wide` is the chosen filter with the first-cut comparator). Rows 4a to 4c
@@ -313,6 +312,43 @@ filter candidates were not re-compared with this comparator. The cold slow
 corners are now a comparator-and-filter problem to solve together with the
 output-stage hysteresis in #83, and the rest of the grid is unmeasured on the
 combined circuit.
+
+### Cold-start revision
+
+The [paired comparison](../sim/reset-path/records/2026-12-28-cold-start.md)
+runs the earlier combined candidate (`combined`) and the schematic netlist
+(`export`) on the same host with ngspice 47 and IHP-Open-PDK 0.3.0. Both
+use #82. Each runs the five points above and two more at −40 °C, 1.20 V.
+The startup check measures the highest loaded `RST_N` during the entire
+100 µs pause at 0.4 V. The proposed limit is 200 mV.
+
+| Corner at −40 °C, 1.20 V | 10 µs ramp, original → export (mV) | 100 µs ramp, original → export (mV) |
+|---|---:|---:|
+| `tt` | 294.7 → 0.88 | 0.86 → 0.86 |
+| `res_wcs` | 297.5 → 0.88 | 0.86 → 0.86 |
+| `wcs` | 379.5 → 135.0 | 222.4 → 3.31 |
+| `ss` | 377.7 → 137.1 | 127.4 → 3.32 |
+
+On a rising supply, `CF2` charges `flt` even while the comparator requests
+reset. The new plates reduce the share coupled from `vdd` from 40.3 % to
+1.22 % by area. Ignoring parasitics and discharge through `RF`, that reduces
+the contribution from a 0.4 V edge from 161 to 4.9 mV. The 54 µm square
+`CF` keeps most of the charge storage on the ground side. With less coupling
+on a falling edge as well, a short dip can still move the inverter through
+its threshold on recovery. Increasing `IBN` from 4 to 20 µm lowers the switching
+level so that the filter can ride through the dip. The 270 kΩ resistor and
+4.43 pF nominal total give about 1.20 µs before loading.
+
+The export passes 35 of 42 checks across 4a–4c, up from 30. All 14 cold
+holds pass. Both 3 µs faults assert at every point. The 0.60 V fault takes
+1.69–2.77 µs from overdrive entry, leaving 0.23 µs at `wcs`. At `res_wcs`,
+27 °C, it takes 2.70 µs. The 1 µs dip still fails at `bcs`, −40 °C, 1.08 V.
+
+On the step to 0.4 V at TT, the delay moves from 3.07 to 3.47 µs. Only `bcs` meets the 3 µs deadline. The cold
+`wcs` and `ss` delays are still 41.87 and 35.20 µs. After fast returns the
+pin leaves valid low in 0.59–0.72 µs, early at all seven points. The
+comparison omits the slow-return search. The earlier full-deck slices below
+used other circuits.
 
 ## Output at 0.4 V
 
@@ -360,7 +396,7 @@ the resistor area).
 ## Area (not laid out)
 
 Resistor bodies about 10,200 µm² (divider 4.5 mm of 1 µm `rppd`, `RPD` 6.4 mm
-and `RBIAS` 1.3 mm of 0.5 µm), the MIM 3,400 µm², MOS about 1,500 µm²: near 15,000 µm² before
+and `RBIAS` 1.3 mm of 0.5 µm), the MIM 2,952 µm², MOS about 1,500 µm²: near 15,000 µm² before
 spacing, about 38 % of the proposed 0.04 mm² for the whole macro. The #83
 revision compares the old and new filter on the same basis (resistor bodies
 `l × w`, MIM plates `w × l`, no spacing, contacts or dummies) under *What the
@@ -974,6 +1010,10 @@ MOS gates `w × l`, no spacing, contacts or dummies; pre-layout estimates).
 1,044 µm², `CF` 2,025 µm², `CF2` 1,369 µm², inverter 8 µm², 4,446.0 µm², 4.23 %
 less. Including `RPD` (3,211.05 µm², common to both): 7,853.65 to 7,657.05 µm²,
 2.50 % less.
+
+The cold-start export uses 1,044 µm² for `RF`, 2,916 µm² for `CF`, 36 µm²
+for `CF2` and 16 µm² for the inverter. That totals 4,012 µm² (13.58 % below
+the first cut), or 7,223.05 µm² with `RPD` (8.03 % below the first cut).
 
 ## Appendix: timing budget of the first cut at every point (#83)
 
