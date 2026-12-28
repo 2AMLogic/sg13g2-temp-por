@@ -14,6 +14,7 @@ sys.path[:0] = [str(SIM), str(SIM / "por-vref-startup")]
 
 import record  # noqa: E402
 import run  # noqa: E402
+from harness import por_vref  # noqa: E402
 
 
 def unit_entry(uid, status, attempt=0, **fields):
@@ -168,7 +169,24 @@ class BenchTests(unittest.TestCase):
         text = run.NETLIST.read_text()
         full = run.variant_netlist("full", text).splitlines()
         cut = run.variant_netlist("nostartup", text).splitlines()
-        self.assertEqual({ln.split()[0] for ln in set(full) - set(cut)}, set(run.STARTUP))
+        self.assertEqual({ln.split()[0] for ln in set(full) - set(cut)}, set(por_vref.STARTUP))
+
+    def test_the_control_is_the_shared_split_of_the_export_and_refuses_a_lost_device_alike(self):
+        text = run.NETLIST.read_text()
+        for cold in (False, True):
+            rest, _ = por_vref.split_startup(por_vref.export_lines(text, cold))
+            self.assertEqual(run.variant_netlist("nostartup", text, cold), "\n".join(rest) + "\n")
+        lost = "\n".join(ln for ln in text.splitlines()
+                         if ln.split()[:1] not in (["XQ3"], ["XMSUSW"])) + "\n"
+
+        def refusal(render):
+            with self.assertRaises(SystemExit) as refused:
+                render()
+            return str(refused.exception)
+
+        self.assertEqual(refusal(lambda: run.variant_netlist("nostartup", lost)),
+                         refusal(lambda: por_vref.split_startup(por_vref.export_lines(lost))))
+        self.assertIn("['XQ3', 'XMSUSW']", refusal(lambda: run.variant_netlist("nostartup", lost)))
 
     def test_started_needs_current_and_tolerance(self):
         self.assertTrue(record.has_started({"ic1_end": 4e-7, "vref_end": 0.5}, 0.5))

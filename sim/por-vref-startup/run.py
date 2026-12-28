@@ -49,6 +49,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 sys.path.insert(0, str(ROOT / "sim"))
 from harness.corners import FAMILIES, resolve_corners  # noqa: E402
+from harness.por_vref import export_lines, split_startup  # noqa: E402
 
 if TYPE_CHECKING:
     from record import Campaign
@@ -64,10 +65,6 @@ ACTIVE_IC_A = 0.2e-6      # Q1 collector current that counts as "active"
 TOLERANCE = 0.02          # fraction of the nominal reference voltage
 VBE_FLOOR_V = 0.65        # npn13G2 model card validity floor
 DC_TOP, DC_BOTTOM, DC_STEP = 1.32, 0.60, 0.005
-
-#: Instances that make up the startup circuit (removed in the negative control).
-STARTUP = ("XQ3", "XMSP1", "XMSP2", "XMSPD1", "XMSPD2", "XMSPD3", "XMSPD4",
-           "XMSPD5", "XMSPD6", "XMSIP", "XMSIN", "XMSUSW")
 
 VARIANTS = ("full", "nostartup", "disabled")
 #: name -> (ramp time s, tran args, end time s)
@@ -98,15 +95,9 @@ Q2 = "@q.xdut.xq2.qnpn13g2[ic]"
 
 def variant_netlist(variant: str, text: str, cold_q3: bool = False) -> str:
     """The DUT netlist of one variant, derived from the exported netlist."""
-    lines = [ln for ln in text.splitlines() if not ln.startswith(("**", "*."))]
-    if cold_q3:
-        lines = [f"{ln} selft=0" if ln.split()[:1] == ["XQ3"] else ln for ln in lines]
+    lines = export_lines(text, cold_q3)
     if variant == "nostartup":
-        names = [ln.split()[0] for ln in lines if ln.strip()]
-        missing = [n for n in STARTUP if n not in names]
-        if missing:
-            raise SystemExit(f"startup instance(s) not in netlist: {missing}")
-        lines = [ln for ln in lines if not (ln.strip() and ln.split()[0] in STARTUP)]
+        lines, _ = split_startup(lines)
     elif variant == "disabled":
         end = lines.index(".ends")
         lines.insert(end, "RDIS vg vdd 1")
