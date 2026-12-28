@@ -75,6 +75,27 @@ one-corner local DC probe of the reset comparator (issue #82): it drives
 equal, with the device operating points at the decision. A debug probe, never
 a grid; its measurements are quoted in `design/por_reset-sizing.md`.
 
+`python3 sim/reset-path/step_probe.py submit OUT/ID [--netlist NAME=FILE ...]`
+sends one small deck per point to the batch fleet (about ten seconds each on
+a `c7i.4xlarge`): the 1 µs dip, the 3 µs fault at 0.60 V and four
+released-to-step holds of 100 µs, to 0.40, 0.45, 0.50 and 0.55 V, with the
+comparator, filter and output nodes read through the 0.40 V step. It reads
+the committed export and, with `--netlist`, each named candidate subcircuit
+beside it; `summary OUT/ID` prints the tables and `record OUT/ID` appends
+them under `records/` with the transcripts and the probed netlists, after
+checking each deck's digest and transcript against the report. Each step is
+timed with the point's measured falling trip. The
+full campaign scores rows 4a to 4c; the probe locates the lowest step that
+still supports valid low and shows why a point misses.
+
+`python3 sim/reset-path/grid.py [--dut SHA]` merges the latest verified
+result of every `full` unit from all records measured on one export and
+prints the counts against the proposed rows, the per-corner grids of 4a to 4d
+with the deadline misses in bold, the smallest signed margins with their
+units, and every miss, unscored result and missing run. Scoring is
+`record.py`'s: a fault bottom that stays above the overdrive level is
+unscored.
+
 A record's campaign coverage comes from
 `python3 sim/reset-path/differences.py RECORD_ID [EARLIER_ID ...]`. It lists
 the 12 V/s return per unit, changes in proposed-target verdicts, and the

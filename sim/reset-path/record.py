@@ -185,14 +185,18 @@ def fmt(value, scale=1.0, digits=3):
     return "n/a" if value is None else f"{value * scale:.{digits}f}"
 
 
+#: Round-off in voltages printed to twelve digits. A bottom above the overdrive
+#: level by more than this never crossed it, so the 3 µs clock has no start.
+ENTRY_TOLERANCE_V = 1e-11
+
+
 def entry_time(v, vc, tag):
     """4b overdrive entry on the actual linear edge, including equality at the bottom."""
     trip, bottom = v.get("m_vfall"), v.get(f"m_{tag}_vdd")
     if trip is None or bottom is None or not run.VALID_V <= bottom < vc:
         return None
     vod = trip - run.OVERDRIVE_V
-    # Allow round-off in voltages printed to twelve significant digits.
-    if vod < bottom - 1e-11 or vod >= vc:
+    if vod < bottom - ENTRY_TOLERANCE_V or vod >= vc:
         return None
     fall = {"4b60": "fall2", "4bod": "fall3", "4c": "fall4"}[tag]
     a, b = run.dips_wave(vc).marks[fall]
