@@ -38,6 +38,7 @@ import tempfile
 import time
 from array import array
 from bisect import bisect_left, bisect_right
+from itertools import pairwise
 from pathlib import Path
 from typing import NamedTuple
 
@@ -85,6 +86,8 @@ HANDOVER_S = 1e-6     # every phase edge lies within this after a chop rise ...
 GUARD_S = 100e-9      # ... or this before it (the edges track chop's own crossing)
 RAIL_V = 2e-3         # |VDD - 1.20 V| allowed in a steady window
 OSC_RISES_PER_CHOP = 2
+# Allow up to two nominal periods (400 kHz osc, 200 kHz chop) without a rise.
+CLOCK_IDLE_MAX_S = {"osc": 5e-6, "chop": 10e-6}
 PHASE_EDGES_PER_CHOP = 2
 PHASE_ORDER = {(1, 0, 0): 0, (0, 1, 0): 1, (0, 0, 1): 2}
 PHASES = ("p1", "p2", "p3")
@@ -425,7 +428,26 @@ def phase_edges(t, y, chop_rises) -> tuple[list[list[float]], list[tuple[str, fl
     return grouped, stray
 
 
-def period_grades(t, y, lo: float, hi: float) -> list[dict]:
+def clock_transitions(t, y) -> dict:
+    return {name: transitions(t, y[name]) for name in CLOCK_IDLE_MAX_S}
+
+
+def idle_intervals(clocks, lo: float, hi: float):
+    """Find long intervals between observed rises, clipped to [lo, hi]."""
+    for name, limit in CLOCK_IDLE_MAX_S.items():
+        _, rises, _ = clocks[name]
+        observed = rises[bisect_right(rises, lo):bisect_left(rises, hi)]
+        for start, end in pairwise([lo, *observed, hi]):
+            if end - start > limit + TIME_EPS_S:
+                yield name, start, end
+
+
+def idle_problem(name: str, start: float, end: float) -> str:
+    return (f"{name} idle for {(end - start) * 1e6:.3f} us from {start * 1e6:.4f} to "
+            f"{end * 1e6:.4f} us (limit {CLOCK_IDLE_MAX_S[name] * 1e6:g} us between rises)")
+
+
+def period_grades(t, y, clocks, lo: float, hi: float) -> list[dict]:
     """Grade every full chop period that lies in [lo, hi].
 
     The one set of per-period rules behind `count()`, `startup()` and the
@@ -434,8 +456,8 @@ def period_grades(t, y, lo: float, hi: float) -> list[dict]:
     `order_problem` (the high phase does not follow that of the last period that had one).
     `ok` covers the first two, which belong to the period alone.
     """
-    _, osc_rises, _ = transitions(t, y["osc"])
-    _, chop_rises, chop_falls = transitions(t, y["chop"])
+    _, osc_rises, _ = clocks["osc"]
+    _, chop_rises, chop_falls = clocks["chop"]
     phases = [transitions(t, y[name]) for name in PHASES]
     grouped, stray = phase_edges(t, y, chop_rises)
     grades = []
@@ -519,11 +541,12 @@ def count(t, y, window: tuple[float, float], max_step_s: float) -> dict:
     if off > RAIL_V:
         problems.append(f"VDD is {off * 1e3:.1f} mV off {VDD:g} V in the window")
 
-    osc_in_window = transitions(t, y["osc"])[1]
-    osc_in_window = osc_in_window[bisect_left(osc_in_window, lo):bisect_left(osc_in_window, hi)]
-    chop_rises = transitions(t, y["chop"])[1]
+    clocks = clock_transitions(t, y)
+    osc_rises = clocks["osc"][1]
+    osc_in_window = osc_rises[bisect_left(osc_rises, lo):bisect_left(osc_rises, hi)]
+    chop_rises = clocks["chop"][1]
     first, last = bisect_left(chop_rises, lo), bisect_left(chop_rises, hi)
-    grades = period_grades(t, y, lo, hi)
+    grades = period_grades(t, y, clocks, lo, hi)
     _, stray = phase_edges(t, y, chop_rises)
     for name, edge in stray:
         if lo <= edge < hi:
@@ -531,6 +554,7 @@ def count(t, y, window: tuple[float, float], max_step_s: float) -> dict:
                             "is beside no chop rise or is beside more than one")
     if last - first < 2:
         problems.append(f"{last - first} chop rising crossing(s) in the window")
+    problems.extend(idle_problem(*interval) for interval in idle_intervals(clocks, lo, hi))
     seq = []
     for g in grades:
         problems.extend(g["problems"])
@@ -539,9 +563,6 @@ def count(t, y, window: tuple[float, float], max_step_s: float) -> dict:
                 problems.append(f"{g['order_problem']} at sequence index {len(seq)}")
             seq.append(g["phase"])
     covered = sum(g["period_s"] for g in grades)
-    if grades and (chop_rises[first] - lo > grades[0]["period_s"] + max_step_s
-                   or hi - chop_rises[last - 1] > grades[-1]["period_s"] + max_step_s):
-        problems.append(f"only {covered:.6g} s of the {span:.6g} s window holds full chop periods")
 
     def frequency(edges):
         return (len(edges) - 1) / (edges[-1] - edges[0]) if len(edges) >= 2 else None
@@ -559,24 +580,29 @@ def count(t, y, window: tuple[float, float], max_step_s: float) -> dict:
 def startup(t, y, t_from: float, t_until: float) -> dict:
     """Startup time: from `t_from` to the first chop rising crossing after which
     every full chop period up to `t_until` counts, in phase order and with no
-    stray phase edge."""
-    grades = period_grades(t, y, t_from, t_until)
+    stray phase edge or idle clock interval."""
+    clocks = clock_transitions(t, y)
+    grades = period_grades(t, y, clocks, t_from, t_until)
     verdict = {"from_s": t_from, "until_s": t_until, "periods": len(grades),
                "t_valid_s": None, "startup_s": None, "bad_periods": None,
                "vdd_at_valid_v": None, "sequence": [], "pass": False}
+    idle = list(idle_intervals(clocks, t_from, t_until))
+    resumed = max((end for _, _, end in idle), default=t_from)
     first_good = len(grades)
-    while first_good and grades[first_good - 1]["ok"]:
+    while first_good and grades[first_good - 1]["ok"] and grades[first_good - 1]["rise"] >= resumed:
         first_good -= 1
         # a wrong step into this period ends the run here; the period itself counts
         if grades[first_good]["order_problem"]:
             break
     # edges after the last full period have no grade to carry them
     if grades:
-        _, stray = phase_edges(t, y, transitions(t, y["chop"])[1])
+        _, stray = phase_edges(t, y, clocks["chop"][1])
         if any(grades[-1]["end"] <= edge < t_until for _, edge in stray):
             first_good = len(grades)
     if len(grades) == first_good:
-        verdict["problems"] = [f"no full chop period counts between {t_from:.6g} and {t_until:.6g} s"]
+        verdict["problems"] = [idle_problem(name, start, end) for name, start, end in idle if end == t_until]
+        if not verdict["problems"]:
+            verdict["problems"] = [f"no full chop period counts between {t_from:.6g} and {t_until:.6g} s"]
         return verdict
     t_valid = grades[first_good]["rise"]
     k = bisect_left(t, t_valid)
@@ -894,8 +920,9 @@ def dip_states(t, y, u: Unit) -> dict:
     the bottom, and how the one-hot cycle restarts after the return."""
     fall, _, rise, back = u.dip
     k = min(bisect_left(t, rise), len(t) - 1)
-    chop_rises = transitions(t, y["chop"])[1]
-    grades = period_grades(t, y, back, u.stop)
+    clocks = clock_transitions(t, y)
+    chop_rises = clocks["chop"][1]
+    grades = period_grades(t, y, clocks, back, u.stop)
     return {"phase_levels_at_bottom_v": [y[name][k] for name in PHASES],
             "chop_rises_in_dip": bisect_left(chop_rises, back) - bisect_left(chop_rises, fall),
             "periods_after_return": len(grades),
@@ -928,8 +955,11 @@ def pdk_version() -> str:
     root = os.environ.get("PDK_ROOT")
     if root:
         marker = Path(root) / "ihp-sg13g2" / ".fetched-version"
-        if marker.is_file():
-            return marker.read_text().strip()
+        try:
+            if marker.is_file():
+                return marker.read_text().strip() or "unknown"
+        except (OSError, UnicodeError):
+            pass
     return "unknown"
 
 
@@ -1062,20 +1092,27 @@ def submit(out: Path, pattern: str = "", backend: str = "batch") -> int:
         print(f"No clock_gen units match {pattern!r}", file=sys.stderr)
         return 2
     request = out / "request.json"
+    busy = f"{out} already has a campaign: use a fresh output directory"
     if request.exists():
-        raise SystemExit(f"{request} already exists: use a fresh output directory")
-    (out / "decks").mkdir(parents=True, exist_ok=True)
+        raise SystemExit(busy)
+    decks = out / "decks"
+    try:
+        # Reserve the campaign before any shared file is written.
+        decks.mkdir(parents=True)
+    except FileExistsError:
+        raise SystemExit(busy) from None
+    local_inputs = {"pdk_version": pdk_version()} if backend == "local" else {}
     entries, sources = [], {}
     for u in units:
         netlist = netlist_text(u)
-        deck_path = out / "decks" / f"{u.uid}.spice"
+        deck_path = decks / f"{u.uid}.spice"
         deck_path.write_text(deck(u, f"{u.uid}.raw", text=netlist))
-        sources[u.uid] = {"deck_sha256": sha256_of(deck_path), **run_inputs(u, netlist)}
+        sources[u.uid] = {"deck_sha256": sha256_of(deck_path), **run_inputs(u, netlist), **local_inputs}
         entries.append({"id": u.uid, "deck": f"decks/{u.uid}.spice", "outputs": [f"{u.uid}.raw"],
                         "timeout_s": UNIT_TIMEOUT_S})
     write_json(out / "sources.json", sources)
-    request.write_text(json.dumps({"backend": backend, "models": {"pdk": "ihp-sg13g2"},
-                                   "decks": entries, "options": {"max_workers": WORKERS}}, indent=1) + "\n")
+    write_json(request, {"backend": backend, "models": {"pdk": "ihp-sg13g2"},
+                         "decks": entries, "options": {"max_workers": WORKERS}})
     extra = (["--wait-for-capacity", os.environ.get("KLT_BATCH_CAPACITY_WAIT_S", CAPACITY_WAIT_S)]
              if backend == "batch" else ["--max-workers", "2"])
     cmd = ["klt", "sim", str(request), "--backend", backend if backend == "batch" else "local-parallel",
@@ -1157,6 +1194,8 @@ def collect(out: Path) -> dict[str, dict]:
         raise SystemExit(f"no {report_path}; run submit first")
     report = json.loads(report_path.read_text())
     environment = report.get("environment") or {}
+    backend = report.get("backend") or "unknown"
+    local = backend in ("local", "local-parallel") and environment.get("engine_host", "local") == "local"
     remote = environment.get("remote") or {}
     worker = remote.get("worker_environment") or {}
     pdk = (worker.get("pdk") or {}).get("install") or {}
@@ -1185,9 +1224,10 @@ def collect(out: Path) -> dict[str, dict]:
         if problems:
             result["completed"] = False
             result["problems"] = problems + result["problems"]
-        result.update(backend=report.get("backend") or "unknown", job_id=remote.get("job_id"),
+        version = sent.get("pdk_version") if local else pdk.get("version")
+        result.update(backend=backend, job_id=remote.get("job_id"),
                       instance_type=remote.get("instance_type"), cpu_model=worker.get("cpu_model"),
-                      pdk_version=pdk.get("version") or "unknown", pdk_install_sha256=pdk.get("sha256"),
+                      pdk_version=version or "unknown", pdk_install_sha256=pdk.get("sha256"),
                       ngspice_version=entry.get("engine_version") or environment.get("engine_version") or "unknown",
                       runner_klt_version=remote.get("runner_klt_version"),
                       capacity_wait_s=((remote.get("capacity_wait") or {}).get("waited_s")),

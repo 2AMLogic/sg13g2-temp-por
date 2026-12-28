@@ -178,11 +178,15 @@ def markdown(results: dict, record_id: str, unreturned: list[str] = ()) -> str:
         f"{run.PHASE_EDGES_PER_CHOP} phase crossings, all within {run.GUARD_S * 1e9:g} ns before "
         f"or {run.HANDOVER_S * 1e6:g} us after the chop rising crossing; exactly one phase high; "
         "and the high phase advancing p1 -> p2 -> p3 -> p1. The oscillator node is `xdut.osc`.",
-        "- Startup time: from the instant VDD first reaches 1.20 V to the first chop rising crossing "
-        "after which every full chop period up to the next supply event counts. For `brownout` the "
-        "recovery time runs the same way from the instant VDD is back at 1.20 V. `first valid` is "
-        "the same search from 0 s, which on the slow ramp finds the crossing where the clocks "
-        "first count, below the rail.",
+        "- Sustained clocks: the maximum time without a rising crossing is "
+        f"{run.CLOCK_IDLE_MAX_S['osc'] * 1e6:g} us for `osc` and "
+        f"{run.CLOCK_IDLE_MAX_S['chop'] * 1e6:g} us for `chop` (two nominal periods each). "
+        "Steady-window endpoints also bound the first and last gaps.",
+        "- Startup time runs from the instant VDD first reaches 1.20 V to the earliest chop rise "
+        "that begins sustained clocks. Every subsequent full chop period must count, and both "
+        "clocks must meet the gap limits through the next dip or the stop time, including the "
+        "interval after the last rise. For `brownout`, recovery measures from the instant VDD is "
+        "back at 1.20 V. `first valid` searches from 0 s.",
         f"- Handover timing: each phase's crossings of VDD/2 = {run.V_MID:g} V are interpolated. "
         "Around every chop rising crossing of a steady window (from "
         f"{run.GUARD_S * 1e9:g} ns before it to {run.HANDOVER_S * 1e6:g} us after it), overlap is the "
@@ -306,7 +310,7 @@ def markdown(results: dict, record_id: str, unreturned: list[str] = ()) -> str:
                          f"{d.get('chop_rises_in_dip', '-')} | {d.get('periods_after_return', '-')} | "
                          f"{d.get('bad_after_return', '-')} | {(r.get('recovery') or {}).get('sequence') or '-'} | {startup_cell(r, 'recovery')} |")
         lines += ["", "The phases are read at the end of the dip, just before VDD returns. A bad "
-                   "period after the return is one that fails any counting condition, zero or "
+                   "period after the return is one that fails a per-period counting condition, zero or "
                    "several phases high included.", ""]
 
     if control is not None:

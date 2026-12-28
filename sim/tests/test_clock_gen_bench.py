@@ -10,7 +10,10 @@ import sys
 import tempfile
 import unittest
 from array import array
+from bisect import bisect_right
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from threading import Barrier
 from unittest import mock
 
 SIM = Path(__file__).resolve().parent.parent
@@ -47,7 +50,7 @@ def conditions(step, wave="fast10us"):
 
 
 def synth(start, stop, dt=20e-9, f_osc=F_OSC, handover=20e-9, skew=0.0, edge=2e-9,
-          bad_first=0, fine=None, fine_from=None, supply=None):
+          bad_first=0, fine=None, fine_from=None, supply=None, pause=None):
     """(time, signals) of a generator from a discharged rail: the ring starts
     at `start` + 0.3 us, chop toggles at every oscillator fall after the
     first, and the phases advance `handover` after every chop rise, p1 first.
@@ -57,19 +60,23 @@ def synth(start, stop, dt=20e-9, f_osc=F_OSC, handover=20e-9, skew=0.0, edge=2e-
     take `edge`, so the new phase crosses VDD/2 `skew` after the old one
     (negative: overlap, positive: dead time). The first `bad_first` chop
     rises have no handover. With `fine`, the samples from `fine_from` on are
-    `fine` apart instead of `dt`."""
+    `fine` apart instead of `dt`. A `pause` holds the clocks and phases between
+    its two timestamps, then resumes them where they left off."""
     n_coarse = int(round(((stop if fine is None else fine_from) - start) / dt))
     times = [start + k * dt for k in range(n_coarse + 1)]
     if fine is not None:
         times += [times[-1] + k * fine for k in range(1, int(round((stop - times[-1]) / fine)) + 1)]
     t = array("d", times)
-    osc = array("d", (1.2 if x >= T0 and (x - T0) % PERIOD < PERIOD / 2 else 0.0 for x in t))
+    if pause:
+        begin, end = pause
+        times = [x - min(max(x - begin, 0.0), end - begin) for x in times]
+    osc = array("d", (1.2 if x >= T0 and (x - T0) % PERIOD < PERIOD / 2 else 0.0 for x in times))
 
     def chop_at(x):
         if x < FIRST_RISE:
             return 0.0
         return 1.2 if int((x - FIRST_RISE) / PERIOD) % 2 == 0 else 0.0
-    chop = array("d", (chop_at(x) for x in t))
+    chop = array("d", (chop_at(x) for x in times))
     events = {j: [] for j in range(3)}
     k = bad_first
     while FIRST_RISE + k * CHOP + handover + max(skew, 0.0) + edge <= stop:
@@ -83,7 +90,7 @@ def synth(start, stop, dt=20e-9, f_osc=F_OSC, handover=20e-9, skew=0.0, edge=2e-
         ev = sorted(events[j])
         sig = array("d", bytes(8 * len(t)))
         e, value, ramp_start, level_from, level_to = 0, 0.0, -1.0, 0.0, 0.0
-        for i, x in enumerate(t):
+        for i, x in enumerate(times):
             while e < len(ev) and ev[e][0] <= x:
                 ramp_start, level_from, level_to = ev[e][0], value, ev[e][1]
                 e += 1
@@ -259,6 +266,20 @@ class CountTests(unittest.TestCase):
         v = run.count(t, y, self.window, 20e-9)
         self.assertFalse(v["pass"])
         self.assertIn("0 chop rising crossing(s) in the window", v["problems"])
+
+    def test_oscillator_can_go_idle_in_the_last_partial_chop_period(self):
+        lo = self.window[0]
+        chop_rises = run.transitions(self.t, self.good["chop"])[1]
+        last_rise = next(rise for rise in chop_rises if rise > lo + 20e-6)
+        hi = last_rise + 4.5e-6
+        osc = array("d", (v if time < last_rise else 0.0
+                          for time, v in zip(self.t, self.good["osc"])))
+        signals = self._signals(osc=osc)
+        for verdict in (run.count(self.t, signals, (lo, hi), 20e-9),
+                        run.startup(self.t, signals, lo, hi)):
+            self.assertFalse(verdict["pass"], verdict)
+            self.assertEqual(len(verdict["problems"]), 1, verdict["problems"])
+            self.assertIn("osc idle", verdict["problems"][0])
 
 
 class StartupTests(unittest.TestCase):
@@ -533,6 +554,46 @@ class DeckTests(unittest.TestCase):
             with contextlib.redirect_stderr(io.StringIO()):
                 self.assertEqual(run.submit(Path(tmp) / "none", "nope"), 2)
 
+    def test_concurrent_submit_reserves_the_output_for_one_selection(self):
+        with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()):
+            out = Path(tmp) / "run"
+            out.mkdir()
+            synchronize = Barrier(2, timeout=5)
+            mkdir = Path.mkdir
+            launched = []
+
+            def reserve(path, *args, **kwargs):
+                if path == out / "decks":
+                    synchronize.wait()
+                return mkdir(path, *args, **kwargs)
+
+            def launch(cmd, **kwargs):
+                request = json.loads(Path(cmd[2]).read_text())
+                launched.append([d["id"] for d in request["decks"]])
+                return 0
+
+            def submit_one(uid):
+                try:
+                    return run.submit(out, f"^{uid}$")
+                except SystemExit as exc:
+                    return str(exc)
+
+            candidates = ["fast10us_max", "fast10us_half"]
+            with mock.patch.object(Path, "mkdir", reserve), \
+                    mock.patch.object(run.subprocess, "call", side_effect=launch), \
+                    ThreadPoolExecutor(max_workers=2) as pool:
+                results = list(pool.map(submit_one, candidates))
+            self.assertEqual(results.count(0), 1, results)
+            winner = results.index(0)
+            uid = candidates[winner]
+            self.assertIn("use a fresh output directory", results[1 - winner])
+            self.assertEqual(launched, [[uid]])
+            request = json.loads((out / "request.json").read_text())
+            self.assertEqual([d["id"] for d in request["decks"]], [uid])
+            sources = json.loads((out / "sources.json").read_text())
+            self.assertEqual(list(sources), [uid])
+            self.assertEqual([p.stem for p in (out / "decks").glob("*.spice")], [uid])
+
 
 class RawTests(unittest.TestCase):
     def test_binary_raw_round_trip_and_window(self):
@@ -703,8 +764,10 @@ class RawTests(unittest.TestCase):
         """What klt sim leaves behind: artifacts/<id>/{deck,stdout.bin,stderr.bin,raw}."""
         artifacts = out / "artifacts" / unit.uid
         artifacts.mkdir(parents=True)
-        (artifacts / f"{unit.uid}.spice").write_text(run.deck(unit, f"{unit.uid}.raw"))
-        self._sent(out, unit)
+        submitted = out / "decks" / f"{unit.uid}.spice"
+        if not submitted.is_file():
+            self._sent(out, unit)
+        (artifacts / submitted.name).write_bytes(submitted.read_bytes())
         t, y = synth(0.0, unit.stop, dt=unit.window_step,
                      fine=unit.tick_s if fine else None, fine_from=unit.stop - run.TIMING_S,
                      supply=unit.supply)
@@ -789,6 +852,13 @@ class EvidenceTests(unittest.TestCase):
         """A good run of `unit`; the ends of both steady windows at the tick."""
         t, y = synth(start, unit.stop, dt=unit.window_step, fine=unit.tick_s,
                      fine_from=unit.stop - run.TIMING_S, supply=supply or unit.supply, **kwargs)
+        if unit.dip:
+            fall = unit.dip[0]
+            before, levels = synth(start, fall, dt=unit.window_step, fine=unit.tick_s,
+                                   fine_from=fall - run.TIMING_S, supply=supply or unit.supply, **kwargs)
+            i = bisect_right(t, fall)
+            t = before + t[i:]
+            y = {name: levels[name] + signal[i:] for name, signal in y.items()}
         return t, y
 
     def _check(self, unit, t, y):
@@ -808,6 +878,32 @@ class EvidenceTests(unittest.TestCase):
         self.assertIsNone(v["recovery"]["startup_s"])
         self.assertIsNone(v["dip"])
         self.assertTrue(any("recovery: saved VDD" in p for p in v["problems"]), v["problems"])
+
+    def test_a_clock_pause_fails_the_steady_window_and_delays_recovery(self):
+        unit = run.Unit("brownout", "max")
+        pause = (544.86e-6, 605.16e-6)
+        t, y = self._trace(unit, pause=pause)
+        v = self._check(unit, t, y)
+        self.assertTrue(v["startup"]["pass"], v["startup"])
+        self.assertTrue(v["windows"]["predip"]["pass"], v["windows"]["predip"])
+        recovered = v["windows"]["recovered"]
+        self.assertFalse(recovered["pass"], recovered)
+        self.assertTrue(any("idle" in p for p in recovered["problems"]), recovered["problems"])
+        self.assertFalse(v["pass"])
+        self.assertIsNone(v["within_limits"])
+        self.assertTrue(v["recovery"]["pass"], v["recovery"])
+        self.assertGreater(v["recovery"]["t_valid_s"], pause[1])
+        self.assertLess(v["recovery"]["t_valid_s"], pause[1] + 2 * CHOP)
+
+    def test_a_terminal_stop_leaves_no_valid_startup(self):
+        unit = run.Unit("fast10us", "max")
+        t, y = self._trace(unit, pause=(47.1e-6, unit.stop))
+        v = self._check(unit, t, y)
+        self.assertFalse(v["windows"]["steady"]["pass"])
+        for key in ("startup", "first_valid"):
+            self.assertFalse(v[key]["pass"], v[key])
+            self.assertIsNone(v[key]["t_valid_s"])
+            self.assertIn("idle", " ".join(v[key]["problems"]))
 
     def test_a_missing_startup_prefix_claims_no_first_valid_time(self):
         unit = run.Unit("fast10us", "max")
@@ -875,6 +971,35 @@ class ProvenanceTests(unittest.TestCase):
         entry = RawTests()._fleet_run(out, self.unit)
         (out / "report.json").write_text(json.dumps({"backend": "batch", "units": [entry]}))
         return out / "artifacts" / self.unit.uid
+
+    def test_local_parallel_collect_uses_the_pdk_at_submission(self):
+        with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()):
+            out = Path(tmp) / "run"
+            pdk = Path(tmp) / "pdks" / "ihp-sg13g2"
+            pdk.mkdir(parents=True)
+            marker = pdk / ".fetched-version"
+            marker.write_text("0.3.0\n")
+            units = [run.Unit("fast10us", step) for step in ("max", "half")]
+
+            def launch(cmd, **kwargs):
+                self.assertEqual(cmd[cmd.index("--backend") + 1], "local-parallel")
+                entries = [RawTests()._fleet_run(out, unit) for unit in units]
+                report = {"mode": "decks", "backend": "local-parallel", "units": entries,
+                          "environment": {"engine": "ngspice", "engine_version": "47",
+                                          "engine_host": "local", "max_workers": 2}}
+                (out / "report.json").write_text(json.dumps(report))
+                return 0
+
+            with mock.patch.dict(run.os.environ, PDK_ROOT=str(pdk.parent)):
+                with mock.patch.object(run.subprocess, "call", side_effect=launch):
+                    self.assertEqual(run.submit(out, "^fast10us", "local"), 0)
+                marker.write_text("0.4.0\n")
+                results = run.collect(out)
+            for r in results.values():
+                self.assertTrue(r["pass"], r["problems"])
+                self.assertEqual(r["pdk_version"], "0.3.0")
+            comparison = run.convergence(*(results[u.uid] for u in units), ["steady"])
+            self.assertTrue(comparison["within"], comparison)
 
     def test_identities_come_from_the_submit_not_the_checkout(self):
         with tempfile.TemporaryDirectory() as tmp:

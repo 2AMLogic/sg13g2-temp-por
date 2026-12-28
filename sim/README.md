@@ -143,11 +143,17 @@ last 20 us of every steady window carries a breakpoint every 0.5 ns (0.25 ns
 at the half step) by an isolated PULSE tick that touches neither the DUT
 nor its supply, which is what resolves the handover overlap and dead time
 at VDD/2. The grader requires a resolved measurement of p1 → p2, p2 → p3,
-and p3 → p1 in each steady window.
+and p3 → p1 in each steady window. A clock is idle after more than two
+nominal periods without a rising crossing (5 µs for the oscillator, 10 µs
+for chop). An idle interval fails the steady window and moves the
+startup or recovery search past the pause. The clocks must remain active
+through the next dip or the end of the run for that search to report a time.
 
-`python3 sim/clock-gen/run.py submit OUT [REGEX]` writes the decks and runs
-them through `klt sim` (`--wait-for-capacity 600`; `--local` for the local
-backend), then grades what came back into `OUT/<uid>/latest`. `collect OUT`
+`python3 sim/clock-gen/run.py submit OUT [REGEX]` reserves a fresh campaign
+directory, runs the decks through `klt sim` with `--wait-for-capacity 600`
+by default, and grades the results into `OUT/<uid>/latest`. Pass `--local`
+for the local backend. Local submissions save the launch-time version from
+`$PDK_ROOT/ihp-sg13g2/.fetched-version` with the deck identities. `collect OUT`
 grades that report again, `check OUT` regrades the latest attempt of each
 unit and exits with a failure status if any unit fails, `record OUT ID`
 appends `records/ID*`, and `local OUT WAVE STEP` runs one deck here.
