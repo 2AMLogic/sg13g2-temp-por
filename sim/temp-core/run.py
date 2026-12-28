@@ -381,19 +381,25 @@ def submit(out: Path, pattern: str, backend: str = "batch", attempt: int = 0,
 
 def retry(out: Path, campaign: list[Unit] | None = None) -> int:
     """Rerun, here, attempted units of ``campaign`` (the nine-corner grid by
-    default) until they finish with the schematic model."""
-    from record import (DECK_MISMATCH, NO_DECK_HASH, attempt_dir, completed, entries,
-                        find_stdout, verify_output)
+    default) until they finish with the schematic model.
 
-    tried, complete = set(), set()
+    Attempts are counted per unit, from the simulator's own report of a run: a
+    unit whose submission failed or was interrupted keeps that solver setting,
+    and is resubmitted into a directory of its own. Returns nonzero when a
+    submission leaves a unit without such a report."""
+    from record import (DECK_MISMATCH, NO_DECK_HASH, attempt_dirs, completed, entries,
+                        find_stdout, fresh_dir, ran, verify_output)
 
-    def inspect(u: Unit, attempt: int) -> None:
-        directory = attempt_dir(out, attempt)
+    tried, complete, used = set(), set(), set()
+
+    def inspect(u: Unit, attempt: int, directory: Path) -> None:
         data, rows = find_stdout(directory, u), entries(directory, u)
         if not data and not rows:
             return
         tried.add(u.uid)
         expected = deck(u, attempt)
+        if ran(expected, rows):
+            used.add((u.uid, attempt))
         saved = directory / u.group / "decks" / f"{u.uid}.spice"
         has_deck = saved.is_file()
         if has_deck and saved.read_bytes() != expected.encode():
@@ -413,23 +419,27 @@ def retry(out: Path, campaign: list[Unit] | None = None) -> int:
             complete.add(u.uid)
 
     members = units() if campaign is None else campaign
-    last_attempt = max((n for n in range(1, len(SOLVERS)) if attempt_dir(out, n).exists()),
-                       default=0)
-    for attempt in range(last_attempt + 1):
-        for u in members:
-            inspect(u, attempt)
-    pending_ids = tried - complete
-    pending = {u.uid: u for u in members if u.uid in pending_ids}
-    for attempt in range(last_attempt + 1, len(SOLVERS)):
-        if not pending:
-            break
-        directory = attempt_dir(out, attempt)
-        directory.mkdir()
-        submit(directory, "", "local", attempt, set(pending), campaign)
-        for uid, u in list(pending.items()):
-            inspect(u, attempt)
+    for attempt in range(len(SOLVERS)):
+        for directory in attempt_dirs(out, attempt):
+            for u in members:
+                inspect(u, attempt, directory)
+    pending = {u.uid: u for u in members if u.uid in tried - complete}
+    for attempt in range(1, len(SOLVERS)):
+        wanted = {uid for uid in pending if (uid, attempt) not in used}
+        if not wanted:
+            continue
+        directory = fresh_dir(out, attempt)
+        directory.mkdir(parents=True)
+        code = submit(directory, "", "local", attempt, set(wanted), campaign)
+        for uid in [uid for uid in pending if uid in wanted]:
+            inspect(pending[uid], attempt, directory)
             if uid in complete:
                 del pending[uid]
+        lost = sorted(uid for uid in wanted - complete if (uid, attempt) not in used)
+        if lost:
+            print(f"retry{attempt}: submission left no run evidence (klt exit {code}) "
+                  f"for {lost}; rerun to resume", file=sys.stderr)
+            return code or 1
     print(f"still without a schematic-model result: {sorted(pending) or 'none'}")
     return 0
 

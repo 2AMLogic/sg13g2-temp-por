@@ -136,5 +136,5 @@ XMSIP su_on su_s vdd vdd sg13_lv_pmos w=1u l=0.5u ng=1 m=1
 XMSIN su_on su_s vss vss sg13_lv_nmos w=0.5u l=0.5u ng=1 m=1
 XMSUSW vg su_on su_sw vss sg13_lv_nmos w=0.5u l=2u ng=1 m=1
 XMSUSW2 su_sw su_on vss vss sg13_lv_nmos w=0.5u l=2u ng=1 m=1
-Eboost vg 0 VALUE={v(vg_a)+10*(v(b)-v(a))}
+Eboost vg vg_a VALUE={10*(v(b)-v(a))}
 .ends

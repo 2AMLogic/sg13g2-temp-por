@@ -7,6 +7,8 @@ import importlib.util
 import io
 import json
 import re
+import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -200,6 +202,7 @@ class BenchTests(unittest.TestCase):
 
                 def submit(directory, pattern, backend, attempt, only, campaign=None):
                     submitted.append(set(only))
+                    _place(directory, u, cut, attempt)
                     return 0
 
                 def changing(out_dir, unit):
@@ -220,9 +223,14 @@ class BenchTests(unittest.TestCase):
         self.assertEqual(sum("vddm" in ln for ln in lifted), 16 + 18 + 1)
         self.assertIn(f"Vlift vddm vdd {breakdown.LIFT_V:g}", lifted)
         gain = breakdown.netlist("fc_gain")
+        # In series: the amplifier still drives everything that stays on vg.
+        boost = f"Eboost vg vg_a VALUE={{{breakdown.GAIN_BOOST:g}*(v(b)-v(a))}}"
+        self.assertIn(boost, gain)
+        self.assertIn("Eboost vg vg_a VALUE={0*(v(b)-v(a))}",
+                      breakdown.netlist("fc_gain", boost=0))
+        # Merging vg_a back into vg (a shorted source) is the unmodified cut.
+        self.assertEqual([ln.replace(" vg_a ", " vg ") for ln in gain if ln != boost], base)
         self.assertEqual(sum(ln.endswith(" vg_a vss sg13_lv_nmos w=2u l=0.3u ng=1 m=1") for ln in gain), 2)
-        self.assertTrue(any(ln.startswith(f"Eboost vg 0 VALUE={{v(vg_a)+{breakdown.GAIN_BOOST:g}*(v(b)-v(a))}}")
-                            for ln in gain))
         buffer = [ln for ln in breakdown.netlist("fc_buffer") if ln not in base]
         self.assertIn("Ebuf ptat 0 pt 0 1", buffer)
         switch = breakdown.netlist("fc_switch")
@@ -356,6 +364,68 @@ class BenchTests(unittest.TestCase):
             self.assertEqual((earlier["attempt"], earlier["stdout"]), (1, diagnostic.decode()))
             self._retry(out, [u], launch, record.find_stdout)
             launch.assert_called_once()
+
+    @unittest.skipUnless(shutil.which("ngspice"), "needs ngspice")
+    def test_zero_boost_leaves_the_loaded_amplifier_output_unchanged(self):
+        # A 1 V drive through 100 k into the 100 k load that stays on vg.
+        source = next(ln for ln in breakdown.netlist("fc_gain", boost=0)
+                      if ln.startswith("Eboost"))
+        deck = ("* zero boost under load\nVdrv d 0 1\nVa a 0 0\nVb b 0 0\n"
+                f"Rout d vg_a 100k\nRload vg 0 100k\n{source}\n"
+                ".control\nop\nprint v(vg)\n.endc\n.end\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "load.spice"
+            path.write_text(deck)
+            out = subprocess.run(["ngspice", "-b", str(path)], cwd=tmp, check=True,
+                                 capture_output=True, text=True, timeout=60).stdout
+        value = float(re.search(r"v\(vg\) = (\S+)", out).group(1))
+        self.assertAlmostEqual(value, 0.5, places=6)
+
+    def test_failed_submission_consumes_no_attempt_and_is_reported(self):
+        u = self._unit("full_fast10us_tt_27_120")
+        end = run.stop_time(u.wave, u.vdd)
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            _place(out / "retry1", u, _stdout(end / 2), 1)
+            refused = mock.Mock(return_value=1)
+            for _ in range(2):
+                with contextlib.redirect_stderr(io.StringIO()):
+                    code, _printed = self._retry(out, [u], refused, record.find_stdout)
+                self.assertEqual(code, 1)
+            self.assertEqual([(c.args[0], c.args[3]) for c in refused.call_args_list],
+                             [(out / "retry2", 2), (out / "retry2" / "resume1", 2)])
+
+    def test_interrupted_attempt_resumes_without_overwriting_finished_units(self):
+        done = self._unit("full_fast10us_tt_27_120")
+        cut = self._unit("full_fast10us_tt_27_108")
+        self.assertEqual(done.group, cut.group)
+        last = len(run.SOLVERS) - 1
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            for n in range(1, last):
+                _place(out / f"retry{n}", cut,
+                       _stdout(run.stop_time(cut.wave, cut.vdd) / 2), n)
+            directory = out / f"retry{last}"
+            _place(directory, done, _stdout(run.stop_time(done.wave, done.vdd)), last)
+            # Interrupted: a partial stream and a row without a deck hash.
+            _place(directory, cut, _stdout(run.stop_time(cut.wave, cut.vdd) / 3), last)
+            (directory / cut.group / "artifacts" / cut.uid / "unit.json").write_text(
+                json.dumps({"result": {"id": cut.uid, "status": "interrupted"}}))
+            kept = {p: p.read_bytes() for p in directory.rglob("*") if p.is_file()}
+
+            def submit(where, pattern, backend, attempt, only, campaign=None):
+                _place(where, cut, _stdout(run.stop_time(cut.wave, cut.vdd), 0.7), attempt)
+                return 0
+
+            launch = mock.Mock(side_effect=submit)
+            code, printed = self._retry(out, [done, cut], launch, record.find_stdout)
+            self.assertEqual((code, printed), (0, "still without a schematic-model result: none"))
+            launch.assert_called_once_with(
+                directory / "resume1", "", "local", last, {cut.uid}, None)
+            self.assertEqual({p: p.read_bytes() for p in kept}, kept)
+            values, _streams = record.collect(out, [done, cut])
+            self.assertEqual((values[cut]["attempt"], values[cut]["ptat"]), (last, 0.7))
+            self.assertEqual(values[done]["ptat"], 0.6)
 
     def test_unit_json_only_result_archives_verifiable_bytes(self):
         u = self._unit("full_fast10us_tt_27_120")

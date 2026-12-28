@@ -7,9 +7,12 @@ The variants probe how changes to the circuit affect the 1.08 V error:
   bias copy and startup, the cascodes and the core amplifier's PMOS side.
   It changes cascode headroom and the amplifier operating point together.
   The historical unit ID identifies this combined experiment.
-- ``gain``: an ideal source in series with the amplifier output adds 10 V/V
-  to its transfer. This does not multiply the amplifier's gain, so a share is
-  read from it only if the residual V(a) - V(b) is seen to shrink (record.py).
+- ``gain``: an ideal source in series between the amplifier output and ``vg``
+  adds 10 V/V to its transfer. The compensation capacitor and startup stay on
+  ``vg`` and load the amplifier through the source, so at zero boost the
+  circuit is the unmodified one. This does not multiply the amplifier's gain,
+  so a share is read from it only if the residual V(a) - V(b) is seen to shrink
+  (record.py).
 - ``buffer``: an ideal unity-gain source drives the PTAT pin from ``pt``;
   the real output stage is left on a dangling node.
 - ``switch``: the 18 DEM rotation switches become 1 ohm ideal switches.
@@ -40,7 +43,8 @@ def _edit(lines: list[str], name: str, old: str, new: str) -> None:
     lines[hits[0]] = lines[hits[0]].replace(f" {old} ", f" {new} ", 1)
 
 
-def netlist(variant: str, text: str | None = None) -> list[str]:
+def netlist(variant: str, text: str | None = None,
+            boost: float = GAIN_BOOST) -> list[str]:
     """The frozen first cut with ``variant``'s idealisation."""
     lines = [ln for ln in (text or NETLIST.read_text()).splitlines()
              if not ln.startswith(("**", "*."))]
@@ -65,7 +69,7 @@ def netlist(variant: str, text: str | None = None) -> list[str]:
     if variant == "fc_gain":
         for name in ("XMNAO1", "XMPAO1", "XMNAO2", "XMPAO2"):
             _edit(lines, name, "vg", "vg_a")
-        add(f"Eboost vg 0 VALUE={{v(vg_a)+{GAIN_BOOST:g}*(v(b)-v(a))}}")
+        add(f"Eboost vg vg_a VALUE={{{boost:g}*(v(b)-v(a))}}")
         return lines
     if variant == "fc_buffer":
         for name in ("XBMPO", "XBMNO"):

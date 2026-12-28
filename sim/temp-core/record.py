@@ -66,6 +66,41 @@ def attempt_dir(out_dir: Path, attempt: int) -> Path:
     return out_dir / f"retry{attempt}" if attempt else out_dir
 
 
+def attempt_dirs(out_dir: Path, attempt: int) -> list[Path]:
+    """Every directory one attempt wrote to: its own, then its resumptions in
+    order (retryN/resume1, resume2, ...)."""
+    base = attempt_dir(out_dir, attempt)
+    resumed = sorted((p for p in base.glob("resume*") if p.name[6:].isdigit()),
+                     key=lambda p: int(p.name[6:]))
+    return [base, *resumed]
+
+
+def runs(out_dir: Path):
+    """(attempt, directory) of everything a campaign may have written, in order."""
+    for attempt in range(len(run.SOLVERS)):
+        for directory in attempt_dirs(out_dir, attempt):
+            yield attempt, directory
+
+
+def fresh_dir(out_dir: Path, attempt: int) -> Path:
+    """A directory for one submission at ``attempt`` that overwrites nothing."""
+    base = attempt_dir(out_dir, attempt)
+    if not base.exists():
+        return base
+    k = 1
+    while (base / f"resume{k}").exists():
+        k += 1
+    return base / f"resume{k}"
+
+
+def ran(deck: str, rows: list[dict]) -> bool:
+    """Whether the simulator reports having run this deck. A refused submission
+    leaves no row, and an interrupted unit's row has no deck hash."""
+    deck_sha = hashlib.sha256(deck.encode()).hexdigest()
+    return any(e.get("deck_sha256") == deck_sha and e.get("status") != "interrupted"
+               for e in rows)
+
+
 def entries(directory: Path, u) -> list[dict]:
     """What `klt sim` wrote about one unit under one attempt's directory: its
     unit.json and its row in any group's report (none if neither exists)."""
@@ -106,8 +141,8 @@ def verify_output(deck: str, data: bytes, rows: list[dict]) -> tuple[dict, str |
 def reported(out_dir: Path, u) -> tuple[str, str]:
     """(status, solver diagnostics) of the last attempt `klt sim` reported."""
     status = message = ""
-    for attempt in range(len(run.SOLVERS)):
-        for e in entries(attempt_dir(out_dir, attempt), u):
+    for _, directory in runs(out_dir):
+        for e in entries(directory, u):
             status = e.get("status", status)
             message = " ".join(d.get("message", "") for d in e.get("diagnostics", []))
     return status, message
@@ -202,8 +237,7 @@ def unfinished_state(out_dir: Path, u: run.Unit) -> tuple[str, str]:
     """(state, solver message) of a unit without a result, from the last
     solver attempt that produced a stdout."""
     directory = None
-    for attempt in range(len(run.SOLVERS)):
-        candidate = out_dir / f"retry{attempt}" if attempt else out_dir
+    for _, candidate in runs(out_dir):
         if find_stdout(candidate, u):
             directory = candidate
     if directory is None:
@@ -224,8 +258,7 @@ def collect(out_dir: Path, campaign: list[run.Unit] | None = None) -> tuple[dict
     for u in run.units() if campaign is None else campaign:
         values[u] = {}
         rejected = []
-        for attempt in range(len(run.SOLVERS)):
-            directory = attempt_dir(out_dir, attempt)
+        for attempt, directory in runs(out_dir):
             data = find_stdout(directory, u)
             if not data:
                 continue
