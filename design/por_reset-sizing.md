@@ -444,6 +444,32 @@ this revision does not touch that path. After a fast return the node, now
 fast return comes earlier than the earlier export's 0.59 to 0.72 µs; row 4d's
 1 µs minimum stays outside, further so. The campaign record scores it.
 
+**The grid** ([`2026-12-28-switched-coupling`](../sim/reset-path/records/2026-12-28-switched-coupling.md),
+a partial campaign: 68 of the 99 `full` units and all 33 `nocap` controls;
+the 31 missing units are listed there and stay outstanding). Rows 4a and 4b
+pass at every measured unit: the loaded pin stays at the dip's rail at all 68,
+with a smallest margin above half-rail of 0.285 V (`ss`, −40 °C, 1.32 V) and
+0.287 to 0.294 V at the eleven `bcs` and `res_bcs` units that finished; the
+0.60 V fault asserts at most 2.47 µs from overdrive entry (`res_wcs`, 27 °C,
+1.32 V; 0.53 µs inside the deadline) and the trip − 50 mV fault at most
+2.08 µs, with no falling decision at three hot fast units. Both cold pauses
+hold at all 68. The rising trips, the 100 µs and 10 µs paused startups and
+the paired hysteresis are within at every unit, so the revision left the
+comparator's trips where #82 put them. The step to 0.4 V meets its deadline
+in 29 units and misses in 39: 1.08 V is the lowest tested supply that
+supports valid low in time at `bcs`, `res_bcs`, `ff`, `sf` and `ss` at 27 and
+125 °C, `fs` at 27 and 125 °C, `hbt_wcs`, `tt` at 27 and 125 °C and
+`hbt_bcs`; `res_wcs` at every temperature, `tt` and `sf` at −40 °C, and `fs`
+and `ss` at −40 °C (29 to 30 µs) establish no floor among the tested
+supplies. Every `nocap` control starts released (0.60 V above half-rail) and
+asserts on the dip (−0.60 V), so the control still discriminates with the
+switch. The fast returns release early in all 68 units (row 4d's 1 µs
+minimum, outside), as do the 10 µs paused startups; the 12 V/s recovery from
+0.4 V is within in 59 and inconclusive in 9.
+
+**Headroom for mismatch** (corners only; no mismatch is sampled): timing,
+0.53 µs on the 0.60 V fault and 0.93 µs on the trip − 50 mV fault; pin
+voltage, 0.285 V above half-rail through the dip.
 **Area, same basis** (resistor bodies `l × w`, MIM plates `w × l`, MOS gates
 `w × l`, no spacing, contacts or dummies; pre-layout estimates). Earlier
 export: `RF` 1,044 µm², `CF` 2,916 µm², `CF2` 36 µm², inverter 16 µm²:
@@ -491,7 +517,8 @@ path does.
 About 6.35 µA released at 1.2 V at `tt` 27 °C, measured in the first
 record and unchanged by issue #82: divider 1.0 µA, tail 2.7 µA, bias branch
 1.4 µA, the `CSN`/`CSP` stage 1.4 µA, `RPD` 0.33 µA. Asserted, the divider
-takes 1.5 µA. Against the proposed 10 µA combined, the #24 reference's 6.5 µA
+takes 1.5 µA. `C2` and `PS` add no DC current: the switch carries charge only
+while the output changes state. Against the proposed 10 µA combined, the #24 reference's 6.5 µA
 leaves no room; the first saving is the divider (a 0.4 µA divider costs 2.5×
 the resistor area).
 
