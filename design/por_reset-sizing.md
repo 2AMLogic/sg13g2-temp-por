@@ -8,7 +8,9 @@ increment. The [single-corner probe](../sim/reset-path/dip_probe.py) holds
 the 1 µs dip at eighteen fast resistor-and-capacitor points where the earlier
 export asserted, asserts the 0.60 V fault 0.20 to 0.45 µs sooner at the seven
 points of the cold-start record, and meets the step deadline at TT. The
-campaign record below covers 68 of 99 full units. No spec row is claimed.
+campaign records below cover all 99 `full` units; the released-to-0.4 V
+step still misses its deadline at most of them, and *Complete grid and the
+0.4 V step floor* traces why. No spec row is claimed.
 
 Schematic: `por_reset.sch`; netlist: `por_reset.spice` (regenerate or check
 from `design/`):
@@ -473,7 +475,8 @@ fast return comes earlier than the earlier export's 0.59 to 0.72 µs; row 4d's
 
 **Fleet results.** The [switched-coupling record](../sim/reset-path/records/2026-12-28-switched-coupling.md)
 covers 68 of 99 `full` units and all 33 `nocap` controls. The record lists
-the 31 outstanding units.
+the 31 outstanding units; the [grid record](../sim/reset-path/records/2026-12-28-switched-coupling-grid.md)
+below completes them on the same export.
 
 - **4a.** All 68 loaded pins stayed above half-rail through the dip and
   recovery. The smallest margin was 0.285 V at `ss`, −40 °C, 1.32 V.
@@ -541,6 +544,306 @@ export: `RF` 1,044 µm², `CF` 2,916 µm², `CF2` 36 µm², inverter 16 µm²:
 inverter 16 µm²: 4,383 µm², 9.3 % more. With `RPD` (3,211.05 µm², common):
 7,223.05 → 7,594.05 µm², 5.1 % more; against the first cut (4,642.6 and
 7,853.65 µm²) 5.6 % and 3.3 % less.
+
+### Complete grid and the 0.4 V step floor (#83, third increment)
+
+The export is unchanged in this increment (`975cc744…`): the grid is
+completed on it, the released-to-0.4 V step is traced inside the
+comparator at the points that miss it, and the candidate that follows from
+the trace is measured and rejected. The [grid record](../sim/reset-path/records/2026-12-28-switched-coupling-grid.md)
+holds the 31 units the previous record left outstanding and re-runs the
+three whose 4b verdict was unscored; `python3 sim/reset-path/grid.py`
+merges it with the [switched-coupling record](../sim/reset-path/records/2026-12-28-switched-coupling.md)
+by the export's SHA-256 and prints every table below.
+
+**Scoring.** Row 4b's clock starts when the rail crosses the measured
+falling trip less 50 mV. The deck floors the fault bottom to the microvolt,
+and at six units the measured bottom stayed 0.8 to 46 nV above that level
+(`full_wcs_125_108`, `full_wcs_125_120`, `full_bcs_125_108`,
+`full_bcs_m40_108`, `full_fs_m40_108`, `full_res_bcs_m40_120`). No crossing
+was measured there, so their trip − 50 mV fault stays unscored: 93 within,
+6 unscored. The grid record was written with a looser entry tolerance that
+counted all six within;
+[its rescoring](../sim/reset-path/records/2026-12-28-switched-coupling-grid-rescored.md)
+supersedes those verdicts.
+
+#### Counts against the proposed targets
+
+| Proposed target | Within | Outside | Unscored | No verified run |
+|---|---:|---:|---:|---:|
+| Bisected rising trip, 0.92 to 1.06 V | 99 | 0 | 0 | 0 |
+| Rising trip, 100 µs paused startup | 99 | 0 | 0 | 0 |
+| Rising trip, 10 µs paused startup | 99 | 0 | 0 | 0 |
+| Row 3, one release and one assertion on the quasi-static sweep | 99 | 0 | 0 | 0 |
+| Paired hysteresis, 50 to 150 mV | 99 | 0 | 0 | 0 |
+| 4a, high through the 1 µs dip and 10 µs recovery | 99 | 0 | 0 | 0 |
+| 4b, 3 µs fault at 0.60 V | 99 | 0 | 0 | 0 |
+| 4b, 3 µs fault at falling trip − 50 mV | 93 | 0 | 6 | 0 |
+| 4c, step to 0.4 V | 39 | 60 | 0 | 0 |
+| 4c, cold 100 µs ramp | 99 | 0 | 0 | 0 |
+| 4c, cold 10 µs ramp | 99 | 0 | 0 | 0 |
+| Released high without pull-up | 99 | 0 | 0 | 0 |
+| 4d, 12 V/s startup | 0 | 0 | 99 | 0 |
+| 4d, return from 0.60 V | 0 | 99 | 0 | 0 |
+| 4d, return from trip − 50 mV | 0 | 99 | 0 | 0 |
+| 4d, 12 V/s recovery from 0.4 V | 87 | 0 | 12 | 0 |
+| 4d, 100 µs paused startup | 0 | 1 | 98 | 0 |
+| 4d, 10 µs paused startup | 0 | 99 | 0 | 0 |
+
+#### 4a: minimum loaded pin margin above half-rail through the 1 µs dip and recovery
+
+| Corner (1.08 / 1.20 / 1.32 V) | -40 °C | 27 °C | 125 °C |
+|---|---|---|---|
+| `tt` | 292 mV / 290 mV / 289 mV | 292 mV / 290 mV / 288 mV | 291 mV / 289 mV / 287 mV |
+| `ss` | 290 mV / 287 mV / 285 mV | 290 mV / 287 mV / 285 mV | 290 mV / 288 mV / 285 mV |
+| `ff` | 294 mV / 293 mV / 291 mV | 293 mV / 292 mV / 290 mV | 290 mV / 288 mV / 287 mV |
+| `sf` | 293 mV / 292 mV / 290 mV | 293 mV / 291 mV / 289 mV | 292 mV / 291 mV / 289 mV |
+| `fs` | 291 mV / 289 mV / 287 mV | 291 mV / 289 mV / 287 mV | 289 mV / 286 mV / 285 mV |
+| `res_bcs` | 292 mV / 290 mV / 289 mV | 292 mV / 290 mV / 288 mV | 291 mV / 289 mV / 287 mV |
+| `res_wcs` | 292 mV / 291 mV / 289 mV | 292 mV / 290 mV / 288 mV | 291 mV / 289 mV / 287 mV |
+| `hbt_bcs` | 292 mV / 290 mV / 289 mV | 292 mV / 290 mV / 288 mV | 291 mV / 289 mV / 287 mV |
+| `hbt_wcs` | 292 mV / 290 mV / 289 mV | 292 mV / 290 mV / 288 mV | 291 mV / 289 mV / 287 mV |
+| `bcs` | 294 mV / 293 mV / 291 mV | 293 mV / 292 mV / 290 mV | 290 mV / 288 mV / 287 mV |
+| `wcs` | 290 mV / 287 mV / 285 mV | 290 mV / 287 mV / 285 mV | 290 mV / 288 mV / 285 mV |
+
+#### 4b: 0.60 V fault, assertion from overdrive entry (µs); bold misses the 3 µs deadline
+
+| Corner (1.08 / 1.20 / 1.32 V) | -40 °C | 27 °C | 125 °C |
+|---|---|---|---|
+| `tt` | 1.788 / 1.888 / 1.981 | 1.885 / 1.987 / 2.081 | 2.127 / 2.232 / 2.328 |
+| `ss` | 1.875 / 1.976 / 2.070 | 1.867 / 1.969 / 2.064 | 2.055 / 2.161 / 2.258 |
+| `ff` | 1.793 / 1.893 / 1.985 | 1.940 / 2.041 / 2.133 | 2.198 / 2.303 / 2.395 |
+| `sf` | 1.699 / 1.800 / 1.894 | 1.788 / 1.891 / 1.986 | 2.005 / 2.110 / 2.208 |
+| `fs` | 1.883 / 1.981 / 2.074 | 1.987 / 2.088 / 2.180 | 2.252 / 2.356 / 2.450 |
+| `res_bcs` | 1.489 / 1.571 / 1.646 | 1.564 / 1.647 / 1.723 | 1.760 / 1.847 / 1.925 |
+| `res_wcs` | 2.114 / 2.235 / 2.347 | 2.237 / 2.359 / 2.473 | 2.529 / 2.655 / 2.770 |
+| `hbt_bcs` | 1.788 / 1.888 / 1.981 | 1.885 / 1.987 / 2.081 | 2.127 / 2.232 / 2.328 |
+| `hbt_wcs` | 1.788 / 1.888 / 1.981 | 1.885 / 1.987 / 2.081 | 2.127 / 2.232 / 2.328 |
+| `bcs` | 1.487 / 1.569 / 1.644 | 1.605 / 1.688 / 1.764 | 1.816 / 1.903 / 1.978 |
+| `wcs` | 2.205 / 2.326 / 2.439 | 2.207 / 2.329 / 2.445 | 2.440 / 2.566 / 2.684 |
+
+#### 4b: trip − 50 mV fault, assertion from overdrive entry (µs); bold misses the 3 µs deadline
+
+| Corner (1.08 / 1.20 / 1.32 V) | -40 °C | 27 °C | 125 °C |
+|---|---|---|---|
+| `tt` | 1.416 / 1.525 / 1.621 | 1.535 / 1.644 / 1.741 | 1.713 / 1.824 / 1.923 |
+| `ss` | 1.350 / 1.458 / 1.554 | 1.464 / 1.573 / 1.670 | 1.648 / 1.760 / 1.860 |
+| `ff` | 1.489 / 1.597 / 1.692 | 1.606 / 1.715 / 1.810 | 1.761 / 1.870 / 1.965 |
+| `sf` | 1.361 / 1.468 / 1.565 | 1.469 / 1.578 / 1.675 | 1.633 / 1.744 / 1.844 |
+| `fs` | — (unscored) / 1.577 / 1.672 | 1.596 / 1.704 / 1.800 | 1.784 / 1.895 / 1.993 |
+| `res_bcs` | 1.168 / — (unscored) / 1.336 | 1.266 / 1.356 / 1.436 | 1.414 / 1.507 / 1.587 |
+| `res_wcs` | 1.689 / 1.817 / 1.932 | 1.829 / 1.960 / 2.075 | 2.042 / 2.174 / 2.291 |
+| `hbt_bcs` | 1.416 / 1.525 / 1.621 | 1.535 / 1.644 / 1.741 | 1.713 / 1.824 / 1.923 |
+| `hbt_wcs` | 1.416 / 1.525 / 1.621 | 1.535 / 1.644 / 1.741 | 1.713 / 1.824 / 1.923 |
+| `bcs` | — (unscored) / 1.316 / 1.395 | 1.324 / 1.414 / 1.493 | — (unscored) / 1.545 / 1.624 |
+| `wcs` | 1.608 / 1.736 / 1.851 | 1.744 / 1.874 / 1.989 | — (unscored) / — (unscored) / 2.215 |
+
+#### 4c: released-to-0.4 V step, `RST_N` at 0.20 V from overdrive entry (µs); bold within 3 µs and held
+
+| Corner (1.08 / 1.20 / 1.32 V) | -40 °C | 27 °C | 125 °C |
+|---|---|---|---|
+| `tt` | 3.392 / 3.540 / 3.682 | **2.800** / **2.916** / 3.026 | **2.888** / 3.004 / 3.108 |
+| `ss` | 29.936 / 30.284 / 30.568 | 3.950 / 4.156 / 4.352 | **2.957** / 3.081 / 3.193 |
+| `ff` | **2.647** / **2.754** / **2.855** | **2.617** / **2.726** / **2.826** | **2.904** / 3.017 / 3.116 |
+| `sf` | 3.412 / 3.603 / 3.786 | **2.649** / **2.778** / **2.901** | **2.685** / **2.804** / **2.911** |
+| `fs` | 28.783 / 29.112 / 29.382 | 3.086 / 3.198 / 3.303 | 3.138 / 3.251 / 3.353 |
+| `res_bcs` | **2.962** / 3.090 / 3.212 | **2.367** / **2.463** / **2.554** | **2.405** / **2.501** / **2.586** |
+| `res_wcs` | 3.861 / 4.030 / 4.193 | 3.273 / 3.412 / 3.542 | 3.416 / 3.555 / 3.679 |
+| `hbt_bcs` | 3.392 / 3.540 / 3.682 | **2.800** / **2.916** / 3.026 | **2.888** / 3.004 / 3.108 |
+| `hbt_wcs` | 3.392 / 3.540 / 3.682 | **2.800** / **2.916** / 3.026 | **2.888** / 3.004 / 3.108 |
+| `bcs` | **2.231** / **2.318** / **2.400** | **2.184** / **2.273** / **2.355** | **2.407** / **2.502** / **2.583** |
+| `wcs` | 35.668 / 36.141 / 36.519 | 4.401 / 4.635 / 4.856 | 3.470 / 3.617 / 3.750 |
+
+#### 4c: cold start on the 100 µs ramp, highest loaded pin in the 0.4 V pause
+
+| Corner (1.08 / 1.20 / 1.32 V) | -40 °C | 27 °C | 125 °C |
+|---|---|---|---|
+| `tt` | 0.86 mV / 0.86 mV / 0.86 mV | 0.47 mV / 0.47 mV / 0.47 mV | 0.29 mV / 0.29 mV / 0.29 mV |
+| `ss` | 3.32 mV / 3.32 mV / 3.32 mV | 1.14 mV / 1.14 mV / 1.14 mV | 0.48 mV / 0.48 mV / 0.48 mV |
+| `ff` | 0.36 mV / 0.36 mV / 0.36 mV | 0.25 mV / 0.25 mV / 0.25 mV | 0.19 mV / 0.19 mV / 0.19 mV |
+| `sf` | 1.55 mV / 1.55 mV / 1.55 mV | 0.70 mV / 0.70 mV / 0.70 mV | 0.36 mV / 0.36 mV / 0.36 mV |
+| `fs` | 0.54 mV / 0.54 mV / 0.54 mV | 0.33 mV / 0.33 mV / 0.33 mV | 0.23 mV / 0.23 mV / 0.23 mV |
+| `res_bcs` | 0.86 mV / 0.86 mV / 0.86 mV | 0.47 mV / 0.47 mV / 0.47 mV | 0.29 mV / 0.29 mV / 0.29 mV |
+| `res_wcs` | 0.86 mV / 0.86 mV / 0.86 mV | 0.47 mV / 0.47 mV / 0.47 mV | 0.29 mV / 0.29 mV / 0.29 mV |
+| `hbt_bcs` | 0.86 mV / 0.86 mV / 0.86 mV | 0.47 mV / 0.47 mV / 0.47 mV | 0.29 mV / 0.29 mV / 0.29 mV |
+| `hbt_wcs` | 0.86 mV / 0.86 mV / 0.86 mV | 0.47 mV / 0.47 mV / 0.47 mV | 0.29 mV / 0.29 mV / 0.29 mV |
+| `bcs` | 0.36 mV / 0.36 mV / 0.36 mV | 0.25 mV / 0.25 mV / 0.25 mV | 0.19 mV / 0.19 mV / 0.19 mV |
+| `wcs` | 3.32 mV / 3.32 mV / 3.32 mV | 1.14 mV / 1.14 mV / 1.14 mV | 0.48 mV / 0.48 mV / 0.48 mV |
+
+#### 4c: cold start on the 10 µs ramp, highest loaded pin in the 0.4 V pause
+
+| Corner (1.08 / 1.20 / 1.32 V) | -40 °C | 27 °C | 125 °C |
+|---|---|---|---|
+| `tt` | 0.88 mV / 0.88 mV / 0.88 mV | 0.47 mV / 0.47 mV / 0.47 mV | 0.29 mV / 0.29 mV / 0.29 mV |
+| `ss` | 111.16 mV / 111.16 mV / 111.16 mV | 1.17 mV / 1.17 mV / 1.17 mV | 0.49 mV / 0.49 mV / 0.49 mV |
+| `ff` | 0.36 mV / 0.36 mV / 0.36 mV | 0.25 mV / 0.25 mV / 0.25 mV | 0.20 mV / 0.20 mV / 0.20 mV |
+| `sf` | 1.58 mV / 1.58 mV / 1.58 mV | 0.70 mV / 0.70 mV / 0.70 mV | 0.36 mV / 0.36 mV / 0.36 mV |
+| `fs` | 0.54 mV / 0.54 mV / 0.54 mV | 0.34 mV / 0.34 mV / 0.34 mV | 0.24 mV / 0.24 mV / 0.24 mV |
+| `res_bcs` | 0.88 mV / 0.88 mV / 0.88 mV | 0.47 mV / 0.47 mV / 0.47 mV | 0.29 mV / 0.29 mV / 0.29 mV |
+| `res_wcs` | 0.88 mV / 0.88 mV / 0.88 mV | 0.47 mV / 0.47 mV / 0.47 mV | 0.29 mV / 0.29 mV / 0.29 mV |
+| `hbt_bcs` | 0.88 mV / 0.88 mV / 0.88 mV | 0.47 mV / 0.47 mV / 0.47 mV | 0.29 mV / 0.29 mV / 0.29 mV |
+| `hbt_wcs` | 0.88 mV / 0.88 mV / 0.88 mV | 0.47 mV / 0.47 mV / 0.47 mV | 0.29 mV / 0.29 mV / 0.29 mV |
+| `bcs` | 0.36 mV / 0.36 mV / 0.36 mV | 0.25 mV / 0.25 mV / 0.25 mV | 0.20 mV / 0.20 mV / 0.20 mV |
+| `wcs` | 107.11 mV / 107.11 mV / 107.11 mV | 1.17 mV / 1.17 mV / 1.17 mV | 0.49 mV / 0.49 mV / 0.49 mV |
+
+
+#### 4d: fast return from 0.60 V, leaving of 0.20 V after the recovery edge starts (µs)
+
+| Corner (1.08 / 1.20 / 1.32 V) | -40 °C | 27 °C | 125 °C |
+|---|---|---|---|
+| `tt` | 0.603 / 0.551 / 0.517 | 0.579 / 0.531 / 0.501 | 0.552 / 0.508 / 0.481 |
+| `ss` | 0.636 / 0.581 / 0.545 | 0.609 / 0.559 / 0.527 | 0.579 / 0.533 / 0.506 |
+| `ff` | 0.574 / 0.524 / 0.491 | 0.553 / 0.505 / 0.476 | 0.530 / 0.486 / 0.460 |
+| `sf` | 0.641 / 0.584 / 0.546 | 0.617 / 0.564 / 0.530 | 0.592 / 0.542 / 0.512 |
+| `fs` | 0.568 / 0.521 / 0.489 | 0.544 / 0.500 / 0.473 | 0.516 / 0.476 / 0.453 |
+| `res_bcs` | 0.539 / 0.493 / 0.462 | 0.522 / 0.479 / 0.451 | 0.504 / 0.464 / 0.441 |
+| `res_wcs` | 0.656 / 0.596 / 0.558 | 0.624 / 0.569 / 0.534 | 0.583 / 0.532 / 0.502 |
+| `hbt_bcs` | 0.603 / 0.551 / 0.517 | 0.579 / 0.531 / 0.501 | 0.552 / 0.508 / 0.481 |
+| `hbt_wcs` | 0.603 / 0.551 / 0.517 | 0.579 / 0.531 / 0.501 | 0.552 / 0.508 / 0.481 |
+| `bcs` | 0.516 / 0.471 / 0.441 | 0.501 / 0.459 / 0.432 | 0.487 / 0.447 / 0.424 |
+| `wcs` | 0.695 / 0.633 / 0.592 | 0.660 / 0.603 / 0.567 | 0.616 / 0.564 / 0.533 |
+
+#### 4d: fast return from trip − 50 mV, leaving of 0.20 V after the recovery edge starts (µs)
+
+| Corner (1.08 / 1.20 / 1.32 V) | -40 °C | 27 °C | 125 °C |
+|---|---|---|---|
+| `tt` | 0.576 / 0.524 / 0.490 | 0.551 / 0.503 / 0.474 | 0.523 / 0.480 / 0.454 |
+| `ss` | 0.609 / 0.553 / 0.518 | 0.582 / 0.531 / 0.500 | 0.550 / 0.505 / 0.478 |
+| `ff` | 0.547 / 0.497 / 0.465 | 0.526 / 0.479 / 0.450 | 0.500 / 0.457 / 0.432 |
+| `sf` | 0.614 / 0.557 / 0.519 | 0.590 / 0.537 / 0.504 | 0.564 / 0.516 / 0.487 |
+| `fs` | 0.542 / 0.493 / 0.463 | 0.516 / 0.472 / 0.445 | 0.485 / 0.446 / 0.423 |
+| `res_bcs` | 0.516 / 0.468 / 0.439 | 0.498 / 0.454 / 0.427 | 0.479 / 0.439 / 0.416 |
+| `res_wcs` | 0.623 / 0.565 / 0.527 | 0.590 / 0.537 / 0.503 | 0.547 / 0.500 / 0.471 |
+| `hbt_bcs` | 0.576 / 0.524 / 0.490 | 0.551 / 0.503 / 0.474 | 0.523 / 0.480 / 0.454 |
+| `hbt_wcs` | 0.576 / 0.524 / 0.490 | 0.551 / 0.503 / 0.474 | 0.523 / 0.480 / 0.454 |
+| `bcs` | 0.493 / 0.447 / 0.418 | 0.478 / 0.435 / 0.409 | 0.460 / 0.421 / 0.398 |
+| `wcs` | 0.663 / 0.601 / 0.561 | 0.627 / 0.571 / 0.535 | 0.581 / 0.532 / 0.502 |
+
+#### Smallest signed margins (corner results; no mismatch sampled)
+
+| Quantity | Smallest margin | Unit | Record |
+|---|---:|---|---|
+| 4a pin margin above half-rail (V) | 0.285 | `full_fs_125_132` | `2026-12-28-switched-coupling` |
+| 4b at 0.60 V: 3 µs less assertion (µs) | 0.230 | `full_res_wcs_125_132` | `2026-12-28-switched-coupling-grid` |
+| 4b at trip − 50 mV: 3 µs less assertion (µs) | 0.709 | `full_res_wcs_125_132` | `2026-12-28-switched-coupling-grid` |
+| 4c step: 3 µs less assertion, signed (µs) | -33.519 | `full_wcs_m40_132` | `2026-12-28-switched-coupling-grid` |
+| 4c step: 0.20 V less the highest pin after the deadline, signed (mV) | -200.791 | `full_sf_m40_120` | `2026-12-28-switched-coupling` |
+| cold 100 µs ramp: 0.20 V less the highest pin (mV) | 196.681 | `full_ss_m40_108` | `2026-12-28-switched-coupling` |
+| cold 10 µs ramp: 0.20 V less the highest pin (mV) | 88.836 | `full_ss_m40_108` | `2026-12-28-switched-coupling` |
+| 4d fast return from 0.60 V: earliest leaving after the rising-trip crossing less the 1 µs floor (µs) | -0.711 | `full_bcs_125_132` | `2026-12-28-switched-coupling-grid` |
+| 4d fast return from trip − 50 mV: earliest leaving after the rising-trip crossing less the 1 µs floor (µs) | -0.737 | `full_bcs_125_132` | `2026-12-28-switched-coupling-grid` |
+
+#### Every miss, unscored result and missing run
+
+- 4b, 3 µs fault at falling trip − 50 mV, unscored (6): `full_fs_m40_108`, `full_res_bcs_m40_120`, `full_bcs_m40_108`, `full_bcs_125_108`, `full_wcs_125_108`, `full_wcs_125_120`
+- 4c, step to 0.4 V, outside (60): `full_tt_m40_108`, `full_tt_m40_120`, `full_tt_m40_132`, `full_tt_27_132`, `full_tt_125_120`, `full_tt_125_132`, `full_ss_m40_108`, `full_ss_m40_120`, `full_ss_m40_132`, `full_ss_27_108`, `full_ss_27_120`, `full_ss_27_132`, `full_ss_125_120`, `full_ss_125_132`, `full_ff_125_120`, `full_ff_125_132`, `full_sf_m40_108`, `full_sf_m40_120`, `full_sf_m40_132`, `full_fs_m40_108`, `full_fs_m40_120`, `full_fs_m40_132`, `full_fs_27_108`, `full_fs_27_120`, `full_fs_27_132`, `full_fs_125_108`, `full_fs_125_120`, `full_fs_125_132`, `full_res_bcs_m40_120`, `full_res_bcs_m40_132`, `full_res_wcs_m40_108`, `full_res_wcs_m40_120`, `full_res_wcs_m40_132`, `full_res_wcs_27_108`, `full_res_wcs_27_120`, `full_res_wcs_27_132`, `full_res_wcs_125_108`, `full_res_wcs_125_120`, `full_res_wcs_125_132`, `full_hbt_bcs_m40_108`, `full_hbt_bcs_m40_120`, `full_hbt_bcs_m40_132`, `full_hbt_bcs_27_132`, `full_hbt_bcs_125_120`, `full_hbt_bcs_125_132`, `full_hbt_wcs_m40_108`, `full_hbt_wcs_m40_120`, `full_hbt_wcs_m40_132`, `full_hbt_wcs_27_132`, `full_hbt_wcs_125_120`, `full_hbt_wcs_125_132`, `full_wcs_m40_108`, `full_wcs_m40_120`, `full_wcs_m40_132`, `full_wcs_27_108`, `full_wcs_27_120`, `full_wcs_27_132`, `full_wcs_125_108`, `full_wcs_125_120`, `full_wcs_125_132`
+- 4d, 12 V/s startup, unscored (99): `full_tt_m40_108`, `full_tt_m40_120`, `full_tt_m40_132`, `full_tt_27_108`, `full_tt_27_120`, `full_tt_27_132`, `full_tt_125_108`, `full_tt_125_120`, `full_tt_125_132`, `full_ss_m40_108`, `full_ss_m40_120`, `full_ss_m40_132`, `full_ss_27_108`, `full_ss_27_120`, `full_ss_27_132`, `full_ss_125_108`, `full_ss_125_120`, `full_ss_125_132`, `full_ff_m40_108`, `full_ff_m40_120`, `full_ff_m40_132`, `full_ff_27_108`, `full_ff_27_120`, `full_ff_27_132`, `full_ff_125_108`, `full_ff_125_120`, `full_ff_125_132`, `full_sf_m40_108`, `full_sf_m40_120`, `full_sf_m40_132`, `full_sf_27_108`, `full_sf_27_120`, `full_sf_27_132`, `full_sf_125_108`, `full_sf_125_120`, `full_sf_125_132`, `full_fs_m40_108`, `full_fs_m40_120`, `full_fs_m40_132`, `full_fs_27_108`, `full_fs_27_120`, `full_fs_27_132`, `full_fs_125_108`, `full_fs_125_120`, `full_fs_125_132`, `full_res_bcs_m40_108`, `full_res_bcs_m40_120`, `full_res_bcs_m40_132`, `full_res_bcs_27_108`, `full_res_bcs_27_120`, `full_res_bcs_27_132`, `full_res_bcs_125_108`, `full_res_bcs_125_120`, `full_res_bcs_125_132`, `full_res_wcs_m40_108`, `full_res_wcs_m40_120`, `full_res_wcs_m40_132`, `full_res_wcs_27_108`, `full_res_wcs_27_120`, `full_res_wcs_27_132`, `full_res_wcs_125_108`, `full_res_wcs_125_120`, `full_res_wcs_125_132`, `full_hbt_bcs_m40_108`, `full_hbt_bcs_m40_120`, `full_hbt_bcs_m40_132`, `full_hbt_bcs_27_108`, `full_hbt_bcs_27_120`, `full_hbt_bcs_27_132`, `full_hbt_bcs_125_108`, `full_hbt_bcs_125_120`, `full_hbt_bcs_125_132`, `full_hbt_wcs_m40_108`, `full_hbt_wcs_m40_120`, `full_hbt_wcs_m40_132`, `full_hbt_wcs_27_108`, `full_hbt_wcs_27_120`, `full_hbt_wcs_27_132`, `full_hbt_wcs_125_108`, `full_hbt_wcs_125_120`, `full_hbt_wcs_125_132`, `full_bcs_m40_108`, `full_bcs_m40_120`, `full_bcs_m40_132`, `full_bcs_27_108`, `full_bcs_27_120`, `full_bcs_27_132`, `full_bcs_125_108`, `full_bcs_125_120`, `full_bcs_125_132`, `full_wcs_m40_108`, `full_wcs_m40_120`, `full_wcs_m40_132`, `full_wcs_27_108`, `full_wcs_27_120`, `full_wcs_27_132`, `full_wcs_125_108`, `full_wcs_125_120`, `full_wcs_125_132`
+- 4d, return from 0.60 V, outside (99): `full_tt_m40_108`, `full_tt_m40_120`, `full_tt_m40_132`, `full_tt_27_108`, `full_tt_27_120`, `full_tt_27_132`, `full_tt_125_108`, `full_tt_125_120`, `full_tt_125_132`, `full_ss_m40_108`, `full_ss_m40_120`, `full_ss_m40_132`, `full_ss_27_108`, `full_ss_27_120`, `full_ss_27_132`, `full_ss_125_108`, `full_ss_125_120`, `full_ss_125_132`, `full_ff_m40_108`, `full_ff_m40_120`, `full_ff_m40_132`, `full_ff_27_108`, `full_ff_27_120`, `full_ff_27_132`, `full_ff_125_108`, `full_ff_125_120`, `full_ff_125_132`, `full_sf_m40_108`, `full_sf_m40_120`, `full_sf_m40_132`, `full_sf_27_108`, `full_sf_27_120`, `full_sf_27_132`, `full_sf_125_108`, `full_sf_125_120`, `full_sf_125_132`, `full_fs_m40_108`, `full_fs_m40_120`, `full_fs_m40_132`, `full_fs_27_108`, `full_fs_27_120`, `full_fs_27_132`, `full_fs_125_108`, `full_fs_125_120`, `full_fs_125_132`, `full_res_bcs_m40_108`, `full_res_bcs_m40_120`, `full_res_bcs_m40_132`, `full_res_bcs_27_108`, `full_res_bcs_27_120`, `full_res_bcs_27_132`, `full_res_bcs_125_108`, `full_res_bcs_125_120`, `full_res_bcs_125_132`, `full_res_wcs_m40_108`, `full_res_wcs_m40_120`, `full_res_wcs_m40_132`, `full_res_wcs_27_108`, `full_res_wcs_27_120`, `full_res_wcs_27_132`, `full_res_wcs_125_108`, `full_res_wcs_125_120`, `full_res_wcs_125_132`, `full_hbt_bcs_m40_108`, `full_hbt_bcs_m40_120`, `full_hbt_bcs_m40_132`, `full_hbt_bcs_27_108`, `full_hbt_bcs_27_120`, `full_hbt_bcs_27_132`, `full_hbt_bcs_125_108`, `full_hbt_bcs_125_120`, `full_hbt_bcs_125_132`, `full_hbt_wcs_m40_108`, `full_hbt_wcs_m40_120`, `full_hbt_wcs_m40_132`, `full_hbt_wcs_27_108`, `full_hbt_wcs_27_120`, `full_hbt_wcs_27_132`, `full_hbt_wcs_125_108`, `full_hbt_wcs_125_120`, `full_hbt_wcs_125_132`, `full_bcs_m40_108`, `full_bcs_m40_120`, `full_bcs_m40_132`, `full_bcs_27_108`, `full_bcs_27_120`, `full_bcs_27_132`, `full_bcs_125_108`, `full_bcs_125_120`, `full_bcs_125_132`, `full_wcs_m40_108`, `full_wcs_m40_120`, `full_wcs_m40_132`, `full_wcs_27_108`, `full_wcs_27_120`, `full_wcs_27_132`, `full_wcs_125_108`, `full_wcs_125_120`, `full_wcs_125_132`
+- 4d, return from trip − 50 mV, outside (99): `full_tt_m40_108`, `full_tt_m40_120`, `full_tt_m40_132`, `full_tt_27_108`, `full_tt_27_120`, `full_tt_27_132`, `full_tt_125_108`, `full_tt_125_120`, `full_tt_125_132`, `full_ss_m40_108`, `full_ss_m40_120`, `full_ss_m40_132`, `full_ss_27_108`, `full_ss_27_120`, `full_ss_27_132`, `full_ss_125_108`, `full_ss_125_120`, `full_ss_125_132`, `full_ff_m40_108`, `full_ff_m40_120`, `full_ff_m40_132`, `full_ff_27_108`, `full_ff_27_120`, `full_ff_27_132`, `full_ff_125_108`, `full_ff_125_120`, `full_ff_125_132`, `full_sf_m40_108`, `full_sf_m40_120`, `full_sf_m40_132`, `full_sf_27_108`, `full_sf_27_120`, `full_sf_27_132`, `full_sf_125_108`, `full_sf_125_120`, `full_sf_125_132`, `full_fs_m40_108`, `full_fs_m40_120`, `full_fs_m40_132`, `full_fs_27_108`, `full_fs_27_120`, `full_fs_27_132`, `full_fs_125_108`, `full_fs_125_120`, `full_fs_125_132`, `full_res_bcs_m40_108`, `full_res_bcs_m40_120`, `full_res_bcs_m40_132`, `full_res_bcs_27_108`, `full_res_bcs_27_120`, `full_res_bcs_27_132`, `full_res_bcs_125_108`, `full_res_bcs_125_120`, `full_res_bcs_125_132`, `full_res_wcs_m40_108`, `full_res_wcs_m40_120`, `full_res_wcs_m40_132`, `full_res_wcs_27_108`, `full_res_wcs_27_120`, `full_res_wcs_27_132`, `full_res_wcs_125_108`, `full_res_wcs_125_120`, `full_res_wcs_125_132`, `full_hbt_bcs_m40_108`, `full_hbt_bcs_m40_120`, `full_hbt_bcs_m40_132`, `full_hbt_bcs_27_108`, `full_hbt_bcs_27_120`, `full_hbt_bcs_27_132`, `full_hbt_bcs_125_108`, `full_hbt_bcs_125_120`, `full_hbt_bcs_125_132`, `full_hbt_wcs_m40_108`, `full_hbt_wcs_m40_120`, `full_hbt_wcs_m40_132`, `full_hbt_wcs_27_108`, `full_hbt_wcs_27_120`, `full_hbt_wcs_27_132`, `full_hbt_wcs_125_108`, `full_hbt_wcs_125_120`, `full_hbt_wcs_125_132`, `full_bcs_m40_108`, `full_bcs_m40_120`, `full_bcs_m40_132`, `full_bcs_27_108`, `full_bcs_27_120`, `full_bcs_27_132`, `full_bcs_125_108`, `full_bcs_125_120`, `full_bcs_125_132`, `full_wcs_m40_108`, `full_wcs_m40_120`, `full_wcs_m40_132`, `full_wcs_27_108`, `full_wcs_27_120`, `full_wcs_27_132`, `full_wcs_125_108`, `full_wcs_125_120`, `full_wcs_125_132`
+- 4d, 12 V/s recovery from 0.4 V, unscored (12): `full_ff_125_108`, `full_ff_125_120`, `full_ff_125_132`, `full_fs_125_108`, `full_fs_125_120`, `full_fs_125_132`, `full_res_bcs_125_108`, `full_res_bcs_125_120`, `full_res_bcs_125_132`, `full_bcs_125_108`, `full_bcs_125_120`, `full_bcs_125_132`
+- 4d, 100 µs paused startup, outside (1): `full_res_bcs_27_132`
+- 4d, 100 µs paused startup, unscored (98): `full_tt_m40_108`, `full_tt_m40_120`, `full_tt_m40_132`, `full_tt_27_108`, `full_tt_27_120`, `full_tt_27_132`, `full_tt_125_108`, `full_tt_125_120`, `full_tt_125_132`, `full_ss_m40_108`, `full_ss_m40_120`, `full_ss_m40_132`, `full_ss_27_108`, `full_ss_27_120`, `full_ss_27_132`, `full_ss_125_108`, `full_ss_125_120`, `full_ss_125_132`, `full_ff_m40_108`, `full_ff_m40_120`, `full_ff_m40_132`, `full_ff_27_108`, `full_ff_27_120`, `full_ff_27_132`, `full_ff_125_108`, `full_ff_125_120`, `full_ff_125_132`, `full_sf_m40_108`, `full_sf_m40_120`, `full_sf_m40_132`, `full_sf_27_108`, `full_sf_27_120`, `full_sf_27_132`, `full_sf_125_108`, `full_sf_125_120`, `full_sf_125_132`, `full_fs_m40_108`, `full_fs_m40_120`, `full_fs_m40_132`, `full_fs_27_108`, `full_fs_27_120`, `full_fs_27_132`, `full_fs_125_108`, `full_fs_125_120`, `full_fs_125_132`, `full_res_bcs_m40_108`, `full_res_bcs_m40_120`, `full_res_bcs_m40_132`, `full_res_bcs_27_108`, `full_res_bcs_27_120`, `full_res_bcs_125_108`, `full_res_bcs_125_120`, `full_res_bcs_125_132`, `full_res_wcs_m40_108`, `full_res_wcs_m40_120`, `full_res_wcs_m40_132`, `full_res_wcs_27_108`, `full_res_wcs_27_120`, `full_res_wcs_27_132`, `full_res_wcs_125_108`, `full_res_wcs_125_120`, `full_res_wcs_125_132`, `full_hbt_bcs_m40_108`, `full_hbt_bcs_m40_120`, `full_hbt_bcs_m40_132`, `full_hbt_bcs_27_108`, `full_hbt_bcs_27_120`, `full_hbt_bcs_27_132`, `full_hbt_bcs_125_108`, `full_hbt_bcs_125_120`, `full_hbt_bcs_125_132`, `full_hbt_wcs_m40_108`, `full_hbt_wcs_m40_120`, `full_hbt_wcs_m40_132`, `full_hbt_wcs_27_108`, `full_hbt_wcs_27_120`, `full_hbt_wcs_27_132`, `full_hbt_wcs_125_108`, `full_hbt_wcs_125_120`, `full_hbt_wcs_125_132`, `full_bcs_m40_108`, `full_bcs_m40_120`, `full_bcs_m40_132`, `full_bcs_27_108`, `full_bcs_27_120`, `full_bcs_27_132`, `full_bcs_125_108`, `full_bcs_125_120`, `full_bcs_125_132`, `full_wcs_m40_108`, `full_wcs_m40_120`, `full_wcs_m40_132`, `full_wcs_27_108`, `full_wcs_27_120`, `full_wcs_27_132`, `full_wcs_125_108`, `full_wcs_125_120`, `full_wcs_125_132`
+- 4d, 10 µs paused startup, outside (99): `full_tt_m40_108`, `full_tt_m40_120`, `full_tt_m40_132`, `full_tt_27_108`, `full_tt_27_120`, `full_tt_27_132`, `full_tt_125_108`, `full_tt_125_120`, `full_tt_125_132`, `full_ss_m40_108`, `full_ss_m40_120`, `full_ss_m40_132`, `full_ss_27_108`, `full_ss_27_120`, `full_ss_27_132`, `full_ss_125_108`, `full_ss_125_120`, `full_ss_125_132`, `full_ff_m40_108`, `full_ff_m40_120`, `full_ff_m40_132`, `full_ff_27_108`, `full_ff_27_120`, `full_ff_27_132`, `full_ff_125_108`, `full_ff_125_120`, `full_ff_125_132`, `full_sf_m40_108`, `full_sf_m40_120`, `full_sf_m40_132`, `full_sf_27_108`, `full_sf_27_120`, `full_sf_27_132`, `full_sf_125_108`, `full_sf_125_120`, `full_sf_125_132`, `full_fs_m40_108`, `full_fs_m40_120`, `full_fs_m40_132`, `full_fs_27_108`, `full_fs_27_120`, `full_fs_27_132`, `full_fs_125_108`, `full_fs_125_120`, `full_fs_125_132`, `full_res_bcs_m40_108`, `full_res_bcs_m40_120`, `full_res_bcs_m40_132`, `full_res_bcs_27_108`, `full_res_bcs_27_120`, `full_res_bcs_27_132`, `full_res_bcs_125_108`, `full_res_bcs_125_120`, `full_res_bcs_125_132`, `full_res_wcs_m40_108`, `full_res_wcs_m40_120`, `full_res_wcs_m40_132`, `full_res_wcs_27_108`, `full_res_wcs_27_120`, `full_res_wcs_27_132`, `full_res_wcs_125_108`, `full_res_wcs_125_120`, `full_res_wcs_125_132`, `full_hbt_bcs_m40_108`, `full_hbt_bcs_m40_120`, `full_hbt_bcs_m40_132`, `full_hbt_bcs_27_108`, `full_hbt_bcs_27_120`, `full_hbt_bcs_27_132`, `full_hbt_bcs_125_108`, `full_hbt_bcs_125_120`, `full_hbt_bcs_125_132`, `full_hbt_wcs_m40_108`, `full_hbt_wcs_m40_120`, `full_hbt_wcs_m40_132`, `full_hbt_wcs_27_108`, `full_hbt_wcs_27_120`, `full_hbt_wcs_27_132`, `full_hbt_wcs_125_108`, `full_hbt_wcs_125_120`, `full_hbt_wcs_125_132`, `full_bcs_m40_108`, `full_bcs_m40_120`, `full_bcs_m40_132`, `full_bcs_27_108`, `full_bcs_27_120`, `full_bcs_27_132`, `full_bcs_125_108`, `full_bcs_125_120`, `full_bcs_125_132`, `full_wcs_m40_108`, `full_wcs_m40_120`, `full_wcs_m40_132`, `full_wcs_27_108`, `full_wcs_27_120`, `full_wcs_27_132`, `full_wcs_125_108`, `full_wcs_125_120`, `full_wcs_125_132`
+
+**Where the step stops asserting in time.** `python3 sim/reset-path/step_probe.py`
+([record](../sim/reset-path/records/2026-12-28-step-floor-retimed.md)) steps from release to 0.40, 0.45, 0.50 and
+0.55 V for 100 µs at eight points, with the 1 µs dip and the 3 µs fault in
+the same transient. Times run from overdrive entry (each sample's measured falling trip less
+50 mV, on the generated edge) to `RST_N ≤ 0.20 V`;
+**bold** marks a step that reached it within 3 µs and stayed there to the
+recovery.
+
+| Point | 0.40 V | 0.45 V | 0.50 V | 0.55 V | Lowest tested step within 3 µs and held |
+|---|---:|---:|---:|---:|---|
+| `bcs`, −40 °C, 1.08 V | **2.231** | **1.925** | **1.727** | **1.588** | 0.40 V |
+| `tt`, 27 °C, 1.20 V | **2.916** | **2.531** | **2.290** | **2.118** | 0.40 V |
+| `tt`, −40 °C, 1.20 V | 3.540 | **2.674** | **2.304** | **2.060** | 0.45 V |
+| `ss`, 27 °C, 1.20 V | 4.156 | **2.774** | **2.382** | **2.141** | 0.45 V |
+| `fs`, −40 °C, 1.20 V | 29.112 | **2.891** | **2.446** | **2.172** | 0.45 V |
+| `res_wcs`, 27 °C, 1.20 V | 3.412 | **2.983** | **2.709** | **2.510** | 0.45 V |
+| `ss`, −40 °C, 1.20 V | 30.284 | 3.537 | **2.620** | **2.234** | 0.50 V |
+| `wcs`, −40 °C, 1.20 V | 36.140 | 4.017 | 3.056 | **2.620** | 0.55 V |
+
+The campaign tests two low supplies against the deadline: the 3 µs fault at
+0.60 V, within at all 99 units, and the 0.4 V step, within at 39 of them.
+So 0.40 V is the lowest tested supply supporting valid low in time at those
+39 units and 0.60 V at the other 60. At its eight points the probe places
+the floor between 0.40 and 0.55 V, highest at the cold joint slow corner.
+At `res_wcs`, 27 °C the 0.45 V step asserts in 2.983 µs with the pin at
+0.09 V at the deadline.
+
+**The mechanism, from the probe's node table.** At a 0.4 V rail in `ss`
+and `fs`, −40 °C, the pair decides: `oa` falls to 0.016 and 0.027 V and
+`na` to 0.027 and 0.033 V within 0.5 µs, while `nb` stays at 0.30 and
+0.25 V. `cmp_b` rises only to 0.08 and 0.12 V: `CSN`, on that bias gate,
+out-sinks `CSP`, whose gate drive is the 0.37 V the rail leaves it. The
+buffer's 1 µm NMOS cannot sink `RF`'s current at that level, `cmp` never
+falls, and `flt` discharges through `RPD` alone, 0.81 V at the end of the
+fall, 0.72, 0.65, 0.56, 0.50, 0.44 and 0.33 V at 0.5, 1, 2, 3, 5 and
+10 µs, until the output inverter flips near 0.2 V and the pin asserts 29
+to 36 µs after the fall. In `bcs` at the same temperature `cmp_b` reaches
+0.387 V, `cmp` falls in 0.5 µs, `flt` is at 0.03 V within 3 µs and the
+pin asserts in 2.231 µs. Where the second stage does decide but the rail
+is slow or the resistor long (`tt`, `res_wcs` and `ss` at 27 °C), `cmp_b`
+sits at 0.37 to 0.38 V and the buffer takes 1.5 to 2 µs to pull `cmp`
+down: 0.41 V at 0.5 µs, 0.31 at 1 µs and 0.14 at 2 µs at `ss`, 27 °C,
+and the step asserts in 2.9 to 4.2 µs. The dip and the fault at 0.60 V are
+untouched at all eight points: `flt` stays at 0.327 to 0.495 V in the dip
+(pin margin +0.287 to +0.294 V) and the fault asserts with the pin at
+0.00 V.
+
+**Widening the second stage did not fix it.** The obvious candidate, `CSP`
+at 30 or 60 µm with `IANB` at 10 µm (`candidates/csp30_ianb10.spice`,
+`candidates/csp60_ianb10.spice`;
+[record](../sim/reset-path/records/2026-12-28-step-floor-retimed.md)), was
+probed at the same eight points. Neither asserts the 0.40 V step at any of
+them. At 60 µm the 3 µs fault at 0.60 V is lost at all eight (pin minimum
+0.60 V). At 30 µm it still asserts at `bcs`, −40 °C and at `tt` and
+`res_wcs`, 27 °C (pin minimum 0.000 V) and is lost at the other five; a
+0.55 V step reaches 0.20 V only at `tt` (3.019 µs) and `res_wcs` (3.601 µs),
+both after the deadline. A likely reading is that `oa` is set by the pair's
+own current balance and the stage only compares it with the level at which
+`CSP` carries what `CSN` sinks, so widening `CSP` moves that level until the
+stage reads released while the pair reads asserted. These two sizings are
+all that was tested; they do not show that no sizing can work. A stage
+whose current the pair sets from the NMOS side, or a reference-free
+low-rail assertion path, are the directions to try next, each re-verified
+for rows 2 and 3 over the whole grid; neither is designed here.
+
+**Headroom for mismatch.** The smallest margins over the 99 units are in
+the table above: 0.285 V of pin margin above half-rail in the dip
+(`fs`, 125 °C, 1.32 V), 0.230 µs on the 0.60 V fault and 0.709 µs on the
+trip − 50 mV fault (both `res_wcs`, 125 °C, 1.32 V), and 88.8 mV between
+the 0.20 V limit and the highest cold-start pin (`ss`, −40 °C, on the
+10 µs ramp, 111.16 mV). These are corner measurements with mismatch
+unsampled. The step's smallest margin is −33.5 µs at `wcs`, −40 °C, 1.32 V,
+and the hold after its deadline is missed by up to 200.8 mV, with the pin
+at the 0.4 V rail at every unit that misses it.
+
+**Area.** Unchanged from the second increment: the export is the same
+netlist, 4,383 µm² for the filter and output inverter without `RPD` and
+7,594.05 µm² with it, 5.6 % and 3.3 % below the first cut on the same
+basis.
+
+**Trade-offs, against the proposed 4d limits.** The fast returns release
+0.40 to 0.70 µs after the recovery edge starts at all 99 units, against
+0.56 to 0.83 µs at the eight units the earlier export ran and the 1 µs minimum: `C2` lifts the filter
+node by two fifths of the recovering step, which is what rejects the dip,
+and the same coupling releases the pin sooner. The 10 µs paused startup
+releases before 1 µs at all 99 units and the 100 µs paused startup at one
+(`res_bcs`, 27 °C, 1.32 V), with an inconclusive bracket at the other 98.
+The 12 V/s recovery from 0.4 V is within both 4d limits at 87 units and
+inconclusive at the twelve `ff`, `fs`, `res_bcs` and `bcs` points at 125 °C,
+whose brackets straddle the 1 µs floor.
+
+**What remains.** Rows 4a and 4b and both cold pauses are within at all 99
+units on this export; the 1 µs dip and the 3 µs faults are settled. The
+released-to-0.4 V step is within 3 µs at 39 units and outside at 60, with
+no floor below 0.60 V established by the campaign and 0.40 to 0.55 V from
+the probe; closing it needs a change to the way the comparator's second
+stage is biased at a low rail, re-verified for rows 2 and 3 over the grid.
+The fast returns release earlier than 4d's minimum everywhere. Both are
+reported, not relaxed.
 
 ## Output at 0.4 V
 

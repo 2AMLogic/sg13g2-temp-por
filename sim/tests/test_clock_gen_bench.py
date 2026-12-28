@@ -285,21 +285,37 @@ class HandoverTests(unittest.TestCase):
 
     def test_overlap_and_dead_time_are_read_at_vdd_over_two(self):
         t, y = synth(0.0, 15e-6, dt=0.1e-9, skew=-1e-9)
-        h = run.handovers(t, y, self.window, 0.2e-9)
+        h = run.handovers(t, y, self.window, 0.2e-9, since=FIRST_RISE + CHOP / 2)
         self.assertEqual(h["n_resolved"], h["n"])
         self.assertGreaterEqual(h["n"], 2)
-        self.assertEqual(h["n_no_predecessor"], 1)     # the very first chop rise
+        self.assertEqual(h["n_no_predecessor"], 0)
         self.assertAlmostEqual(h["worst_overlap_s"], 1e-9, delta=1e-12)
         self.assertEqual(h["worst_dead_s"], 0.0)
         self.assertEqual(h["problems"], [])
         t, y = synth(0.0, 15e-6, dt=0.1e-9, skew=3e-9)
-        h = run.handovers(t, y, self.window, 0.2e-9)
+        h = run.handovers(t, y, self.window, 0.2e-9, since=FIRST_RISE + CHOP / 2)
         self.assertEqual(h["worst_overlap_s"], 0.0)
         self.assertAlmostEqual(h["worst_dead_s"], 3e-9, delta=1e-12)
 
+    def test_a_window_with_no_handover_is_a_problem(self):
+        t, y = synth(0.0, 15e-6, dt=0.1e-9)
+        h = run.handovers(t, y, self.window, 0.2e-9, since=14.9e-6)
+        self.assertEqual(h["n"], 0)
+        self.assertEqual(len(h["problems"]), 1)
+        self.assertIn("no handover measured", h["problems"][0])
+
+    def test_a_chop_rise_without_a_predecessor_phase_is_a_problem(self):
+        t, y = synth(0.0, 15e-6, dt=0.1e-9)
+        for name in run.PHASES:
+            y[name] = array("d", (0.58 if v > 0.6 else v for v in y[name]))
+        h = run.handovers(t, y, self.window, 0.2e-9)
+        self.assertEqual(h["n"], 0)
+        self.assertGreaterEqual(h["n_no_predecessor"], 2)
+        self.assertEqual(sum("no phase above" in p for p in h["problems"]), h["n_no_predecessor"])
+
     def test_handovers_coarser_than_the_tick_are_not_resolved(self):
         t, y = synth(0.0, 15e-6, dt=20e-9, skew=-1e-9)
-        h = run.handovers(t, y, self.window, 0.2e-9)
+        h = run.handovers(t, y, self.window, 0.2e-9, since=FIRST_RISE + CHOP / 2)
         self.assertEqual(h["n_resolved"], 0)
         self.assertIsNone(h["worst_overlap_s"])
         self.assertTrue(all("more than the 0.2 ns tick" in p for p in h["problems"]), h["problems"])
@@ -584,6 +600,25 @@ class RawTests(unittest.TestCase):
             self.assertFalse(v["within_limits"])
             self.assertEqual([m["what"] for m in v["misses"]], ["current"])
             self.assertAlmostEqual(v["iclk_a"], 1.11e-6)
+
+    def test_no_handover_measured_fails_the_unit_and_does_not_meet_the_limits(self):
+        unit = run.Unit("fast10us", "max")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "x.raw"
+            t, y = synth(0.0, unit.stop, dt=unit.window_step, fine=unit.tick_s,
+                         fine_from=unit.stop - run.TIMING_S)
+            self._write_raw(path, t, y)
+            result = {"uid": unit.uid, "wave": unit.wave, "step": unit.step, "completed": True, "exit": 0,
+                      "points": len(t), "wall_s": 1.0, "tlast": unit.stop, "m_idd": -1.04e-6, "m_ild": 5e-8}
+            # a fine stretch too short to hold a handover
+            with mock.patch.object(run, "TIMING_S", 0.5e-6):
+                v = run.check_result(result, path)
+            self.assertEqual(v["timing"]["steady"]["n"], 0)
+            self.assertTrue(v["windows"]["steady"]["pass"])
+            self.assertFalse(v["pass"])
+            self.assertTrue(any("no handover measured" in p for p in v["problems"]), v["problems"])
+            self.assertEqual(v["misses"], [])
+            self.assertIsNone(v["within_limits"])
 
     def _fleet_run(self, out: Path, unit, fine=True):
         """What klt sim leaves behind: artifacts/<id>/{deck,stdout.bin,stderr.bin,raw}."""

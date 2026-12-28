@@ -100,7 +100,6 @@ FAMILY_LIBS = {"mos_lv": "cornerMOSlv.lib", "mos_hv": "cornerMOShv.lib",
 OSDI = ("psp103", "psp103_nqs", "r3_cmc")
 SIGNALS = ("v(xdut.osc)", "v(chop)", "v(p1)", "v(p2)", "v(p3)", "v(vdd)")
 KEYS = ("osc", "chop", "p1", "p2", "p3", "vdd")
-NGSPICE_MIN_MAJOR = 46
 TIME_EPS_S = 1e-15   # allow rounding at window endpoints and in timestep differences
 # The negative control: the ring's first stage made like the other four.
 ASYMMETRIC = "XR1N ro2 ro1 vss vss sg13_lv_nmos w=0.18u l=12u ng=1 m=1"
@@ -562,9 +561,11 @@ def handovers(t, y, window: tuple[float, float], tick_s: float, since: float | N
     between samples; overlap is the time two or more phases are above V_MID
     and dead time the time none is. A handover is resolved only if no two of
     its samples are further apart than `tick_s`. Handovers whose interval
-    starts before `since` are left out: there the deck has no fine tick. So
-    are chop rises no phase is high before (`n_no_predecessor`): the count
-    check reports those, and there is no phase to hand over from.
+    starts before `since` are left out: there the deck has no fine tick.
+
+    No evidence is not a pass: a chop rise no phase is high before at VDD/2
+    (`n_no_predecessor`, nothing to hand over from) is a problem, and so is
+    a window with no handover to grade.
     """
     lo, hi = window
     chop_rises = transitions(t, y["chop"])[1]
@@ -579,6 +580,8 @@ def handovers(t, y, window: tuple[float, float], tick_s: float, since: float | N
         high = sum(1 for name in PHASES if _level_at(t, y[name], left) >= V_MID)
         if high == 0:
             out["n_no_predecessor"] += 1
+            out["problems"].append(f"chop rise at {a:.6g} s has no phase above {V_MID:g} V before it, "
+                                   "so its handover is not measured")
             continue
         events = []
         for rises, falls in phase_cross:
@@ -609,6 +612,9 @@ def handovers(t, y, window: tuple[float, float], tick_s: float, since: float | N
             out.update(worst_overlap_s=overlap, overlap_rise_s=a)
         if out["worst_dead_s"] is None or dead > out["worst_dead_s"]:
             out.update(worst_dead_s=dead, worst_rise_s=a)
+    if not out["n"]:
+        out["problems"].append(f"no handover measured between {lo if since is None else max(lo, since):.6g} "
+                               f"and {hi:.6g} s")
     return out
 
 
@@ -709,7 +715,9 @@ def check_result(result: dict, raw_path: Path) -> dict:
                 misses.append({"what": "current", "value_a": verdict["iclk_a"],
                                "limit_a": CURRENT_BUDGET_A})
     return {**verdict, "uid": u.uid, "pass": not n_problems, "problems": problems[:30],
-            "n_problems": n_problems, "misses": misses, "within_limits": not misses,
+            "n_problems": n_problems, "misses": misses,
+            # None: nothing missed, but the unit did not pass, so the limits are not shown met.
+            "within_limits": False if misses else (True if not n_problems else None),
             "points": result.get("points"), "wall_s": result.get("wall_s"),
             "tlast_s": result.get("tlast"), "stop_s": u.stop}
 
@@ -981,7 +989,8 @@ def regrade(out: Path) -> int:
         v = check_result(r, raw)
         write_json(directory / "verdict.json", v)
         print(uid, "PASS" if v["pass"] else "FAIL", v["n_problems"], "problems",
-              "" if v["within_limits"] else "MISSES " + ", ".join(m["what"] for m in v["misses"]))
+              "MISSES " + ", ".join(m["what"] for m in v["misses"]) if v["misses"]
+              else "" if v["within_limits"] else "LIMITS NOT ASSESSED")
         if not v["pass"]:
             print(r.get("solver_message") or "; ".join(v["problems"]))
             passed = False

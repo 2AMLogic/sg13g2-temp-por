@@ -13,6 +13,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 from unittest import mock
 
@@ -351,6 +352,105 @@ class BenchTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "cold10"):
                     dip_probe.cold_peaks(stdout)
 
+    def _probe(self):
+        for name, module in (("run", run), ("record", record), ("differences", differences)):
+            sys.modules[name] = module
+            self.addCleanup(sys.modules.pop, name, None)
+        grid = _load("reset_path_grid", "grid.py")
+        sys.modules["grid"] = grid
+        self.addCleanup(sys.modules.pop, "grid", None)
+        return grid, _load("reset_path_step_probe", "step_probe.py")
+
+    def test_step_probe_deadline_starts_at_the_samples_crossing_of_the_generated_edge(self):
+        _, step_probe = self._probe()
+        text = step_probe.deck("ss_m40_120", run.NETLIST.read_text())
+        w, windows, marks = step_probe.wave(1.2)
+        # The generated 1.20 -> 0.45 V edge passes 0.85 V after 58.33 ns, not 43.75 ns.
+        m = marks["step45"]
+        self.assertAlmostEqual((step_probe.overdrive_entry(1.2, .45, .9, m) - m["fall"]) * 1e9, 58.333, 3)
+        m = marks["step40"]
+        entry = step_probe.overdrive_entry(1.2, .4, step_probe.sample_trip("ss_m40_120"), m)
+        self.assertIn(f"let since_step40 = time - {run._f(entry + run.DEADLINE_S)}", text)
+        for level in step_probe.STEPS:
+            self.assertIn(f"meas tran m_{step_probe.step_name(level)}_low WHEN v(rst_n)=0.2 FALL=1", text)
+            name = step_probe.step_name(level)
+            self.assertAlmostEqual(marks[name]["rise"] - marks[name]["fall_end"], step_probe.HOLD_S)
+            self.assertEqual(w.points[[p[0] for p in w.points].index(marks[name]["fall_end"])][1], level)
+        self.assertEqual(step_probe.value("m_x       =  1.200000000000e+00 at=  2.9e-04", "m_x"), 1.2)
+        self.assertIsNone(step_probe.value("m_y       =  -1", "m_x"))
+
+    def test_step_probe_resolves_the_whole_dip_recovery(self):
+        _, step_probe = self._probe()
+        _, windows, marks = step_probe.wave(1.2)
+        end = marks["dip"]["rise_end"] + run.AFTER_REJECT_S
+        self.assertGreaterEqual(windows["dip"][1], end - 1e-12)
+        text = step_probe.deck("tt_27_120", run.NETLIST.read_text())
+        self.assertIn(f"TO={run._f(windows['dip'][1])}", text)
+
+    def test_step_probe_records_only_the_submitted_decks_and_their_transcripts(self):
+        _, step_probe = self._probe()
+        netlist = run.NETLIST.read_text()
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            units = []
+            for name in step_probe.POINTS:
+                key = step_probe.uid(name)
+                stdout = directory / "artifacts" / key / "stdout.bin"
+                stdout.parent.mkdir(parents=True)
+                stdout.write_text(f"Circuit: * por_reset step probe {key}\nstep_probe_complete {key}\n")
+                digest = hashlib.sha256(step_probe.deck(name, netlist, key).encode()).hexdigest()
+                units.append({"id": key, "status": "pass", "deck": f"{key}.spice",
+                              "deck_sha256": digest, "stdout": f"{key}/stdout.bin"})
+            sources = {"export": run.NETLIST}
+            report = {"units": units}
+            self.assertEqual(len(step_probe.verify(directory, report, sources)), len(units))
+            for change in ({"status": "error"}, {"deck_sha256": "0" * 64}):
+                bad = {"units": [{**units[0], **change}, *units[1:]]}
+                with self.assertRaises(SystemExit):
+                    step_probe.verify(directory, bad, sources)
+            with self.assertRaises(SystemExit):
+                step_probe.verify(directory, {"units": units[1:]}, sources)
+            (directory / "artifacts" / units[0]["id"] / "stdout.bin").unlink()
+            with self.assertRaisesRegex(SystemExit, "no transcript"):
+                step_probe.verify(directory, report, sources)
+
+    def test_row_4b_clock_needs_a_measured_overdrive_crossing(self):
+        v = {"m_vfall": 0.9010779856675, "m_4bod_vdd": 0.851078, "m_4bod_t": 6.0958e-3}
+        # 14 nV above the level: the rail never crossed it.
+        self.assertIsNone(record.entry_time(v, 1.08, "4bod"))
+        self.assertIsNone(record.fault_score(v, 1.08, "4bod"))
+
+    def test_grid_merges_every_record_measured_on_the_export(self):
+        grid, _ = self._probe()
+        sha = hashlib.sha256(run.NETLIST.read_bytes()).hexdigest()
+        latest, source = grid.merged(sha)
+        names = grid.records_on(sha)
+        self.assertLess(names.index("2026-12-28-switched-coupling"),
+                        names.index("2026-12-28-switched-coupling-grid"))
+        for name in ("full_bcs_m40_108", "full_fs_m40_108", "full_res_bcs_m40_120"):
+            self.assertEqual(source[name], "2026-12-28-switched-coupling-grid")
+        units = [(u, latest[u.uid]) for u in run.units() if u.variant == "full"]
+        scores = [record.fault_score(v, u.vdd, "4bod") for u, v in units]
+        self.assertEqual((scores.count(True), scores.count(None)), (93, 6))
+
+    def test_grid_takes_the_later_of_two_distinct_results(self):
+        grid, _ = self._probe()
+        results = {"2026-12-28-switched-coupling": {"full_x": {"m": 1}},
+                   "2026-12-28-switched-coupling-grid": {"full_x": {"m": 2}}}
+        with patch.object(grid, "records_on", lambda dut: sorted(reversed(list(results)), key=grid.chronology)), \
+                patch.object(grid, "load", results.__getitem__):
+            latest, source = grid.merged("sha")
+        self.assertEqual(latest["full_x"], {"m": 2})
+        self.assertEqual(source["full_x"], "2026-12-28-switched-coupling-grid")
+
+    def test_grid_keeps_supply_positions_and_times_returns_from_the_edge(self):
+        grid, _ = self._probe()
+        lines = grid.grid({("bcs", 125): {1.32: "286 mV"}}, "t")
+        self.assertIn("— / — / 286 mV", "\n".join(lines))
+        start = run.dips_wave(1.2).marks["rise2"][0]
+        v = {"m_rel2_t": start + .424e-6, "m_4b60_vdd": .6}
+        self.assertAlmostEqual(grid.after_edge(v, 1.2, "rel2") * 1e6, .424)
+
     def test_comparator_probe_reads_the_decision_and_the_pair_balance(self):
         sys.modules["run"] = run
         self.addCleanup(sys.modules.pop, "run", None)
@@ -683,6 +783,41 @@ class BenchTests(unittest.TestCase):
         self.assertGreater(span / 2 ** run.BISECT_ITERS, 10 * run.T_REL_MIN_S)
         # The cold searches keep the plain ramp: it is switched off once.
         self.assertEqual(deck.count("alter vs = 0"), 1)
+
+    def test_candidate_decks_share_the_dip_generators_without_the_return(self):
+        # Both timing choices are the campaign generator's: the fourth fine
+        # window ends after the 12 V/s return, or after the 0.4 V hold.
+        f = run._f
+        for vc in run.SUPPLIES:
+            windows = run.dip_windows(vc)
+            for with_return, stop in ((True, windows["rel4"][1]), (False, windows["4c_hold"][1])):
+                pwl = next(ln for ln in run.dip_clock(vc, with_return=with_return) if ln.startswith("Vwindows "))
+                flat = pwl.split("PWL(")[1].rstrip(")").split()
+                self.assertEqual(" ".join(flat[-4:]), f"{f(stop + run.FINE_S)} 1 {f(stop + 2 * run.FINE_S)} 0")
+            # Without the return, the dip script is the campaign's own prefix:
+            # the transient and every measurement, then none of the bracket's
+            # setup, search and teardown.
+            full = run.dips_script(vc, True)
+            short = run.dips_script(vc, True, with_return=False)
+            self.assertEqual(short, full[:len(short)])
+            tail = full[len(short):]
+            self.assertEqual((tail[0], tail[2], tail[-2], tail[-1]),
+                             ("alter vd = 0", "alter vl4 = 1", "alter vl4 = 0", "alter vs = 1"))
+            self.assertTrue(any("vrise_rel4" in ln for ln in tail))
+            self.assertFalse(any("vrise_rel4" in ln or "vl4" in ln for ln in short))
+        # The comparison deck carries that clock verbatim and that script,
+        # and nothing that would replay the return at the fine step.
+        deck = compare.deck("split-wide", "tt", 27, 1.2)
+        lines = deck.splitlines()
+        clock = run.dip_clock(1.2, with_return=False)
+        at = lines.index(clock[0])
+        self.assertEqual(lines[at:at + len(clock)], clock)
+        for gone in ("alter vl4 = 1", "alter vs = 0", "vrise_rel4"):
+            self.assertNotIn(gone, lines)
+        dips = run.dips_wave(1.2)
+        self.assertIn(f"tran {f(run.DIP_MAX_STEP_S)} {f(dips.t)} 0 {f(run.DIP_MAX_STEP_S)} uic", lines)
+        for kept in ("m_4a_min", "m_4b60_t", "m_4bod_t", "m_4c_max", "m_rel4_t", "m_cold1_max"):
+            self.assertIn(kept, deck)
 
     def test_no_pull_up_counts_both_states_at_the_deadline(self):
         v = {key: 1.2 for key in ("m_npu", "m_npu_late", "m_npu_recovered", "m_npu_recovered_late")}

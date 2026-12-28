@@ -188,14 +188,22 @@ class Campaign:
 
     def verify_decks(self, netlist: str) -> None:
         """Bind the reported deck hashes to this generator, regenerating every
-        deck from ``netlist``, the export as this record read it."""
+        deck from ``netlist``, the export as this record read it. A collection
+        the fleet could not verify (an interrupted job) carries no deck hash,
+        so the deck the request submitted is hashed where it lies."""
         for attempt, directory, report in self.jobs:
             for entry in report["units"]:
                 uid = entry["id"]
                 u = self.grid[uid]
                 versions = (False, True) if u.kind == "wave" else (False,)
-                if not any(hashlib.sha256(run.deck(u, attempt, netlist, legacy=v).encode()).hexdigest()
-                           == entry.get("deck_sha256") for v in versions):
+                recorded = entry.get("deck_sha256")
+                if recorded is None:
+                    submitted = directory / "decks" / str(entry.get("deck") or "")
+                    recorded = (hashlib.sha256(submitted.read_bytes()).hexdigest()
+                                if entry.get("deck") and submitted.is_file() else None)
+                if recorded is None or not any(
+                        hashlib.sha256(run.deck(u, attempt, netlist, legacy=v).encode()).hexdigest() == recorded
+                        for v in versions):
                     raise SystemExit(f"incompatible campaign: deck hash for {uid} at attempt "
                                      f"{attempt} does not match this generator")
 
@@ -228,6 +236,10 @@ def failure_text(attempt: int, entry: dict, stderr: str, uid: str = "") -> str:
     line = abort_line(stderr) or abort_line(tail)
     nan = "; the VBIC temperature limiter received NaN first" * (
         "temperature limiting function received NaN" in stderr)
+    codes = {d.get("code") for d in entry.get("diagnostics", [])}
+    if line is None and "batch_job_interrupted" in codes:
+        line = ("batch job interrupted (Spot reclaimed) before this unit's completion was "
+                "verified; its partial output is not a result")
     if entry.get("timed_out"):
         timeout = run.job_size(run.units_by_id()[uid].group)[1] if uid else 600
         line = f"killed at the {timeout:g} s deck timeout"
@@ -409,7 +421,9 @@ def criteria_lines() -> list[str]:
         f"the fall through the bottom hold and the first {run.FINE_RETURN_S * 1e6:g} us of the "
         "return; the section 3 ramp step over a fast ramp and the first "
         f"{run.HOLD_FINE_S * 1e6:g} us of its hold; elsewhere at most {run.ORDINARY_STEP * 1e6:g} us, "
-        f"or {run.SLOW_STEP * 1e6:g} us on a deck with a 12 V/s segment. Each unit prints the "
+        f"or {run.SLOW_STEP * 1e6:g} us on a deck with a 12 V/s segment. A bottom hold longer than "
+        f"{run.LONG_HOLD_S * 1e3:g} ms keeps the fine step only for its first {run.BOTTOM_FINE_S * 1e6:g} us "
+        "and again around the return, and runs at the ordinary step in between. Each unit prints the "
         "largest step it took inside and outside the fine window.",
         "",
     ]
@@ -494,7 +508,7 @@ def step_lines(campaign: Campaign) -> list[str]:
         if campaign.grid[uid].kind != "wave":
             continue
         w = run.WAVES[campaign.grid[uid].name]
-        limit = w.fine[2] if w.fine else None
+        limit = w.fine[0][2] if w.fine else None
         if limit and v.get("step_window") is not None and v["step_window"] > inside:
             inside, worst_in = v["step_window"], f"`{uid}` (limit {limit * 1e9:.4g} ns)"
         if v.get("step_out") is not None and v["step_out"] > outside:
@@ -511,7 +525,7 @@ def restart_summary(campaign: Campaign, dc: dict) -> list[str]:
     """Counts for the full circuit and the nostartup control over the dips."""
     out = ["", "## Restart verdicts over every dip", ""]
     for variant in run.VARIANTS_WAVE:
-        restarts = dict(cases=0, correct=0, wrong=0, never=0, undetermined=0, wrong_after_correct=[])
+        restarts = dict(cases=0, correct=0, wrong=0, never=0, off_band=0, undetermined=0, wrong_after_correct=[])
         extrapolated = 0
         for uid in sorted(campaign.measured.keys() | campaign.incomplete.keys()):
             v = campaign.measured.get(uid, {})
@@ -529,7 +543,7 @@ def restart_summary(campaign: Campaign, dc: dict) -> list[str]:
                 restarts["undetermined"] += 1
                 continue
             if pre != "correct":
-                restarts["never"] += 1
+                restarts["never" if v.get("ic1_predip", 0) < run.ACTIVE_IC_A else "off_band"] += 1
                 continue
             if verdict is True:
                 restarts["correct"] += 1
@@ -540,8 +554,11 @@ def restart_summary(campaign: Campaign, dc: dict) -> list[str]:
                 restarts["undetermined"] += 1
         out.append(f"- **{variant}**: {restarts['cases']} reported dip units; correct before "
                    f"the dip and correct after it: {restarts['correct']}; correct before and "
-                   f"**wrong after**: {restarts['wrong']}; not correct before the dip (a start-up "
-                   f"miss, not a restart): {restarts['never']}; undetermined: {restarts['undetermined']}."
+                   f"**wrong after**: {restarts['wrong']}; not correct before the dip (so no "
+                   f"restart was asked of it): {restarts['never'] + restarts['off_band']}, of which "
+                   f"{restarts['never']} never started (no Q1 current {run.PREDIP_S * 1e6:g} us before "
+                   f"the fall) and {restarts['off_band']} were active but outside the band; "
+                   f"undetermined: {restarts['undetermined']}."
                    + (f" Of these units, {extrapolated} end in a model extrapolation."
                       if extrapolated else ""))
         if variant == "nostartup":
@@ -789,7 +806,7 @@ def model_variant_lines(campaign: Campaign) -> list[str]:
     if not campaign.model_variants:
         return []
     out = ["", "## Q3 model experiment", "",
-           "Attempt 3 disables Q3 self-heating (`selft=0`). The schematic tables and "
+           f"Attempt {len(run.SOLVERS) - 1} disables Q3 self-heating (`selft=0`). The schematic tables and "
            "repair verdicts exclude these runs. Raw output is in `model-experiments.json.gz`.", ""]
     for uid, experiment in sorted(campaign.model_variants.items()):
         v = parse(experiment.stdout, {"vref_end", "vref_120"})
@@ -918,12 +935,19 @@ def mm_markdown(campaign: Campaign, record_id: str) -> list[str]:
            f"`{campaign.report.get('backend', 'unknown')}`, one deck per unit, scalar output only.",
            f"- Initial transient solver setting: {attempt_text(0)}.",
            *fleet_lines(campaign),
-           "- Why these corners: `ss` is the slowest corner to activate in the deterministic "
-           "start-up record (57.2 ms on the 100 ms ramp against 53.3 ms for `ff`) and the slow "
-           "MOS pair has the lowest amplifier transconductance, so a given input offset moves "
-           "`vref` most there; `ff` activates earliest and overshoots most; `tt` is the nominal. "
-           "The per-point spreads below are what the draws gave, and the worst points are named "
-           "from them, not from the corners' reputations.",
+           "- Why these corners and points: `ss` is the slowest corner to activate in the "
+           "deterministic start-up record (57.2 ms on the 100 ms ramp against 53.3 ms for `ff`) "
+           "and the slow MOS pair has the lowest amplifier transconductance, so a given input "
+           "offset moves `vref` most there; `ff` activates earliest and overshoots most; `tt` is "
+           "the nominal. The two worst-case points followed from the second December 28 record and "
+           "its correction: `ff` / 125 C had the largest settled-voltage sigma on both ramps "
+           "(25.89 mV `slow100ms`, 23.82 mV `fast10us`) with 103 of 200 `slow100ms` draws "
+           "unfinished, and `ff` / -40 C had the most unfinished `slow100ms` draws (141 of 200), "
+           "so those two spreads were the least supported. `tt` is run at all three temperatures "
+           "and this campaign runs every corner at every temperature; the per-point spreads below "
+           "are what the draws gave, and the worst points are named from them, not from the "
+           "corners' reputations. A point counts toward a draw count only with its endpoint "
+           "measured; the tables say how many of the 200 seeds each point classified.",
            "", "## Criteria", "",
            f"- **Started**: Q1 collector current >= {run.ACTIVE_IC_A * 1e6:g} uA at the end of the "
            "hold. No `vref` band applies to a mismatch draw: its spread is the measurement.",

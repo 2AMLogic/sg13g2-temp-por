@@ -40,10 +40,9 @@ FIRST_CUT_RECORDS = (
     "2026-12-27-return-fs-res-bcs", "2026-12-27-return-ss-res-wcs-bcs-wcs", "2026-12-27-return-nocap",
 )
 FIRST_CUT_DUT_SHA = "42fd530392cc948a995b962af1ef83a02b8caa8070347846b78078730808f59a"
-#: First-cut filter: the discharge and charge time constants at typical R and C.
+#: First-cut filter: the discharge time constant at typical R and C.
 RF_OHM, RPD_OHM, CF_F = 330e3, 3.3e6, 58 * 58 * 1.5e-15
 TAU_DOWN_S = (RF_OHM * RPD_OHM / (RF_OHM + RPD_OHM)) * CF_F
-TAU_UP_S = RF_OHM * CF_F
 RELEASED = RPD_OHM / (RF_OHM + RPD_OHM)      # filter node, fraction of VDD
 #: Filter-node levels at which the first cut's output responds, from the records and a
 #: TT probe: at the recovered 1.20 V rail the pin asserts below 0.545 V (`full_ss_27_120`

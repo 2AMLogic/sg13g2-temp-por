@@ -142,7 +142,9 @@ def markdown(results: dict, record_id: str) -> str:
         f"<= {run.DEAD_MAX_S * 1e9:g} ns. A handover counts as resolved only if no two of its samples "
         f"are further apart than the unit's tick ({run.TIMING_TICK_S['max'] * 1e9:g} ns at `max`, "
         f"{run.TIMING_TICK_S['half'] * 1e9:g} ns at `half`), which an isolated PULSE source enforces "
-        f"over the last {run.TIMING_S * 1e6:g} us of every steady window.",
+        f"over the last {run.TIMING_S * 1e6:g} us of every steady window. The worst values are over "
+        "the handovers in that stretch only (the `handovers` column), not the whole window. A window "
+        "with no handover measured, or a chop rise with no phase high before it, fails the unit.",
         f"- Steps: the maximum step is {run.STEPS['max'] * 1e9:g} ns at `max` and "
         f"{run.STEPS['half'] * 1e9:g} ns at `half` on the fast ramp and the brownout, and "
         f"{run.SLOW_STEPS['max'] * 1e9:g} ns and {run.SLOW_STEPS['half'] * 1e9:g} ns on the slow ramp; "

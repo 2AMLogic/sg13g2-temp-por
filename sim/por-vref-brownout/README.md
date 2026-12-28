@@ -6,11 +6,16 @@ ladder is not claimed. The DUT is `design/por_vref.spice` as exported; this
 bench never edits it.
 
 ```
-python3 sim/por-vref-brownout/run.py submit sim/por-vref-brownout/_build/OUT [REGEX] [--capacity on-demand]
-python3 sim/por-vref-brownout/run.py retry   sim/por-vref-brownout/_build/OUT --attempt N
-python3 sim/por-vref-brownout/run.py record  sim/por-vref-brownout/_build/OUT ID --part waves|mm
+python3 sim/por-vref-brownout/run.py submit sim/por-vref-brownout/_build/OUT [REGEX] [--capacity on-demand] [--tag NAME]
+python3 sim/por-vref-brownout/run.py retry   sim/por-vref-brownout/_build/OUT --attempt N [--tag NAME]
+python3 sim/por-vref-brownout/run.py record  sim/por-vref-brownout/_build/OUT ID --part waves|mm [--bisect REPORT]
 python3 sim/por-vref-brownout/run.py local   OUT UNIT         # one-unit probe only
 ```
+
+`--tag` appends `NAME` to each job directory: a second `submit` into the same
+OUT (a waveform held back from the first launch) or an attempt rerun whose
+earlier job directory is kept does not collide with it. `--bisect` attaches one
+`klt sim` report as the fleet-timing probe of the record.
 
 ## Units
 
@@ -44,11 +49,14 @@ The reference has no comparator edge to resolve, so the fine step is spent
 only where something is fast: a dip keeps its section 3 step (a tenth of the
 falling edge) from 100 ns before the fall through the bottom hold and the
 first 200 µs of the return; a fast ramp keeps its section 3 step over the
-ramp and the first 50 µs of the hold. Elsewhere the step is at most 1 µs, or
-5 µs on a deck with a 12 V/s segment (the mismatch `slow100ms` deck uses
-20 µs, as the start-up bench does). An unconnected `PULSE` source schedules
-the fine window (`harness.supply.tick_source`); the deck prints the largest
-step it took in each region, and the record states both.
+ramp and the first 50 µs of the hold. A bottom hold longer than 1 ms (`z-10ms-12Vps`)
+keeps the fine step only for its first 100 µs and again around the return, and
+runs at the ordinary step in between: at 10 ns over the whole 10 ms hold the deck
+did not finish in the 600 s deck timeout in either earlier campaign (22 attempts).
+Elsewhere the step is at most 1 µs, or 5 µs on a deck with a 12 V/s segment
+(the mismatch `slow100ms` deck uses 20 µs, as the start-up bench does). An
+unconnected `PULSE` source schedules each fine window (`harness.supply.tick_source`),
+the deck prints the largest step it took in each region, and the record states both.
 
 ## Records
 
@@ -56,7 +64,7 @@ step it took in each region, and the record states both.
 restart record; `--part mm` the mismatch record. Both read every job under
 OUT (group directories, their numbered slices, and `retry*`), bind each
 unit's deck hash to this generator, and refuse to overwrite. Records are
-append-only. Attempt 3 (Q3 self-heating disabled) appears in its own section
+append-only. Attempt 4 (Q3 self-heating disabled) appears in its own section
 and bundle file. Requests awaiting results, refused launches and units with
 incomplete output are identified separately. `retry --dry-run` writes preview
 decks only. Collect the outstanding reports or inspect the refused requests
@@ -93,6 +101,25 @@ Each batch request pins `set num_threads=1` through `options.ngspice_init`, so
 deck hashes do not change; the record states the setting. `retry
 --missing-timing` also reruns units that have an endpoint but no complete
 recovery measurement, and a unit is then read whole from that attempt.
+
+The [third brown-out and restart record](records/2026-12-28-brownout-restart-a3.md)
+and its [mismatch record](records/2026-12-28-mismatch-tt-ss-ff-a3.md) are the
+whole grid on the exported four-port netlist (`nbias` open, SHA-256
+`f756967f...`), run on 2026-12-28 after a fleet probe (the nine DC decks,
+0.14 to 0.41 s each on `c7i.4xlarge` Spot, attached to the record). Every job
+ran on Spot. Units ran at attempt 0, aborted ones at attempts 1 to 3, and the
+15 waveforms no schematic rung finished were tried once more at attempt 4 (Q3
+without self-heating, reported apart). 750 of 765 waveform units have a
+schematic-model result: the full circuit was correct before and after all 303
+finished dips; the `nostartup` copy was correct before and after 58, never
+started before 204, was active but out of band before 34, and never ended
+wrong after a correct pre-dip state. `fast10us` classified 200 of 200 seeds at
+all nine mismatch points; `slow100ms` classified 200 at `ss` (all three
+temperatures), `tt` / 125 C and `ff` / 125 C, and 186, 199, 177 and 151 at
+`tt` / -40 C, `tt` / 27 C, `ff` / 27 C and `ff` / -40 C; the 87 unfinished
+draws are listed with their engine lines. One 39-unit retry job was reclaimed
+by Spot at attempt 2 (`batch_job_interrupted`); the record names it and reads
+those units from the rerun under `retry2/full-b`.
 
 `_build/` is git-ignored scratch. Run grids on the Spot fleet
 (`--wait-for-capacity` is set); `--capacity on-demand` runs outside the Spot
