@@ -430,6 +430,15 @@ def mm_control(u: Unit, attempt: int) -> list[str]:
     return [f"tran {_f(step)} {_f(stop)} 0 {_f(step)} uic", *guard(stop), *meas]
 
 
+def control_commands(u: Unit, attempt: int = 0, *, legacy: bool = False) -> list[str]:
+    """The analysis and measurement commands of one unit's ``.control`` block."""
+    if u.kind == "wave":
+        return wave_control(u, attempt, legacy=legacy)
+    if u.kind == "dc":
+        return dc_control(u)
+    return mm_control(u, attempt)
+
+
 def deck(u: Unit, attempt: int = 0, netlist: str | None = None, *, legacy: bool = False) -> str:
     """One complete ngspice deck; PDK paths resolve on the executing host."""
     pdk = "$PDK_ROOT/ihp-sg13g2/libs.tech/ngspice"
@@ -455,12 +464,10 @@ def deck(u: Unit, attempt: int = 0, netlist: str | None = None, *, legacy: bool 
             lines += supply.tick_source(w.fine[0])
             if len(w.fine) > 1:
                 lines += supply.tick_source(w.fine[1], "tick2")
-        control = wave_control(u, attempt, legacy=legacy)
     elif u.kind == "dc":
         lines.append(f"Vdd vdd 0 {DC_TOP}")
         lines.append("Xdut vdd 0 vref nbias por_vref")
         lines.append(dut_netlist("full", NETLIST.read_text() if netlist is None else netlist).rstrip("\n"))
-        control = dc_control(u)
     else:
         ramp = MM_RAMPS[u.name][0]
         lines.append(pwl("dd", [(0.0, 0.0), (ramp, VC)], "vdd"))
@@ -469,22 +476,21 @@ def deck(u: Unit, attempt: int = 0, netlist: str | None = None, *, legacy: bool 
                                  cold_q3).rstrip("\n"))
         if MM_RAMPS[u.name][3]:
             lines += supply.tick_source(MM_RAMPS[u.name][3])
-        control = mm_control(u, attempt)
     if u.kind != "dc" and options:
         lines.append(f".options {options}")
     lines += [".control", "set numdgt=10", "set measureprec=10"]
     lines += [f"pre_osdi {pdk}/osdi/{n}.osdi" for n in ("psp103", "psp103_nqs", "r3_cmc")]
     if u.kind != "wave":
         lines.append(save_line(u.variant))
-    lines += [*control, ".endc", ".end", ""]
+    lines += [*control_commands(u, attempt, legacy=legacy), ".endc", ".end", ""]
     return "\n".join(lines)
 
 
 def measurement_names(u: Unit) -> set[str]:
-    """Names one unit's deck prints."""
-    text = deck(u)
+    """Names one unit's deck prints, read from its attempt-0 control commands;
+    needs no DUT netlist."""
     names = set()
-    for line in text.splitlines():
+    for line in control_commands(u):
         words = line.split()
         if words[:1] == ["print"]:
             names |= set(words[1:])

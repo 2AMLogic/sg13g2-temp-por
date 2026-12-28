@@ -207,6 +207,14 @@ class BenchTests(unittest.TestCase):
             for vector in ("dt", "tm", "dtw", "dto", "diff("):
                 self.assertNotIn(vector, printed[-1].split())
 
+    def test_measurement_names_need_no_dut_export(self):
+        uids = ("full_4b-od-3us_tt_27", "full_dc_tt_27", "full_fast10us_tt_mm_27_s001")
+        expected = {uid: run.measurement_names(unit(uid)) for uid in uids}
+        with mock.patch.object(run, "NETLIST") as netlist:
+            netlist.read_text.side_effect = AssertionError("the DUT export was read")
+            for uid in uids:
+                self.assertEqual(run.measurement_names(unit(uid)), expected[uid], uid)
+
     def test_wave_decks_guard_against_an_aborted_analysis(self):
         text = run.deck(unit("full_rr-0p30-1us-0p12Vpus_tt_27"))
         control = text[text.index(".control"):]
