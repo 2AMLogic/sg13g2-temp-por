@@ -280,6 +280,26 @@ class StartupTests(unittest.TestCase):
         self.assertIn("no full chop period counts", s["problems"][0])
 
 
+    def test_wrong_early_phase_order_delays_startup_to_the_valid_sequence(self):
+        t, y = synth(0.0, 120e-6)
+        swap = next(i for i, x in enumerate(t) if x >= FIRST_RISE + 16 * CHOP - 1e-6)
+        wrong = dict(y)
+        wrong["p2"] = y["p3"][:swap] + y["p2"][swap:]
+        wrong["p3"] = y["p2"][:swap] + y["p3"][swap:]
+        s = run.startup(t, wrong, 0.0, 120e-6)
+        self.assertTrue(s["pass"], s)
+        self.assertGreater(s["t_valid_s"], FIRST_RISE + 14 * CHOP)
+        self.assertTrue(all(b == (a + 1) % 3 for a, b in zip(s["sequence"], s["sequence"][1:])))
+        self.assertLess(run.startup(t, y, 0.0, 120e-6)["t_valid_s"], 10e-6)
+
+    def test_stray_phase_edge_delays_startup(self):
+        t, y = synth(0.0, 60e-6)
+        glitch = FIRST_RISE + 8 * CHOP + 2e-6      # mid-period: beside no chop rise
+        p3 = array("d", (1.2 - v if glitch <= x < glitch + 0.1e-6 else v for x, v in zip(t, y["p3"])))
+        s = run.startup(t, {**y, "p3": p3}, 0.0, 60e-6)
+        self.assertAlmostEqual(s["t_valid_s"], FIRST_RISE + 9 * CHOP, delta=20e-9)
+
+
 class HandoverTests(unittest.TestCase):
     window = (0.0, 15e-6)
 
@@ -296,6 +316,26 @@ class HandoverTests(unittest.TestCase):
         h = run.handovers(t, y, self.window, 0.2e-9, since=FIRST_RISE + CHOP / 2)
         self.assertEqual(h["worst_overlap_s"], 0.0)
         self.assertAlmostEqual(h["worst_dead_s"], 3e-9, delta=1e-12)
+
+    def test_overlap_that_outlasts_the_interval_is_measured_and_reported(self):
+        t, y = synth(0.0, 15e-6, dt=1e-9)
+        rise = FIRST_RISE + 2 * CHOP
+        stuck = next(n for n in run.PHASES if run._level_at(t, y[n], rise + 0.9e-6) < 0.6)
+        y[stuck] = array("d", (0.62 if rise + 0.7e-6 <= x < rise + 1.05e-6 else v
+                               for x, v in zip(t, y[stuck])))
+        h = run.handovers(t, y, self.window, 2e-9, since=FIRST_RISE + CHOP / 2)
+        self.assertAlmostEqual(h["worst_overlap_s"], 0.3e-6, delta=5e-9)
+        self.assertEqual([m["what"] for m in run.timing_misses(h)], ["overlap"])
+        self.assertTrue(any("at the end of its interval" in p for p in h["problems"]), h["problems"])
+
+    def test_dead_time_that_outlasts_the_interval_is_measured(self):
+        t, y = synth(0.0, 15e-6, dt=1e-9)
+        rise = FIRST_RISE + 2 * CHOP
+        gone = {n: array("d", (0.0 if rise + 0.7e-6 <= x < rise + 1.05e-6 else v
+                               for x, v in zip(t, y[n]))) for n in run.PHASES}
+        h = run.handovers(t, {**y, **gone}, self.window, 2e-9, since=FIRST_RISE + CHOP / 2)
+        self.assertAlmostEqual(h["worst_dead_s"], 0.3e-6, delta=5e-9)
+        self.assertTrue(any("0 phases above" in p and "end of its interval" in p for p in h["problems"]))
 
     def test_a_window_with_no_handover_is_a_problem(self):
         t, y = synth(0.0, 15e-6, dt=0.1e-9)
@@ -375,11 +415,23 @@ class DeckTests(unittest.TestCase):
                 tick = u.tick_s
                 self.assertTrue(pulse.startswith("vtick"), pulse)
                 net = pulse.split()[1]
-                self.assertIn(f" {hi - run.TIMING_S:.9g} {tick:g} {tick:g} 0 {2 * tick:g})", pulse)
+                pulses_n = int(pulse.rstrip(")").split()[-1])
+                self.assertIn(f" {hi - run.TIMING_S:.9g} {tick:g} {tick:g} 0 {2 * tick:g} {pulses_n})", pulse)
+                # the train ends with its window: nothing after it is forced fine
+                self.assertAlmostEqual(hi - run.TIMING_S + pulses_n * 2 * tick, hi, places=12)
                 self.assertEqual(resistor, f"rtick{net[4:]} {net} 0 1k")
             for ln in body.splitlines():
                 if "tick" in ln and not ln.startswith(("vtick", "rtick")):
                     self.fail(f"tick net used elsewhere: {ln}")
+
+    def test_predip_sampling_train_leaves_the_dip_alone(self):
+        for step in run.STEPS:
+            u = run.Unit("brownout", step)
+            card = next(ln for ln in run.tick_lines(u) if ln.startswith("Vtickpredip"))
+            _, _, delay, _, _, _, period, count = card.split("PULSE(")[1].rstrip(")").split()
+            self.assertAlmostEqual(float(delay), 300e-6, places=12)
+            self.assertAlmostEqual(float(delay) + float(period) * int(count), u.dip[0], places=12)
+            self.assertLess(u.dip[0], u.windows["recovered"][1] - run.TIMING_S)
 
     def test_windows_are_at_full_rail_and_one_millisecond(self):
         for u in run.UNITS:
@@ -407,6 +459,7 @@ class DeckTests(unittest.TestCase):
             a, b = run.deck(run.Unit(wave, "max")), run.deck(run.Unit(wave, "half"))
             a = a.replace(f"{run.Unit(wave, 'max').tmax:g}", "X").replace("1e-09", "2T").replace("5e-10", "T")
             b = b.replace(f"{run.Unit(wave, 'half').tmax:g}", "X").replace("2.5e-10", "T").replace("5e-10", "2T")
+            a, b = a.replace(" 10000)", " N)"), b.replace(" 20000)", " N)")    # pulses per train
             self.assertEqual(a.replace(f"{wave}_max", "U"), b.replace(f"{wave}_half", "U"))
         self.assertIn("tran 2e-08 0.00111 0 2e-08 uic", run.deck(run.Unit("fast10us", "max")))
         self.assertIn("tran 1e-07 0.1011 0 1e-07 uic", run.deck(run.Unit("slow100ms", "max")))
@@ -518,7 +571,9 @@ class RawTests(unittest.TestCase):
                          fine_from=unit.stop - run.TIMING_S)
             if sparse:
                 t, y = t[-1:], {name: sig[-1:] for name, sig in y.items()}
-            self._write_raw(cwd / f"{unit.uid}.raw", t, y)
+            written = next(ln.split()[1] for ln in (cwd / cmd[-1]).read_text().splitlines()
+                           if ln.startswith("write "))
+            self._write_raw(cwd / written, t, y)
             stdout.write(f"n = {len(t)}\ntlast = {unit.stop}\n"
                          "m_idd = -1.04e-6\nm_ild = 5.0e-8\n")
             return 0
@@ -667,6 +722,39 @@ class RawTests(unittest.TestCase):
             self.assertEqual(run.regrade(out), 1)
             self.assertTrue(run.completed_attempts(out)[bad.uid][1]["misses"] == [])
 
+    def test_submit_fails_on_an_incomplete_fleet_report(self):
+        unit = run.Unit("fast10us", "max")
+        for exit_code, code in ((1, 1), (0, 1)):
+            with self.subTest(exit_code=exit_code), tempfile.TemporaryDirectory() as tmp, \
+                    contextlib.redirect_stdout(io.StringIO()) as text:
+                out = Path(tmp) / "run"
+
+                def fleet(cmd, stdout=None, stderr=None):
+                    entry = self._fleet_run(out, unit)
+                    (out / "report.json").write_text(json.dumps({"backend": "batch", "units": [entry]}))
+                    return exit_code
+
+                real = run.subprocess.call
+                with mock.patch.object(run.subprocess, "call", side_effect=fleet):
+                    self.assertEqual(run.main(["submit", str(out), "^fast10us"]), code)
+                self.assertIs(run.subprocess.call, real)
+                self.assertTrue(run.collect_all(out)[unit.uid]["pass"])    # partial results kept
+                self.assertIn("fast10us_half FAIL (requested, but no result came back)", text.getvalue())
+                self.assertEqual(run.main(["check", str(out)]), 1)
+
+    def test_submit_propagates_the_fleet_exit_status_of_a_complete_report(self):
+        unit = run.Unit("fast10us", "max")
+        with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()):
+            out = Path(tmp) / "run"
+
+            def fleet(cmd, stdout=None, stderr=None):
+                entry = self._fleet_run(out, unit)
+                (out / "report.json").write_text(json.dumps({"backend": "batch", "units": [entry]}))
+                return 3
+
+            with mock.patch.object(run.subprocess, "call", side_effect=fleet):
+                self.assertEqual(run.main(["submit", str(out), "^fast10us_max$"]), 3)
+
 
 class RecordTests(unittest.TestCase):
     def _results(self):
@@ -741,6 +829,13 @@ class RecordTests(unittest.TestCase):
         text = record.markdown({"nostartup_fast10us_max": control}, "ctl")
         self.assertIn("From the discharged rail the clocks count from 14.000 us", text)
         self.assertIn("NMOS 0.15 um instead of 0.18 um", text)
+
+    def test_historical_results_are_graded_from_the_measured_current(self):
+        good, _, _, _ = self._results()
+        old = {k: v for k, v in good.items() if k not in ("misses", "within_limits")}
+        text = record.markdown({"fast10us_max": {**old, "iclk_a": 1.109e-6}}, "old")
+        self.assertIn("| `fast10us_max` | 1.109 | over by 109 nA (miss) |", text)
+        self.assertIn("| not assessed |", text)
 
     def test_render_failure_does_not_reserve_the_record_id(self):
         with tempfile.TemporaryDirectory() as tmp:

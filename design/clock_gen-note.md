@@ -148,20 +148,30 @@ reach their stop time, and both miss the current budget.
   no frequency, no current.
 - **Brown-out.** Both decks were killed at the 3300 s deck timeout: the
   20 ns run had reached 541 us and the 10 ns run 421 us of the 1518 us
-  stop time, with no waveform returned. The 10 us ramp covers its first
-  300 us in about 150 s, so the dip and its return are where the solver
-  crawls; that is all this record can say about them.
+  stop time, with no waveform returned. **These timeouts do not locate a
+  circuit or solver problem at the dip.** In the archived decks the pre-dip
+  sampling pulse train, meant to cover 10 us from 300 us, had no pulse count
+  and kept forcing sub-ns steps through the dip and the recovery. `run.py`
+  now ends each train at its window; the brown-out has not been rerun with
+  it, and a rerun is recorded under a new ID.
 - **Negative control.** With the first ring stage made like the other four
   (`nostartup_fast10us_max`, netlist `d5eea93b...`), the transient aborts
   at 186 us (`xdut.ro2`) with the clocks never having run: the symmetric
-  ring sits on its metastable point and the solver cannot leave it. The
-  checker scores it as a failure. The circuit argument stands on its own:
-  with the asymmetric stage the ring has no DC solution at all, since a
-  constant state would need every node at once at two different trip
-  points, so no persistent stuck state exists at any supply; and the
+  clocks had not started when the solver gave up. The
+  checker scores it as a failure. The control therefore shows only that
+  the checker rejects a run whose clocks never start; a solver abort is not
+  evidence that the circuit would stay stuck.
+- **What is shown about startup.** The asymmetric generator started and
+  counted on the 10 us ramp, at `tt`, 27 C, in both runs, and that is all.
+  There is no universal no-stuck-state argument: at DC each ring node is its
+  inverter's transfer function of the preceding node, the five voltages may
+  differ, and the composition of five continuous transfers maps the supply
+  interval into itself, so a DC point exists even with unequal trip points.
+  Whether the ring leaves it depends on that point's stability and on the
+  trajectory through the ramp, neither of which has been analysed. The
   counter's eight states all reach the one-hot cycle within two clocks
-  (above), which is what the brown-out check would have exercised had the
-  decks finished.
+  (above), which the brown-out check would have exercised had those decks
+  finished.
 
 ## Known limits
 
@@ -173,8 +183,9 @@ reach their stop time, and both miss the current budget.
   purpose; the measured handover has 3.6 to 4.0 ns of dead time and no
   overlap (above).
 - On a 100 ms supply ramp and through a brown-out dip the loaded deck
-  does not finish in ngspice-47 at any setting tried (above). Until that
-  is solved the slow-ramp and brown-out results of #88 are failures, not
+  did not finish (the brown-out decks with the unbounded sampling train
+  above, so its solvability is open). Until the runs finish the slow-ramp
+  and brown-out results of #88 are failures, not
   measurements.
 - `chop` changes at `osc` falling edges and the phases at `chop` rising
   edges, a few ns after the crossing; the core's ideal clocks change all four

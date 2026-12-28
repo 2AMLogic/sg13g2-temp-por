@@ -82,10 +82,12 @@ def markdown(results: dict, record_id: str) -> str:
     passed = [u for u in units if results[u.uid].get("pass")]
     complete = [u for u in units if results[u.uid].get("completed")]
     within = [u for u in units if results[u.uid].get("pass") and results[u.uid].get("within_limits")]
+    unassessed = [u for u in passed if "within_limits" not in results[u.uid]]
     if len(units) == len(run.UNITS):
         head = (f"**{'PASS' if len(passed) == len(run.UNITS) else 'FAIL'}: {len(passed)} of "
                 f"{len(run.UNITS)} units reach their stop time and count by two; "
-                f"{len(within)} of those stay inside the declared limits.**")
+                f"{len(within)} of those stay inside the declared limits"
+                + (f"; the limits were not assessed for {len(unassessed)}" if unassessed else "") + ".**")
     else:
         head = (f"**PARTIAL RECORD: {len(units)} of {len(run.UNITS)} units have results; "
                 f"{len(passed)} passes, {len(within)} within limits.**")
@@ -144,7 +146,8 @@ def markdown(results: dict, record_id: str) -> str:
         f"{run.TIMING_TICK_S['half'] * 1e9:g} ns at `half`), which an isolated PULSE source enforces "
         f"over the last {run.TIMING_S * 1e6:g} us of every steady window. The worst values are over "
         "the handovers in that stretch only (the `handovers` column), not the whole window. A window "
-        "with no handover measured, or a chop rise with no phase high before it, fails the unit.",
+        "with no handover measured, or a handover interval without exactly one phase high at both "
+        "of its ends, fails the unit.",
         f"- Steps: the maximum step is {run.STEPS['max'] * 1e9:g} ns at `max` and "
         f"{run.STEPS['half'] * 1e9:g} ns at `half` on the fast ramp and the brownout, and "
         f"{run.SLOW_STEPS['max'] * 1e9:g} ns and {run.SLOW_STEPS['half'] * 1e9:g} ns on the slow ramp; "
@@ -184,7 +187,7 @@ def markdown(results: dict, record_id: str) -> str:
             startup_cell(r, "startup"), startup_cell(r, "first_valid"), recovery,
             _f(r.get("idd_a"), 1e6), _f(r.get("ild_a"), 1e6), _f(r.get("iclk_a"), 1e6),
             ", ".join(f"{m['what']} {_f(m.get('value_s'), 1e9, 'ns') if 'value_s' in m else _f(m.get('value_a'), 1e6, 'uA')}"
-                      for m in r.get("misses", [])) or "-"]) + " |")
+                      for m in r.get("misses", [])) or ("-" if "misses" in r else "not assessed")]) + " |")
     lines += ["", "I_VDD is the whole bench's supply current averaged over the measurement window; "
                "I_load the four load inverters' share through `Vld`; I_gen = I_VDD - I_load, the "
                "loaded generator with the core's switch-gate charge included and the load inverters' "
@@ -269,7 +272,7 @@ def markdown(results: dict, record_id: str) -> str:
         if i is None:
             lines.append(f"| `{u.uid}` | - | not measured |")
             continue
-        over = any(m["what"] == "current" for m in r.get("misses", []))
+        over = i > run.CURRENT_BUDGET_A
         lines.append(f"| `{u.uid}` | {i * 1e6:.3f} | "
                      f"{'over' if over else 'within'} by {abs(i - run.CURRENT_BUDGET_A) * 1e9:.0f} nA"
                      f"{' (miss)' if over else ''} |")

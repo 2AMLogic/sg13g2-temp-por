@@ -231,12 +231,16 @@ def tick_lines(u: Unit) -> list[str]:
 
     A PWL or PULSE edge is a breakpoint the solver must stop at, so a train
     of them bounds the step. The source drives an isolated resistor and
-    touches neither the DUT nor its supply.
+    touches neither the DUT nor its supply. The pulse count (PULSE's eighth
+    parameter) ends each train at its window's end; without it the train runs
+    to the stop time and forces fine steps on everything that follows.
     """
     lines = []
     tick = u.tick_s
+    pulses = round(TIMING_S / (2 * tick))
     for name, (_, hi) in u.windows.items():
-        lines += [f"Vtick{name} tick{name} 0 PULSE(0 1.2 {hi - TIMING_S:.9g} {tick:g} {tick:g} 0 {2 * tick:g})",
+        lines += [f"Vtick{name} tick{name} 0 PULSE(0 1.2 {hi - TIMING_S:.9g} {tick:g} {tick:g} 0 "
+                  f"{2 * tick:g} {pulses})",
                   f"Rtick{name} tick{name} 0 1k"]
     return lines
 
@@ -414,7 +418,14 @@ def phase_edges(t, y, chop_rises) -> tuple[list[list[float]], list[tuple[str, fl
 
 
 def period_grades(t, y, lo: float, hi: float) -> list[dict]:
-    """Grade every full chop period that lies in [lo, hi] (`count()`'s conditions)."""
+    """Grade every full chop period that lies in [lo, hi].
+
+    The one set of per-period rules behind `count()`, `startup()` and the
+    brown-out states: `problems` (oscillator rises, phase state, edge count),
+    `stray` (phase edges inside the period beside no single chop rise) and
+    `order_problem` (the high phase does not follow that of the last period that had one).
+    `ok` covers the first two, which belong to the period alone.
+    """
     _, osc_rises, _ = transitions(t, y["osc"])
     _, chop_rises, chop_falls = transitions(t, y["chop"])
     phases = [transitions(t, y[name]) for name in PHASES]
@@ -442,9 +453,16 @@ def period_grades(t, y, lo: float, hi: float) -> list[dict]:
         edges = sorted(grouped[i])
         if len(edges) != PHASE_EDGES_PER_CHOP:
             problems.append(f"has {len(edges)} phase edges")
+        phase = PHASE_ORDER.get(state)
+        previous = next((g["phase"] for g in reversed(grades) if g["phase"] is not None), None)
+        order_problem = (f"phase order {previous} -> {phase}"
+                         if None not in (previous, phase) and phase != (previous + 1) % 3 else None)
+        inside = [f"phase edge {name} at {edge * 1e6:.4f} us is beside no chop rise or is beside more than one"
+                  for name, edge in stray if a <= edge < b]
         grades.append({"rise": a, "end": b, "period_s": b - a, "osc_rises": n,
-                       "phase": PHASE_ORDER.get(state), "edges": edges,
-                       "ok": not problems,
+                       "phase": phase, "edges": edges,
+                       "stray": inside, "order_problem": order_problem,
+                       "ok": not problems and not inside,
                        "problems": [f"chop period {a * 1e6:.4f}-{b * 1e6:.4f} us " + p for p in problems]})
     return grades
 
@@ -509,10 +527,9 @@ def count(t, y, window: tuple[float, float], max_step_s: float) -> dict:
     for g in grades:
         problems.extend(g["problems"])
         if g["phase"] is not None:
+            if g["order_problem"]:
+                problems.append(f"{g['order_problem']} at sequence index {len(seq)}")
             seq.append(g["phase"])
-    for i in range(1, len(seq)):
-        if seq[i] != (seq[i - 1] + 1) % 3:
-            problems.append(f"phase order {seq[i - 1]} -> {seq[i]} at sequence index {i}")
     covered = sum(g["period_s"] for g in grades)
     if grades and (chop_rises[first] - lo > grades[0]["period_s"] + max_step_s
                    or hi - chop_rises[last - 1] > grades[-1]["period_s"] + max_step_s):
@@ -533,7 +550,8 @@ def count(t, y, window: tuple[float, float], max_step_s: float) -> dict:
 
 def startup(t, y, t_from: float, t_until: float) -> dict:
     """Startup time: from `t_from` to the first chop rising crossing after which
-    every full chop period up to `t_until` counts."""
+    every full chop period up to `t_until` counts, in phase order and with no
+    stray phase edge."""
     grades = period_grades(t, y, t_from, t_until)
     verdict = {"from_s": t_from, "until_s": t_until, "periods": len(grades),
                "t_valid_s": None, "startup_s": None, "bad_periods": None,
@@ -541,6 +559,14 @@ def startup(t, y, t_from: float, t_until: float) -> dict:
     first_good = len(grades)
     while first_good and grades[first_good - 1]["ok"]:
         first_good -= 1
+        # a wrong step into this period ends the run here; the period itself counts
+        if grades[first_good]["order_problem"]:
+            break
+    # edges after the last full period have no grade to carry them
+    if grades:
+        _, stray = phase_edges(t, y, transitions(t, y["chop"])[1])
+        if any(grades[-1]["end"] <= edge < t_until for _, edge in stray):
+            first_good = len(grades)
     if len(grades) == first_good:
         verdict["problems"] = [f"no full chop period counts between {t_from:.6g} and {t_until:.6g} s"]
         return verdict
@@ -562,6 +588,10 @@ def handovers(t, y, window: tuple[float, float], tick_s: float, since: float | N
     and dead time the time none is. A handover is resolved only if no two of
     its samples are further apart than `tick_s`. Handovers whose interval
     starts before `since` are left out: there the deck has no fine tick.
+
+    Exactly one phase must be high at both ends of the interval; otherwise
+    the overlap or dead time runs across an end, the value read is only a
+    lower bound, and that is a problem.
 
     No evidence is not a pass: a chop rise no phase is high before at VDD/2
     (`n_no_predecessor`, nothing to hand over from) is a problem, and so is
@@ -588,6 +618,7 @@ def handovers(t, y, window: tuple[float, float], tick_s: float, since: float | N
             events += [(x, 1) for x in rises[bisect_right(rises, left):bisect_left(rises, right)]]
             events += [(x, -1) for x in falls[bisect_right(falls, left):bisect_left(falls, right)]]
         events.sort()
+        start_high = high
         cursor, overlap, dead, peak = left, 0.0, 0.0, high
         for when, change in events:
             if high >= 2:
@@ -596,6 +627,14 @@ def handovers(t, y, window: tuple[float, float], tick_s: float, since: float | N
                 dead += when - cursor
             cursor, high = when, high + change
             peak = max(peak, high)
+        if high >= 2:
+            overlap += right - cursor
+        elif high == 0:
+            dead += right - cursor
+        for end, count_high in (("start", start_high), ("end", high)):
+            if count_high != 1:
+                out["problems"].append(f"handover at {a:.6g} s has {count_high} phases above {V_MID:g} V "
+                                       f"at the {end} of its interval")
         out["n"] += 1
         i0, i1 = bisect_right(t, left), bisect_left(t, right)
         gap = max((t[i] - t[i - 1] for i in range(max(i0, 1), i1 + 1)), default=0.0)
@@ -733,7 +772,7 @@ def dip_states(t, y, u: Unit) -> dict:
             "chop_rises_in_dip": bisect_left(chop_rises, back) - bisect_left(chop_rises, fall),
             "periods_after_return": len(grades),
             "illegal_after_return": sum(1 for g in grades if g["phase"] is None),
-            "bad_after_return": sum(1 for g in grades if not g["ok"])}
+            "bad_after_return": sum(1 for g in grades if not g["ok"] or g["order_problem"])}
 
 
 # ---------------------------------------------------------------------------
@@ -829,7 +868,7 @@ def run_local(out: Path, u: Unit) -> dict:
     directory = Path(tempfile.mkdtemp(prefix="attempt-", dir=unit_dir))
     link_latest(unit_dir, directory)
     deck_path = directory / f"{u.uid}.spice"
-    deck_path.write_text(deck(u))
+    deck_path.write_text(deck(u, f"{u.uid}.raw"))
     t0 = time.monotonic()
     with (directory / "stdout.txt").open("w") as so, (directory / "stderr.txt").open("w") as se:
         try:
@@ -971,13 +1010,26 @@ def collect_all(out: Path) -> dict[str, dict]:
     return {uid: result for uid, (_, result) in completed_attempts(out).items()}
 
 
+def requested_units(out: Path) -> list[str]:
+    """The unit IDs of the submitted request; empty for a tree of local runs."""
+    request = out / "request.json"
+    if not request.is_file():
+        return []
+    return [entry["id"] for entry in json.loads(request.read_text())["decks"]]
+
+
 def regrade(out: Path) -> int:
-    """Regrade the latest attempt of every unit under out; 1 if any fails."""
+    """Regrade the latest attempt of every unit under out; 1 if any fails or
+    a requested unit has no attempt."""
     directories = attempt_dirs(out)
     if not directories:
         print(f"no attempts under {out}", file=sys.stderr)
         return 1
     passed = True
+    for uid in requested_units(out):
+        if uid not in directories:
+            print(uid, "FAIL (requested, but no result came back)")
+            passed = False
     for uid, directory in sorted(directories.items()):
         result_file = directory / "result.json"
         if not result_file.is_file():
@@ -1030,7 +1082,8 @@ def main(argv: list[str]) -> int:
         results = collect(out)
         for r in results.values():
             print(summary(r))
-        return regrade(out)
+        graded = regrade(out)
+        return code or graded
     if argv[:1] == ["collect"] and len(argv) == 2:
         out = Path(argv[1]).resolve()
         for r in collect(out).values():
