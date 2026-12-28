@@ -74,6 +74,8 @@ MM_HOLD_FINE_S = 30e-6          # the mismatch fast ramp keeps 50 ns this far
 STARTUP = ("XQ3", "XMSP1", "XMSP2", "XMSPD1", "XMSPD2", "XMSPD3", "XMSPD4",
            "XMSPD5", "XMSPD6", "XMSIP", "XMSIN", "XMSUSW")
 NODES = ("na", "ne", "vg", "nb", "nl", "tail", "nbias")
+#: Reported nodes that are ports of the reference (besides vref).
+PORT_NODES = ("nbias",)
 STARTUP_NODES = ("su_c", "su_s", "su_m1", "su_m2", "su_m3", "su_m4", "su_m5", "su_on")
 
 #: attempt -> (.options line or None, largest step factor, Q3 simulated without self-heating).
@@ -271,8 +273,14 @@ def nodes(variant: str) -> tuple[str, ...]:
     return NODES + (STARTUP_NODES if variant in ("full", "mm_off", "plain") else ())
 
 
+def vector(node: str) -> str:
+    """The voltage of a DUT node. A port is the top-level net it connects to:
+    ngspice has no ``xdut.<port>`` vector."""
+    return f"v({node})" if node in PORT_NODES else f"v(xdut.{node})"
+
+
 def end_values(variant: str, at: float) -> list[str]:
-    return [f"meas tran v_{n}_end FIND v(xdut.{n}) AT={_f(at)}" for n in nodes(variant)]
+    return [f"meas tran v_{n}_end FIND {vector(n)} AT={_f(at)}" for n in nodes(variant)]
 
 
 def guard(stop: float) -> list[str]:
@@ -334,7 +342,7 @@ def wave_control(u: Unit, attempt: int, *, legacy: bool = False) -> list[str]:
                  f"meas tran vdd_bottom FIND v(vdd) AT={_f(back.t0)}",
                  f"meas tran ic1_bottom FIND {Q1} AT={_f(back.t0)}",
                  f"meas tran idd_bottom FIND i(vdd) AT={_f(back.t0)}",
-                 *[f"meas tran v_{n}_bottom FIND v(xdut.{n}) AT={_f(back.t0)}"
+                 *[f"meas tran v_{n}_bottom FIND {vector(n)} AT={_f(back.t0)}"
                    for n in nodes(u.variant)]]
     if u.name == "qs-sweep":
         hold_end = segs["return"].t0
@@ -381,7 +389,7 @@ def dc_control(u: Unit) -> list[str]:
     return [DC_SWEEP, DC_REFERENCE,
             f"meas dc ic1_120 FIND {Q1} AT={VC}",
             f"meas dc idd_120 FIND i(vdd) AT={VC}",
-            *[f"meas dc v_{n}_end FIND v(xdut.{n}) AT={VC}" for n in nodes("full")],
+            *[f"meas dc v_{n}_end FIND {vector(n)} AT={VC}" for n in nodes("full")],
             f"let vdd_out_max = vecmax(v(vdd) * (abs(v(vref) / v(vref)[{nom}] - 1) gt {BAND}))",
             "print vref_120 ic1_120 idd_120 vdd_out_max "
             + " ".join(f"v_{n}_end" for n in nodes("full"))]
@@ -389,7 +397,7 @@ def dc_control(u: Unit) -> list[str]:
 
 def save_line(variant: str) -> str:
     """The vectors a deck keeps: the supply, the DUT nodes it measures, the junction currents."""
-    vectors = ["v(vdd)", "v(vref)", *[f"v(xdut.{n})" for n in nodes(variant) if n != "vref"],
+    vectors = ["v(vdd)", "v(vref)", *[vector(n) for n in nodes(variant)],
                "i(vdd)", Q1, Q2]
     return "save " + " ".join(vectors)
 
@@ -415,13 +423,14 @@ def deck(u: Unit, attempt: int = 0, netlist: str | None = None, *, legacy: bool 
         lines.append(f".options seed={u.seed}")
     lines += [f".lib {pdk}/models/{lib} {sections[fam]}" for fam, lib in FAMILY_LIBS.items()]
     lines.append(f".temp {u.temp}")
+    # `nbias` (issue #85) is the reference's bias output; these benches leave it open.
     if u.kind == "wave":
         w = WAVES[u.name]
         dc_first = u.variant == "nostartup" and w.t_recover is not None and not legacy
         if dc_first:
             lines.append(".param dc_calibration=1")
         lines.append(pwl("dd", w.points, "vdd"))  # Vdd on vdd: its current is i(vdd)
-        lines.append("Xdut vdd 0 vref por_vref")
+        lines.append("Xdut vdd 0 vref nbias por_vref")
         lines.append(dut_netlist(u.variant, NETLIST.read_text() if netlist is None else netlist,
                                  cold_q3, dc_first=dc_first).rstrip("\n"))
         if w.fine:
@@ -429,13 +438,13 @@ def deck(u: Unit, attempt: int = 0, netlist: str | None = None, *, legacy: bool 
         control = wave_control(u, attempt, legacy=legacy)
     elif u.kind == "dc":
         lines.append(f"Vdd vdd 0 {DC_TOP}")
-        lines.append("Xdut vdd 0 vref por_vref")
+        lines.append("Xdut vdd 0 vref nbias por_vref")
         lines.append(dut_netlist("full", NETLIST.read_text() if netlist is None else netlist).rstrip("\n"))
         control = dc_control(u)
     else:
         ramp = MM_RAMPS[u.name][0]
         lines.append(pwl("dd", [(0.0, 0.0), (ramp, VC)], "vdd"))
-        lines.append("Xdut vdd 0 vref por_vref")
+        lines.append("Xdut vdd 0 vref nbias por_vref")
         lines.append(dut_netlist(u.variant, NETLIST.read_text() if netlist is None else netlist,
                                  cold_q3).rstrip("\n"))
         if MM_RAMPS[u.name][3]:
@@ -607,6 +616,8 @@ def retry(out: Path, pattern: str, attempt: int, in_flight: int, dry: bool = Fal
     if not 1 <= attempt < len(SOLVERS):
         raise SystemExit(f"retry attempt must be between 1 and {len(SOLVERS) - 1}")
     campaign = Campaign.of_run(out)
+    # Before any request is written: a retry from a different generator could not be recorded.
+    campaign.verify_decks(netlist_text(NETLIST.read_bytes()))
     uncollected = set()
     for job in campaign.pending:
         matching = {uid for uid in job.units if re.search(pattern, uid)}

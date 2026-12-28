@@ -6,6 +6,7 @@ import hashlib
 import importlib.util
 import io
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -331,13 +332,31 @@ class CampaignTests(unittest.TestCase):
                                     lambda uid: next(s for e, s in runs if e["id"] == uid), lambda uid: "")])
         campaign.verify_decks = lambda netlist: None
         md = record.markdown(campaign, "t", "mm")
-        self.assertIn("**ss_mm, 27 C, `fast10us`**: 3 draws, seeds 1 to 3; started 2, **not started 1** (seeds 3)", md)
-        self.assertIn("Largest `vref` spread: **ss_mm / 27 C / `fast10us`** at 56.57 mV", md)
+        self.assertIn("**ss_mm, 27 C, `fast10us`**: 3 draws attempted, seeds 1 to 3; 3 classified, 0 unfinished or incomplete; started 2, **not started 1** (seeds 3)", md)
+        self.assertIn("Largest `vref` spread among the draws that finished: **ss_mm / 27 C / `fast10us`** at 56.57 mV", md)
         self.assertIn("plain-section value 0.5000 V", md)
         self.assertIn("| `full_fast10us_ss_mm_27_s003` | degenerate: no Q1 current, vref held up by R3 current alone |", md)
         self.assertIn("| 0.000000 | 0.5010 | 0.5000 | +1.0 |", md)  # mm_off spread, mean, plain, shift
         self.assertIn("degenerate: no Q1 current, vref held up by R3 current alone", md)
         self.assertIn("the same die `3` on the `slow100ms` ramp", md)
+
+    def test_unfinished_draws_and_repeated_first_attempts_are_counted_apart(self):
+        done, lost = "full_fast10us_tt_mm_27_s001", "full_fast10us_tt_mm_27_s002"
+        plain = "plain_fast10us_tt_27"
+        good = "reached = 1\nvref_end = 0.5\nic1_end = 4e-7\n"
+
+        def report(*units):
+            return {"units": [{"id": i, "status": s, "deck_sha256": "x"} for i, s in units]}
+
+        campaign = record.Campaign([
+            (0, Path("/a"), report((done, "pass"), (lost, "error"), (plain, "pass")),
+             lambda uid: good, lambda uid: ""),
+            (0, Path("/b"), report((plain, "pass")), lambda uid: good, lambda uid: "")])
+        tables = "\n".join(record.mm_tables(campaign))
+        self.assertIn("2 draws attempted, seeds 1 to 2; 1 classified, 1 unfinished or incomplete", tables)
+        attempts = "\n".join(record.attempt_lines(campaign))
+        self.assertIn("0 of the 1 rerun units finished at a later attempt", attempts)
+        self.assertIn(f"1 ran more than once and are read from attempt 0: `{plain}`", attempts)
 
     def test_incomplete_pass_can_be_recovered_by_a_later_schematic_attempt(self):
         uid = "full_fast10us_tt_mm_27_s001"
@@ -349,7 +368,7 @@ class CampaignTests(unittest.TestCase):
         self.assertNotIn(uid, campaign.measured)
         self.assertEqual(campaign.incomplete[uid], ["vref_end", "ic1_end"])
         stats = "\n".join(record.mm_tables(campaign))
-        self.assertIn("started 0, **not started 0**; undetermined 1", stats)
+        self.assertIn("0 classified, 1 unfinished or incomplete; started 0, **not started 0**", stats)
         self.assertNotIn("No draw failed", stats)
         recovered = record.Campaign([incomplete, finished])
         self.assertEqual(recovered.incomplete, {})
@@ -419,6 +438,26 @@ class CampaignTests(unittest.TestCase):
             checked += 1
         self.assertEqual(checked, 12)
 
+    def test_every_deck_connects_all_reference_ports(self):
+        ports = next(ln for ln in run.NETLIST.read_text().splitlines()
+                     if ln.startswith(".subckt por_vref")).split()[2:]
+        for u in run.units():
+            call = next(ln for ln in run.deck(u).splitlines() if ln.startswith("Xdut "))
+            self.assertEqual(len(call.split()[1:-1]), len(ports), u.uid)
+
+    def test_every_deck_probes_ports_as_top_level_nets(self):
+        ports = next(ln for ln in run.NETLIST.read_text().splitlines()
+                     if ln.startswith(".subckt por_vref")).split()[2:]
+        for u in run.units():
+            text = run.deck(u)
+            for port in ports:
+                self.assertNotIn(f"v(xdut.{port})", text, u.uid)
+            saved = next(ln for ln in text.splitlines() if ln.startswith("save v(vdd)"))
+            self.assertIn("v(nbias)", saved.split(), u.uid)
+            self.assertRegex(text, r"meas (tran|dc) v_nbias_end FIND v\(nbias\) ", u.uid)
+            if "meas tran vref_bottom " in text:
+                self.assertIn("meas tran v_nbias_bottom FIND v(nbias) ", text, u.uid)
+
     def test_deck_hashes_bind_to_the_generator(self):
         u = unit("full_4a-100ns_tt_27")
         netlist = run.netlist_text(run.NETLIST.read_bytes())
@@ -432,6 +471,37 @@ class CampaignTests(unittest.TestCase):
                     campaign.verify_decks(netlist.replace(".ends", "R x y 1\n.ends"))
 
 
+class A2CorrectionTests(unittest.TestCase):
+    records = Path(__file__).resolve().parents[1] / "por-vref-brownout" / "records"
+
+    def reports(self, name):
+        path = self.records / f"2026-12-28-{name}-a2" / "reports.json.gz"
+        attempts = {}
+        for job in json.loads(gzip.decompress(path.read_bytes())):
+            for entry in job["report"]["units"]:
+                attempts.setdefault(entry["id"], []).append((job["attempt"], entry["status"]))
+        return attempts
+
+    def test_the_correction_matches_the_archived_attempts(self):
+        text = (self.records / "2026-12-28-a2-correction.md").read_text()
+        for name, partial in (("brownout-restart", 15), ("mismatch-tt-ss-ff", 6)):
+            missing = [uid for uid, runs in self.reports(name).items()
+                       if "pass" not in {s for _, s in runs} and len({a for a, _ in runs}) == 1]
+            self.assertEqual(len(missing), partial)
+            for uid in missing:
+                self.assertIn(f"`{uid}`", text)
+        mm = self.reports("mismatch-tt-ss-ff")
+        for corner in run.MM_CORNERS:
+            for temp in run.TEMPS:
+                for ramp in run.MM_RAMPS:
+                    draws = [mm[u.uid] for u in run.units()
+                             if u.kind == "mm" and u.variant == "full"
+                             and (u.corner, u.temp, u.name) == (corner, temp, ramp)]
+                    done = sum("pass" in {s for _, s in runs} for runs in draws)
+                    self.assertRegex(text, rf"\| {corner} \| {temp} \| `{ramp}` \| {len(draws)} \| "
+                                           rf"{done} \| \d+ \| {len(draws) - done} \|")
+
+
 class LabelTests(unittest.TestCase):
     def test_active_states_below_the_model_vbe_range_are_labelled(self):
         v = {"ic1_end": 7e-7, "vref_end": 0.519, "v_na_end": 0.5117, "v_ne_end": 0.4375}
@@ -442,8 +512,13 @@ class LabelTests(unittest.TestCase):
         self.assertEqual(record.extrapolation({**v, "ic1_end": 1e-12}), "")
 
     def test_start_up_evidence_is_inherited_only_for_the_same_netlist(self):
+        start_up = SIM / "por-vref-startup" / "records" / "2026-12-26-pvt-spec.md"
+        recorded = re.search(r"DUT netlist: `design/por_vref\.spice`, sha256 `([0-9a-f]{64})`",
+                             start_up.read_text())[1]
+        self.assertIn("the same netlist as", record.startup_identity(recorded))
+        # The `nbias` port (issue #85) changed the export after those records.
         current = hashlib.sha256(run.NETLIST.read_bytes()).hexdigest()
-        self.assertIn("the same netlist as", record.startup_identity(current))
+        self.assertIn("**differs**", record.startup_identity(current))
         self.assertIn("do not describe this circuit", record.startup_identity("0" * 64))
 
 
@@ -489,6 +564,24 @@ class CommandTests(unittest.TestCase):
         self.assertEqual(request["decks"][0]["id"], uid)
         self.assertEqual(request["batch"]["capacity"], "on-demand")
         self.assertFalse((self.out / "retry1/full").exists())
+
+    def test_retry_refuses_an_archived_campaign_of_another_generator(self):
+        bundle = run.HERE / "records" / "2026-12-28-mismatch-tt-ss-ff-a1"
+        reports = json.loads(gzip.decompress((bundle / "reports.json.gz").read_bytes()))
+        uid = "full_slow100ms_tt_mm_m40_s001"
+        entry = next(e for j in reports if j["attempt"] == 0
+                     for e in j["report"]["units"] if e["id"] == uid)
+        self.assertEqual(entry["status"], "timeout")
+        directory = self.out / "mm-tt"
+        directory.mkdir()
+        (directory / "request.json").write_text(json.dumps({"decks": [{"id": uid}]}))
+        (directory / "report.json").write_text(json.dumps({"units": [entry]}))
+        for dry in (["--dry-run"], []):
+            with self.subTest(dry=dry), contextlib.redirect_stdout(io.StringIO()):
+                with self.assertRaisesRegex(SystemExit, "does not match this generator"):
+                    run.main(["retry", str(self.out), "--attempt", "1", *dry])
+        self.assertFalse((self.out / "retry1").exists())
+        self.launch.assert_not_called()
 
     def test_request_pins_one_simulator_thread_without_changing_decks(self):
         u = unit("full_z-1us-100ns_tt_27")
