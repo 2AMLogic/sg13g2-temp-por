@@ -228,13 +228,15 @@ def pwl(name: str, points: list[tuple[float, float]]) -> str:
     return f"V{name} {name} 0 PWL({body})"
 
 
-def dip_clock(vc: float) -> list[str]:
+def dip_clock(vc: float, *, with_return: bool = True) -> list[str]:
     """Use the ngspice triangle model's temporary breakpoints in dip windows.
 
     A compact gate waveform selects the clock only on the dip transient.
     Driving an isolated resistor leaves the DUT and its supply untouched.
     The fourth window runs through 100 ns after the 12 V/s return ends: the
-    fine step is not relaxed on that return.
+    fine step is not relaxed on that return. `with_return=False` ends that
+    window 100 ns after the 0.4 V hold instead, for a deck that does not
+    trace the return.
     """
     points = [(0., 0.)]
     windows = dip_windows(vc)
@@ -242,7 +244,8 @@ def dip_clock(vc: float) -> list[str]:
         start, stop = windows[f"dip{i}"]
         points += [(start - 2 * FINE_S, 0.), (start - FINE_S, 1.),
                    (stop + FINE_S, 1.), (stop + 2 * FINE_S, 0.)]
-    start, stop = windows["4c_hold"][0], windows["rel4"][1]
+    start = windows["4c_hold"][0]
+    stop = windows["rel4"][1] if with_return else windows["4c_hold"][1]
     points += [(start - 2 * FINE_S, 0.), (start - FINE_S, 1.),
                (stop + FINE_S, 1.), (stop + 2 * FINE_S, 0.)]
     return [pwl("windows", points), "Bclock_en clock_en 0 V = v(d)*v(windows)",
@@ -505,7 +508,9 @@ def max_step(key: str, start: float, stop: float) -> list[str]:
             f"let {key} = vecmax(steps)", f"print {key}"]
 
 
-def dips_script(vc: float, with_trips: bool) -> list[str]:
+def dips_script(vc: float, with_trips: bool, *, with_return: bool = True) -> list[str]:
+    """The dips transient and its measurements, followed by the 12 V/s
+    return's bracket search unless `with_return` is false."""
     w = dips_wave(vc)
     m = w.marks
     # With no eligible falling decision, make the third slot a flat rail.
@@ -554,11 +559,13 @@ def dips_script(vc: float, with_trips: bool) -> list[str]:
     # through the 0.4 V hold (the fault bottom above still drives the third
     # dip) and rise at 12 V/s to a search level, in place of the plain ramp
     # search. vd = 0 also parks the fine clock, so the search runs at
-    # REL4_SEARCH_STEP_S like the other searches.
-    lines += ["alter vd = 0", "alter vs = 0", "alter vl4 = 1",
-              *rising_search("vrise_rel4", QS_RATE, _f(REL4_SEARCH_STEP_S),
-                             start=m["rise4"][0], base=VALID_V, iters=REL4_BISECT_ITERS),
-              "alter vl4 = 0", "alter vs = 1"]
+    # REL4_SEARCH_STEP_S like the other searches. A deck that does not trace
+    # the return leaves this out: the replay would run at the fine step.
+    if with_return:
+        lines += ["alter vd = 0", "alter vs = 0", "alter vl4 = 1",
+                  *rising_search("vrise_rel4", QS_RATE, _f(REL4_SEARCH_STEP_S),
+                                 start=m["rise4"][0], base=VALID_V, iters=REL4_BISECT_ITERS),
+                  "alter vl4 = 0", "alter vs = 1"]
     return lines
 
 

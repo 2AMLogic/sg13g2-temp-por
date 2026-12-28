@@ -684,6 +684,41 @@ class BenchTests(unittest.TestCase):
         # The cold searches keep the plain ramp: it is switched off once.
         self.assertEqual(deck.count("alter vs = 0"), 1)
 
+    def test_candidate_decks_share_the_dip_generators_without_the_return(self):
+        # Both timing choices are the campaign generator's: the fourth fine
+        # window ends after the 12 V/s return, or after the 0.4 V hold.
+        f = run._f
+        for vc in run.SUPPLIES:
+            windows = run.dip_windows(vc)
+            for with_return, stop in ((True, windows["rel4"][1]), (False, windows["4c_hold"][1])):
+                pwl = next(ln for ln in run.dip_clock(vc, with_return=with_return) if ln.startswith("Vwindows "))
+                flat = pwl.split("PWL(")[1].rstrip(")").split()
+                self.assertEqual(" ".join(flat[-4:]), f"{f(stop + run.FINE_S)} 1 {f(stop + 2 * run.FINE_S)} 0")
+            # Without the return, the dip script is the campaign's own prefix:
+            # the transient and every measurement, then none of the bracket's
+            # setup, search and teardown.
+            full = run.dips_script(vc, True)
+            short = run.dips_script(vc, True, with_return=False)
+            self.assertEqual(short, full[:len(short)])
+            tail = full[len(short):]
+            self.assertEqual((tail[0], tail[2], tail[-2], tail[-1]),
+                             ("alter vd = 0", "alter vl4 = 1", "alter vl4 = 0", "alter vs = 1"))
+            self.assertTrue(any("vrise_rel4" in ln for ln in tail))
+            self.assertFalse(any("vrise_rel4" in ln or "vl4" in ln for ln in short))
+        # The comparison deck carries that clock verbatim and that script,
+        # and nothing that would replay the return at the fine step.
+        deck = compare.deck("split-wide", "tt", 27, 1.2)
+        lines = deck.splitlines()
+        clock = run.dip_clock(1.2, with_return=False)
+        at = lines.index(clock[0])
+        self.assertEqual(lines[at:at + len(clock)], clock)
+        for gone in ("alter vl4 = 1", "alter vs = 0", "vrise_rel4"):
+            self.assertNotIn(gone, lines)
+        dips = run.dips_wave(1.2)
+        self.assertIn(f"tran {f(run.DIP_MAX_STEP_S)} {f(dips.t)} 0 {f(run.DIP_MAX_STEP_S)} uic", lines)
+        for kept in ("m_4a_min", "m_4b60_t", "m_4bod_t", "m_4c_max", "m_rel4_t", "m_cold1_max"):
+            self.assertIn(kept, deck)
+
     def test_no_pull_up_counts_both_states_at_the_deadline(self):
         v = {key: 1.2 for key in ("m_npu", "m_npu_late", "m_npu_recovered", "m_npu_recovered_late")}
         self.assertIs(record.npu_score(v, 1.2), True)
