@@ -199,7 +199,8 @@ def collect(
 ) -> tuple[dict, dict, dict, set[str]]:
     results, streams, jobs = {}, {}, {}
     requested = set()
-    for part in sorted(p for p in directory.iterdir() if p.name.isdecimal() and p.is_dir()):
+    attempts = (p for p in directory.iterdir() if p.name.isdecimal() and p.is_dir())
+    for part in sorted(attempts, key=lambda p: (int(p.name), p.name)):
         request = part / "request.json"
         if not request.is_file():
             continue

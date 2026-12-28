@@ -958,8 +958,8 @@ ground, and the filter node must discharge through `RF` from 0.81 V to
 there: 2.4 time constants, 1.63 µs each at the `wcs` resistor and
 capacitor skews. Widening `IBP` to 36 µm was slower at every point (4.1
 µs at `tt`, 27 °C; 36 to 37 µs at `ss` and `wcs`, −40 °C, where the
-0.60 V fault is lost at `wcs`) and narrowing it to 6 and 4 µs slower by
-0.1 to 0.8 µs
+0.60 V fault is lost at `wcs`). Narrowing `IBP` to 6 µm or 4 µm increased
+the step delay by 0.1 to 0.8 µs
 ([records](../sim/reset-path/records/2026-12-28-second-stage-ibp36.md),
 [`…-ibp-narrow`](../sim/reset-path/records/2026-12-28-second-stage-ibp-narrow.md)).
 The step is bound after the comparator now: by the `RF` discharge to the

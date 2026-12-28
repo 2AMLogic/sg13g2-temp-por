@@ -1167,16 +1167,28 @@ class BenchTests(unittest.TestCase):
         self.assertIn("alter vb = max(0.4, floor(", deck)
         self.assertNotEqual(deck, compare.deck(cand, corner, temp, supply, floor=run.FaultFloor.LEGACY))
 
-    def test_candidate_replay_keeps_the_verified_attempt_over_a_timeout(self):
-        name = compare.uid("split-wide", "tt", 27, 1.2)
-        deck = compare.deck("split-wide", "tt", 27, 1.2)
-        marker = next(line[5:] for line in deck.splitlines() if line.startswith("echo reset_path_complete "))
-        good = f"m_4a_flt = 4.29e-01\n{marker}\n"
-        partial = "m_4a_flt = 9.99e-01\n"
+    def test_candidate_record_keeps_the_newest_verified_attempt_across_99_to_100(self):
+        name = "two-pole_ss_m40_120"
+        point = compare.split(name)
+        deck = compare.deck(*point)
+        legacy = compare.deck(*point, floor=run.FaultFloor.LEGACY)
         deck_sha = hashlib.sha256(deck.encode()).hexdigest()
-        legacy = compare.deck("split-wide", "tt", 27, 1.2, floor=run.FaultFloor.LEGACY)
-        legacy_marker = next(line[5:] for line in legacy.splitlines() if line.startswith("echo reset_path_complete "))
-        legacy_stream = f"m_4a_flt = 4.30e-01\n{legacy_marker}\n"
+
+        def transcript(source, bottom):
+            marker = next(line[5:] for line in source.splitlines() if line.startswith("echo reset_path_complete "))
+            return "\n".join((
+                "m_vfall = 0.89926596",
+                f"m_4bod_vdd = {bottom}",
+                "m_4bod_start = 0.60",
+                "m_4bod_t = 0.006107308",
+                "m_4bod_lo = 0.00008",
+                "m_rel3_start = 0.00008",
+                "m_dip3_step = 9.9e-9",
+                marker, "",
+            ))
+
+        legacy_stream = transcript(legacy, 0.849266)
+        current_stream = transcript(deck, 0.849265)
 
         def attempt(root, part, status, stream, digest=deck_sha):
             directory = root / part
@@ -1188,16 +1200,24 @@ class BenchTests(unittest.TestCase):
                 (directory / "artifacts" / name / "stdout.bin").write_text(stream)
 
         with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            attempt(root, "00", "pass", legacy_stream, hashlib.sha256(legacy.encode()).hexdigest())
-            self.assertEqual(compare.collect(root)[1][name], legacy_stream)
-            self.assertEqual(compare.passed(root), set())
-            attempt(root, "01", "pass", good)
-            attempt(root, "02", "timeout", partial)
+            root = Path(tmp) / "retry"
+            attempt(root, "99", "pass", legacy_stream, hashlib.sha256(legacy.encode()).hexdigest())
             results, streams, _, _ = compare.collect(root)
-            self.assertEqual(streams[name], good)
-            self.assertEqual(results[name], record.parse(good))
+            self.assertEqual(streams[name], legacy_stream)
+            self.assertIsNone(record.fault_score(results[name], 1.2, "4bod"))
+            self.assertEqual(compare.passed(root), set())
+            attempt(root, "100", "pass", current_stream)
+            attempt(root, "101", "timeout", "m_4bod_vdd = 0.84\n")
             self.assertEqual(compare.passed(root), {name})
+
+            with mock.patch.object(compare, "HERE", Path(tmp)):
+                compare.write_record(Path(tmp), "retry")
+            records = Path(tmp) / "records"
+            archived = json.loads(gzip.decompress((records / "retry/stdout.json.gz").read_bytes()))
+            self.assertEqual(archived[name], current_stream)
+            text = (records / "retry.md").read_text()
+            fault_table = text.split("### 4b, 3 µs fault at falling trip − 50 mV\n", 1)[1].split("\n### ", 1)[0]
+            self.assertIn("| `ss_-40_1.2` | within |", fault_table)
 
         with tempfile.TemporaryDirectory() as tmp:
             # A pass whose transcript is missing is run again.
