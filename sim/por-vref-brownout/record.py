@@ -22,11 +22,9 @@ from typing import NamedTuple
 
 import run
 from harness.measurements import read_measurements
-from harness.por_vref import STARTUP
+from harness.por_vref import STARTUP, abort_line, status_label
 
 HERE = Path(__file__).resolve().parent
-ABORT_RE = re.compile(r"timestep too small|singular matrix|could not converge|no convergence",
-                      re.IGNORECASE)
 parse = functools.partial(read_measurements, prefix="")
 
 
@@ -335,13 +333,6 @@ def attempt_text(attempt: int) -> str:
     return text + (" and Q3 simulated without self-heating (`selft=0`)" if cold_q3 else "")
 
 
-def abort_line(text: str) -> str | None:
-    for line in text.splitlines():
-        if ABORT_RE.search(line):
-            return " ".join(line.split()).removeprefix("doAnalyses: TRAN: ")
-    return None
-
-
 def failure_text(attempt: int, entry: dict, stderr: str, uid: str = "") -> str:
     tail = "\n".join(d.get("message", "") for d in entry.get("diagnostics", []))
     line = abort_line(stderr) or abort_line(tail)
@@ -356,12 +347,6 @@ def failure_text(attempt: int, entry: dict, stderr: str, uid: str = "") -> str:
         line = f"killed at the {timeout:g} s deck timeout"
     model = "Q3 `selft=0` model variant" if run.SOLVERS[attempt][2] else "schematic Q3 model"
     return f"attempt {attempt}, {model}: " + (line or "cause unverified (no abort line kept)") + nan
-
-
-def status_label(entry: dict) -> str:
-    codes = ", ".join(d.get("code", "?") for d in entry.get("diagnostics", []))
-    label = f"{entry.get('status')} ({codes or 'no diagnostic'})"
-    return label + (f", exit {entry['exit_code']}" if entry.get("exit_code") is not None else "")
 
 
 # --- criteria ---------------------------------------------------------------------------------

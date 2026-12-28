@@ -1,5 +1,6 @@
-"""Hermetic tests for :mod:`harness.por_vref`, the edits both por_vref
-campaign runners make to the exported reference.
+"""Hermetic tests for :mod:`harness.por_vref`: the edits both por_vref
+campaign runners make to the exported reference, and the failure reporting
+both recorders share.
 
 Run from the repository root:
 
@@ -106,6 +107,23 @@ class SplitStartupTests(unittest.TestCase):
                 self.assertEqual(str(refused.exception),
                                  f"startup instance(s) not in netlist: {names}")
         self.assertEqual(len(por_vref.STARTUP), 12)
+
+
+class FailureReportingTests(unittest.TestCase):
+    def test_the_first_abort_line_is_tidied(self):
+        text = "Note: x\ndoAnalyses: TRAN:   Timestep too small;   t = 1\nsingular matrix\n"
+        self.assertEqual(por_vref.abort_line(text), "Timestep too small; t = 1")
+        for phrase in ("SINGULAR MATRIX", "could not converge", "no convergence"):
+            self.assertEqual(por_vref.abort_line(f"  {phrase} "), phrase)
+        self.assertIsNone(por_vref.abort_line("run simulation(s) aborted"))
+
+    def test_the_status_label_keeps_code_order_and_a_zero_exit(self):
+        entry = {"status": "error", "diagnostics": [{"code": "b"}, {}, {"code": "a"}]}
+        self.assertEqual(por_vref.status_label(entry), "error (b, ?, a)")
+        self.assertEqual(por_vref.status_label({**entry, "exit_code": 0}),
+                         "error (b, ?, a), exit 0")
+        self.assertEqual(por_vref.status_label({"status": "error", "exit_code": None}),
+                         "error (no diagnostic)")
 
 
 if __name__ == "__main__":

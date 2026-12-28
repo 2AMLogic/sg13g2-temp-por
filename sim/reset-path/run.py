@@ -29,6 +29,7 @@ import re
 import subprocess
 import sys
 import time
+from collections.abc import Iterable
 from enum import Enum
 from pathlib import Path
 from textwrap import dedent
@@ -241,30 +242,37 @@ def pwl(name: str, points: list[tuple[float, float]]) -> str:
     return f"V{name} {name} 0 PWL({body})"
 
 
+def breakpoint_clock(windows: Iterable[tuple[float, float]], step: float,
+                     gate: str, model: str) -> list[str]:
+    """Cards for ngspice's triangle model to set breakpoints inside `windows`.
+
+    `windows` are ordered (start, stop) times, sampled at `step`. `gate` is
+    the expression that drives the clock and `model` names its model card.
+    Driving an isolated resistor leaves the DUT and its supply untouched.
+    """
+    points = [(0., 0.)]
+    for start, stop in windows:
+        points += [(start - 2 * step, 0.), (start - step, 1.),
+                   (stop + step, 1.), (stop + 2 * step, 0.)]
+    return [pwl("windows", points), f"Bclock_en clock_en 0 V = {gate}",
+            f"Aclock clock_en tick {model}", "Rtick tick 0 1k",
+            f".model {model} triangle(cntl_array=[0 1] "
+            f"freq_array=[1 {_f(1.01 / step)}])"]
+
+
 def dip_clock(vc: float, *, with_return: bool = True) -> list[str]:
     """Use the ngspice triangle model's temporary breakpoints in dip windows.
 
     A compact gate waveform selects the clock only on the dip transient.
-    Driving an isolated resistor leaves the DUT and its supply untouched.
     The fourth window runs through 100 ns after the 12 V/s return ends: the
     fine step is not relaxed on that return. `with_return=False` ends that
     window 100 ns after the 0.4 V hold instead, for a deck that does not
     trace the return.
     """
-    points = [(0., 0.)]
     windows = dip_windows(vc)
-    for i in (1, 2, 3):
-        start, stop = windows[f"dip{i}"]
-        points += [(start - 2 * FINE_S, 0.), (start - FINE_S, 1.),
-                   (stop + FINE_S, 1.), (stop + 2 * FINE_S, 0.)]
-    start = windows["4c_hold"][0]
     stop = windows["rel4"][1] if with_return else windows["4c_hold"][1]
-    points += [(start - 2 * FINE_S, 0.), (start - FINE_S, 1.),
-               (stop + FINE_S, 1.), (stop + 2 * FINE_S, 0.)]
-    return [pwl("windows", points), "Bclock_en clock_en 0 V = v(d)*v(windows)",
-            "Aclock clock_en tick dip_clock", "Rtick tick 0 1k",
-            f".model dip_clock triangle(cntl_array=[0 1] "
-            f"freq_array=[1 {_f(1.01 / FINE_S)}])"]
+    ordered = [windows[f"dip{i}"] for i in (1, 2, 3)] + [(windows["4c_hold"][0], stop)]
+    return breakpoint_clock(ordered, FINE_S, "v(d)*v(windows)", "dip_clock")
 
 
 def dut_netlist(variant: str, text: str) -> list[str]:
