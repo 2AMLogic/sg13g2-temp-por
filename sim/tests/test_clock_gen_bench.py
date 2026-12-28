@@ -216,7 +216,7 @@ class DeckTests(unittest.TestCase):
         self.assertEqual(a.replace("2e-08", "X").replace("fast10us_max", "U"), b.replace("1e-08", "X").replace("fast10us_half", "U"))
         a = run.deck(run.Unit("slow100ms", "max"))
         self.assertIn("tran 2e-07 0.1011 0 2e-07 uic", a)
-        self.assertIn("freq_array=[1 12625000]", a)
+        self.assertIn("freq_array=[1 5050000]", a)
         self.assertNotIn("Atick", run.deck(run.Unit("fast10us", "max")))
 
     def test_slow_ramp_tick_touches_neither_the_dut_nor_its_supply(self):

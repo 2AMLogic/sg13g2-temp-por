@@ -52,6 +52,7 @@ HOLD_S = 1e-3         # the counting window, at full rail
 STEPS = {"max": 20e-9, "half": 10e-9}
 UNIT_SPECS = (("fast10us", "max"), ("fast10us", "half"), ("slow100ms", "max"))
 SLOW_TMAX = 200e-9
+SLOW_FINE_S = 50e-9      # the tick's step on the slow ramp (first-order Gear is slow)
 TICK_FROM_S = 80e-3
 
 # Counting conditions, stated before the runs.
@@ -149,7 +150,7 @@ def tick_lines(u: Unit) -> list[str]:
     """
     if u.wave != "slow100ms":
         return []
-    fine = u.tmax
+    fine = SLOW_FINE_S
     stop = u.stop
     points = [(0.0, 0.0), (TICK_FROM_S - 2 * fine, 0.0), (TICK_FROM_S - fine, 1.0),
               (stop + fine, 1.0), (stop + 2 * fine, 0.0)]
@@ -426,6 +427,14 @@ def check_result(result: dict, raw_path: Path) -> dict:
 # Running
 # ---------------------------------------------------------------------------
 
+def solver_of(deck_path: Path) -> str | None:
+    """The `.options` line of a deck, as it ran."""
+    for ln in deck_path.read_text(errors="replace").splitlines():
+        if ln.startswith(".options "):
+            return ln[len(".options "):]
+    return None
+
+
 def ngspice_version() -> str:
     try:
         out = subprocess.run(["ngspice", "-v"], capture_output=True, text=True, timeout=60).stdout
@@ -453,7 +462,7 @@ def run_local(out: Path, u: Unit) -> dict:
         "deck_sha256": hashlib.sha256(deck_path.read_bytes()).hexdigest(),
         "netlist_sha256": hashlib.sha256(NETLIST.read_bytes()).hexdigest(),
         "core_netlist_sha256": hashlib.sha256(CORE_NETLIST.read_bytes()).hexdigest(),
-        "solver": deck(u, solver=SOLVER).split(".options ")[1].split("\n")[0], "tmax_s": u.tmax, "slow_tmax_s": SLOW_TMAX if u.wave == "slow100ms" else None,
+        "solver": solver_of(deck_path), "tmax_s": u.tmax, "slow_tmax_s": SLOW_TMAX if u.wave == "slow100ms" else None,
         "tick_from_s": TICK_FROM_S if u.wave == "slow100ms" else None,
         "stop_s": u.stop, "window_s": list(u.window), "ramp_s": u.ramp,
         "exit": code, "wall_s": wall, "points": printed(stdout, "n"), "tlast": printed(stdout, "tlast"),
@@ -480,7 +489,10 @@ def collect(out: Path) -> dict[str, dict]:
         d = out / u.uid
         if (d / "result.json").exists():
             v = d / "verdict.json"
-            found[u.uid] = json.loads(v.read_text() if v.exists() else (d / "result.json").read_text())
+            r = json.loads((d / "result.json").read_text())
+            if v.exists():
+                r.update(json.loads(v.read_text()))
+            found[u.uid] = r
     return found
 
 

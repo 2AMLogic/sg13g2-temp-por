@@ -149,7 +149,7 @@ XP3AN p3a r3q vss vss sg13_lv_nmos w=0.5u l=0.13u ng=1 m=1
 XP3BP p3 p3a vdd vdd sg13_lv_pmos w=2u l=0.13u ng=1 m=1
 XP3BN p3 p3a vss vss sg13_lv_nmos w=1u l=0.13u ng=1 m=1
 .ends
-Vwin win 0 PWL(0 0 0.07999996 0 0.07999998 1 0.10110002 1 0.10110004 0)
+Vwin win 0 PWL(0 0 0.0799999 0 0.07999995 1 0.10110005 1 0.1011001 0)
 Atick win tick tick_model
 Rtick tick 0 1k
-.model tick_model triangle(cntl_array=[0 1] freq_array=[1 12625000])
+.model tick_model triangle(cntl_array=[0 1] freq_array=[1 5050000])

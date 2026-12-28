@@ -38,6 +38,16 @@ def _f(x, scale=1.0, unit="", fmt="{:.3f}"):
     return "-" if x is None else fmt.format(x * scale) + unit
 
 
+def solver_text(results: dict) -> str:
+    """Which decks ran under which `.options`, from the decks themselves."""
+    by = {}
+    for uid, r in results.items():
+        by.setdefault(r.get("solver") or run.SOLVER, []).append(uid)
+    if len(by) == 1:
+        return f"`.options {run.SOLVER}` in every deck"
+    return "; ".join(f"`.options {s}` in {', '.join(f'`{u}`' for u in us)}" for s, us in by.items())
+
+
 def markdown(results: dict, record_id: str, ngspice: str, pdk: str) -> str:
     fast = run.Unit("fast10us", "max")
     units = [u for u in run.UNITS if u.uid in results]
@@ -91,7 +101,7 @@ def markdown(results: dict, record_id: str, ngspice: str, pdk: str) -> str:
              f"{run.PHASE_EDGES_PER_CHOP} phase crossings, all within {run.GUARD_S * 1e9:g} ns before "
              f"or {run.HANDOVER_S * 1e6:g} us after the chop rising crossing; exactly one phase high; "
              "and the high phase advancing p1 -> p2 -> p3 -> p1. The oscillator node is `xdut.osc`.",
-             f"- Solver: `.options {run.SOLVER}`. Second-order Gear (`method=gear` alone) and "
+             f"- Solver: {solver_text(results)}. Second-order Gear (`method=gear` alone) and "
              "trapezoidal both abort this deck with \"timestep too small\" at a ring, buffer or "
              "latch node, in the quiet ramp as well as while the clock runs, at every cshunt, "
              "gmin, rshunt, reltol, vntol and itl setting tried; first-order Gear with 10 fF of "
@@ -103,8 +113,8 @@ def markdown(results: dict, record_id: str, ngspice: str, pdk: str) -> str:
              "- Step scheme: the fast ramp runs one plain cap, 20 ns (`max`) and 10 ns (`half`). "
              "The slow ramp keeps a 200 ns cap while the rail is too low for the ring to run, and an "
              "isolated XSPICE `triangle` source (the reset-path scheme: it drives a 1 k resistor and "
-             f"touches neither the DUT nor its supply) sets a breakpoint every 20 ns (`max`) or 10 ns "
-             f"(`half`) from {run.TICK_FROM_S * 1e3:g} ms, where VDD = 0.96 V, to the end.",
+             f"touches neither the DUT nor its supply) sets a breakpoint every {run.SLOW_FINE_S * 1e9:g} ns "
+             f"from {run.TICK_FROM_S * 1e3:g} ms, where VDD = 0.96 V, to the end.",
              "",
              "## Results",
              "",
@@ -114,7 +124,7 @@ def markdown(results: dict, record_id: str, ngspice: str, pdk: str) -> str:
         r = results[u.uid]
         if r.get("pass"):
             lines.append(
-                f"| `{u.uid}` | 1 | {r['points']} | {r['wall_s']:.0f} | {_f(r['f_osc_hz'], 1e-3, fmt='{:.2f}')} | "
+                f"| `{u.uid}` | 1 | {int(r['points'])} | {r['wall_s']:.0f} | {_f(r['f_osc_hz'], 1e-3, fmt='{:.2f}')} | "
                 f"{_f(r['f_chop_hz'], 1e-3, fmt='{:.2f}')} | {_f(r['idd_a'], 1e6)} | {_f(r['ild_a'], 1e6)} | "
                 f"{_f(r['iclk_a'], 1e6)} | {r['periods']} | {_f(r['max_gap_s'], 1e9, fmt='{:.1f}')} | "
                 f"{_f(r['handover_max_s'], 1e9, fmt='{:.0f}')} |")
@@ -129,6 +139,15 @@ def markdown(results: dict, record_id: str, ngspice: str, pdk: str) -> str:
         if not r.get("pass"):
             lines.append(f"- **`{u.uid}` did not pass:** {'; '.join(r.get('problems', [])[:3])}"
                          + (f"; solver message `{r['solver_message']}`" if r.get("solver_message") else ""))
+    slow = results.get("slow100ms_max")
+    if slow and not slow.get("pass"):
+        lines += ["", "The slow ramp's abort is in its quiet part, before the ring runs (VDD = "
+                  f"{1.2 * slow['tlast'] / run.WAVES['slow100ms']:.2f} V). Three earlier attempts of this "
+                  "record's session aborted the same way at 29.0, 31.2 and 34.2 ms under the other "
+                  "Gear order and 1 us and 200 ns caps; `design/clock_gen-note.md` says what is "
+                  "known about it. The fast ramp crosses that voltage in one 20 ns step. **This is "
+                  "a failure of the third acceptance check of #97, not a result in either direction "
+                  "about the circuit at full rail.**"]
     lines.append("")
     # half-step comparison
     for wave in run.WAVES:
@@ -140,10 +159,10 @@ def markdown(results: dict, record_id: str, ngspice: str, pdk: str) -> str:
             di = (b["iclk_a"] - a["iclk_a"]) / a["iclk_a"] * 100
             lines += [f"### {wave}: maximum step against half", "",
                       "| step | f_osc (kHz) | I_gen (uA) | points | wall (s) |", "|---|---|---|---|---|",
-                      f"| 20 ns | {a['f_osc_hz'] * 1e-3:.2f} | {a['iclk_a'] * 1e6:.3f} | {a['points']} | {a['wall_s']:.0f} |"
+                      f"| 20 ns | {a['f_osc_hz'] * 1e-3:.2f} | {a['iclk_a'] * 1e6:.3f} | {int(a['points'])} | {a['wall_s']:.0f} |"
                       if wave == "fast10us" else
-                      f"| 20 ns tick (200 ns elsewhere) | {a['f_osc_hz'] * 1e-3:.2f} | {a['iclk_a'] * 1e6:.3f} | {a['points']} | {a['wall_s']:.0f} |",
-                      f"| 10 ns | {b['f_osc_hz'] * 1e-3:.2f} | {b['iclk_a'] * 1e6:.3f} | {b['points']} | {b['wall_s']:.0f} |"
+                      f"| {run.SLOW_FINE_S * 1e9:g} ns tick ({run.SLOW_TMAX * 1e9:g} ns elsewhere) | {a['f_osc_hz'] * 1e-3:.2f} | {a['iclk_a'] * 1e6:.3f} | {int(a['points'])} | {a['wall_s']:.0f} |",
+                      f"| 10 ns | {b['f_osc_hz'] * 1e-3:.2f} | {b['iclk_a'] * 1e6:.3f} | {int(b['points'])} | {b['wall_s']:.0f} |"
                       if wave == "fast10us" else
                       f"| 10 ns tick (200 ns elsewhere) | {b['f_osc_hz'] * 1e-3:.2f} | {b['iclk_a'] * 1e6:.3f} | {b['points']} | {b['wall_s']:.0f} |",
                       "",
@@ -163,12 +182,9 @@ def markdown(results: dict, record_id: str, ngspice: str, pdk: str) -> str:
                   f"{abs(i - run.CURRENT_BUDGET_A) * 1e9:.0f} nA. The load's gate charge is included, the "
                   "load inverters' own current is not. A comparison, not a spec verdict.", ""]
     lines += ["## Reproducing", "",
-              "```sh", "export PDK_ROOT=<open_pdks root>    # ihp-sg13g2 {pdk}",
+              "```sh", f"export PDK_ROOT=<open_pdks root>    # ihp-sg13g2 {pdk}",
               "python3 sim/clock-gen/run.py generate",
-              "python3 sim/clock-gen/run.py local sim/clock-gen/_build/record fast10us max",
-              "python3 sim/clock-gen/run.py local sim/clock-gen/_build/record fast10us half",
-              "python3 sim/clock-gen/run.py local sim/clock-gen/_build/record slow100ms max",
-              "python3 sim/clock-gen/run.py local sim/clock-gen/_build/record slow100ms half",
+              *[f"python3 sim/clock-gen/run.py local sim/clock-gen/_build/record {u.wave} {u.step}" for u in run.UNITS],
               "python3 sim/clock-gen/run.py record sim/clock-gen/_build/record " + record_id,
               "```", "",
               f"Single decks run locally with `ngspice -b` ({run.NGSPICE_MIN_MAJOR} or later; this record: "
@@ -190,13 +206,16 @@ def write_record(out: Path, record_id: str) -> None:
     target.mkdir()
     for uid, r in results.items():
         d = out / uid
-        (target / f"{uid}.verdict.json.gz").write_bytes(gzip.dumps(json.dumps(r, indent=1).encode(), mtime=0))
-        for name in ("stdout.txt", "stderr.txt"):
-            if (d / name).exists():
-                (target / f"{uid}.{name}.gz").write_bytes(gzip.dumps((d / name).read_bytes(), mtime=0))
         deck = d / f"{uid}.spice"
         if deck.exists():
-            (target / f"{uid}.spice.gz").write_bytes(gzip.dumps(deck.read_bytes(), mtime=0))
+            r["solver"] = run.solver_of(deck)
+        (target / f"{uid}.verdict.json.gz").write_bytes(gzip.compress(json.dumps(r, indent=1).encode(), mtime=0))
+        for name in ("stdout.txt", "stderr.txt"):
+            if (d / name).exists():
+                (target / f"{uid}.{name}.gz").write_bytes(gzip.compress((d / name).read_bytes(), mtime=0))
+        deck = d / f"{uid}.spice"
+        if deck.exists():
+            (target / f"{uid}.spice.gz").write_bytes(gzip.compress(deck.read_bytes(), mtime=0))
     (directory / f"{record_id}.md").write_text(
         markdown(results, record_id, run.ngspice_version(), _pdk_version()) + "\n")
 

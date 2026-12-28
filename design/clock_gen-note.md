@@ -95,6 +95,19 @@ and divider alone; this cut is **over it by about 0.1 uA** before the core
 load's own current. The first places to look are three stages with larger
 capacitors, and a weaker `chop` driver.
 
+## The 100 ms ramp does not complete
+
+The slow ramp aborts in its quiet part, before the ring runs: "timestep too
+small" at a ring node (`ro2`) at VDD = 0.37 to 0.41 V (29 to 34 ms), under
+first-order and second-order Gear, at 1 us and at 200 ns steps, with the
+same 10 fF `cshunt`. The fast ramp crosses that voltage in one 20 ns step
+and never sees it; the ring alone passes it at 200 ns steps (a 30 ms ramp
+probe, 80 000 points), so it is the divider's analog state at a low rail
+(its latches partly transparent, their nodes at pA balance points) that the
+solver cannot carry through a long stretch of coarse steps. At 20 ns the
+quiet part would be about 4 million points, which was not run. The record
+quotes the abort; #88 should start from it.
+
 ## Known limits
 
 - `tt`, 27 C, 1.20 V only; no mismatch, no other corner, no layout
