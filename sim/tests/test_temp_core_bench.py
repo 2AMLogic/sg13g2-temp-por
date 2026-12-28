@@ -3,6 +3,7 @@
 import contextlib
 import importlib.util
 import io
+import re
 import sys
 import tempfile
 import unittest
@@ -141,7 +142,7 @@ class BenchTests(unittest.TestCase):
         submitted, reads = [], []
         real = record.find_stdout
 
-        def submit(directory, pattern, backend, attempt, only):
+        def submit(directory, pattern, backend, attempt, only, campaign=None):
             submitted.append((directory.name, backend, attempt, set(only)))
             for uid in only:
                 _place(directory, by[uid], _stdout(end))
@@ -171,7 +172,7 @@ class BenchTests(unittest.TestCase):
                 out = Path(tmp.name)
                 served, reads, submitted = [first, second], [], []
 
-                def submit(directory, pattern, backend, attempt, only):
+                def submit(directory, pattern, backend, attempt, only, campaign=None):
                     submitted.append(set(only))
                     return 0
 
@@ -183,6 +184,109 @@ class BenchTests(unittest.TestCase):
                 self.assertEqual(code, 0)
                 self.assertEqual([d for d in reads if d == out], [out])
                 self.assertEqual(set().union(*submitted), {"changing"} if rerun else set())
+
+    def test_sweep_is_three_clocks_by_three_temperatures_on_one_point(self):
+        units = run.sweep_units()
+        self.assertEqual(len({u.uid for u in units}), 9)
+        self.assertEqual({u.chop_s for u in units},
+                         {2 * run.CHOP_S, run.CHOP_S, run.CHOP_S / 2})
+        self.assertEqual({u.temp for u in units}, set(run.TEMPS))
+        self.assertTrue(all((u.group, u.variant, u.wave, u.corner, u.vdd)
+                            == (run.SWEEP_GROUP, "full", "fast10us", "tt", 1.2)
+                            for u in units))
+        # the nominal-clock unit carries the campaign's id; the others name their clock
+        self.assertEqual({u.uid for u in units if u.chop_s == run.CHOP_S},
+                         {"full_fast10us_tt_m40_120", "full_fast10us_tt_27_120",
+                          "full_fast10us_tt_125_120"})
+        self.assertEqual({u.uid.rsplit("_", 1)[1] for u in units if u.chop_s != run.CHOP_S},
+                         {"100k", "400k"})
+
+    def test_sweep_decks_scale_clocks_and_windows_but_not_edges(self):
+        end = run.stop_time("fast10us", 1.2)
+        for chop_s in run.SWEEP_CHOPS:
+            u = run.unit(run.SWEEP_GROUP, "full", "fast10us", "tt", 27, 1.2, chop_s)
+            text = run.deck(u)
+            seq = 3 * chop_s
+            self.assertIn(f"PULSE(0 1 0 {run.EDGE_S:g} {run.EDGE_S:g} "
+                          f"{chop_s / 2 - run.EDGE_S:.9g} {chop_s:g})", text)
+            for k, phase in enumerate(("p2", "p3"), start=1):
+                self.assertIn(f"V{phase} {phase}_raw 0 PULSE(0 1 {k * chop_s:.9g} "
+                              f"{run.EDGE_S:g} {run.EDGE_S:g} {chop_s:g} {seq:g})", text)
+            cap = f"{chop_s / 10 * 1e9:.7g}n"
+            self.assertIn(f"tran {cap} {end:.9g} 0 {cap} uic", text)
+            # every window is a whole number of this clock's sequences
+            for cmd in run.measurements(u):
+                if cmd.startswith("meas tran "):
+                    lo, hi = (float(x) for x in
+                              re.search(r"from=(\S+) to=(\S+)", cmd).groups())
+                    self.assertAlmostEqual((hi - lo) / seq, round((hi - lo) / seq),
+                                           places=6, msg=cmd)
+        self.assertIn("tran 500n 0.00201 0 500n uic",
+                      run.deck(run.unit(run.SWEEP_GROUP, "full", "fast10us", "tt", 27, 1.2)))
+
+    def test_settling_time_scales_with_the_unit_clock(self):
+        v = {f"cyc{k}": 0.6 for k in range(run.SETTLE_CYCLES)}
+        v.update(ptat=0.6, cyc0=0.3, cyc1=0.5)
+        self.assertAlmostEqual(record.settle_us(v), 30.0)
+        self.assertAlmostEqual(record.settle_us(v, run.CHOP_S / 2), 15.0)
+
+    def test_solver_message_is_the_first_line_that_says_why(self):
+        self.assertEqual(record.solver_message("Note: x\n\ntran simulation(s) aborted\nError: y\n"),
+                         "tran simulation(s) aborted")
+        self.assertEqual(record.solver_message(
+            "doAnalyses: TRAN:  Timestep too small; time = 5e-06\ntran simulation(s) aborted\n"),
+            "doAnalyses: TRAN:  Timestep too small; time = 5e-06")
+        self.assertEqual(record.solver_message(""), "no solver message in stderr")
+
+    def test_baseline_comes_from_the_committed_nominal_record(self):
+        base = record.baseline_values()
+        self.assertEqual(sorted(base), [-40, 27, 125])
+        self.assertAlmostEqual(base[27]["ptat"], 0.6032, places=4)
+        self.assertAlmostEqual(base[-40]["ctat"], 0.8251, places=4)
+
+    def test_sweep_record_holds_the_nominal_trim_and_names_unfinished_units(self):
+        half, nominal, twice = run.SWEEP_CHOPS
+        scale = {half: 1.01, nominal: 1.0, twice: 0.99}   # half reads 1 % high
+
+        def stream(u, ptat, ctat, to=None):
+            to = to or run.stop_time(u.wave, u.vdd)
+            return (f"m_ptat  =  {ptat:.10e} from=  1.0e-03 to=  {to:.10e}\n"
+                    f"m_ctat  =  {ctat:.10e} from=  1.0e-03 to=  {to:.10e}\n").encode()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            for u in run.sweep_units():
+                if (u.chop_s, u.temp) == (half, -40):
+                    continue                                   # never ran
+                ptat = 0.6 * (u.temp + 273.15) / 300.15 * scale[u.chop_s]
+                ctat = (0.72 - 1.6e-3 * (u.temp - 27)) * scale[u.chop_s]
+                if (u.chop_s, u.temp) == (twice, 125):       # ran, did not finish
+                    _place(out, u, stream(u, 0.0, 0.0, run.stop_time(u.wave, u.vdd) / 2))
+                    stderr = out / u.group / "artifacts" / u.uid / "stderr.bin"
+                    stderr.parent.mkdir(parents=True, exist_ok=True)
+                    stderr.write_bytes(b"doAnalyses: TRAN:  Timestep too small; time = 5.7e-06\n"
+                                       b"tran simulation(s) aborted\n")
+                else:
+                    _place(out, u, stream(u, ptat, ctat))
+            values, _ = record.collect(out, run.sweep_units())
+            text = record.sweep_markdown(out, values, "test-sweep")
+
+        # one nominal-clock trim: the 27 C error is a measured number off nominal
+        self.assertIn("| 27 | 0.6060/0.6000/0.5940 | 3.00/0.00/-3.00 | 3.00/-3.00 "
+                      "| 0.7272/0.7200/0.7128 | 7.20/-7.20 |", text)
+        self.assertIn("| 125 | 0.8039/0.7959/n/a | 3.98/0.00/n/a | 3.98/n/a "
+                      "| 0.5688/0.5632/n/a | 5.63/n/a |", text)
+        # an unfinished unit is n/a in its row, named with its solver message
+        self.assertIn("| -40 | n/a/0.4661/0.4614 | n/a/0.00/-2.33 | n/a/-2.33 "
+                      "| n/a/0.8272/0.8189 | n/a/-8.27 |", text)
+        self.assertIn("**PARTIAL RECORD: 7 of 9 units have results.**", text)
+        self.assertIn("| `full_fast10us_tt_125_120_400k` | ran, did not finish "
+                      "| `doAnalyses: TRAN:  Timestep too small; time = 5.7e-06` |", text)
+        self.assertIn("| `full_fast10us_tt_m40_120_100k` | not run | - |", text)
+        self.assertIn("Gain trim: the nominal-clock (200 kHz) 27 C PTAT of this run, "
+                      "`0.6000 V`, held at every frequency", text)
+        self.assertIn("| 100 kHz | 10 | 30 | 1000 | 120 | 1200 |", text)
+        self.assertIn("| 400 kHz | 2.5 | 7.5 | 250 | 30 | 300 |", text)
 
 
 if __name__ == "__main__":
