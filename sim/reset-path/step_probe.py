@@ -5,6 +5,8 @@
     python3 sim/reset-path/step_probe.py summary OUT/ID
     python3 sim/reset-path/step_probe.py record OUT/ID [RECORD_ID] [--netlist NAME=FILE ...]
 
+`--wide` probes WIDE_POINTS instead (all three commands).
+
 At each point of POINTS one deck starts from the released state and runs
 the 1 µs dip with its recovery, the 3 µs fault at 0.60 V, and then four
 released-to-step holds of 100 µs, to 0.40, 0.45, 0.50 and 0.55 V, each
@@ -20,6 +22,7 @@ locates the lowest tested step that still supports valid low.
 from __future__ import annotations
 
 import argparse
+import functools
 import gzip
 import hashlib
 import io
@@ -47,6 +50,27 @@ POINTS = {
     "wcs_m40_120": "joint slow corner: the step never asserts",
     "ss_27_120": "the step takes 3.9 to 4.4 µs",
     "res_wcs_27_120": "the step takes 3.3 to 3.5 µs at typical MOS",
+}
+#: The --wide set, in place of POINTS: where a rail-referenced clamp on the
+#: filter node is most likely to fail, the 1.32 V dip (largest coupled step)
+#: and the 1.08 V step. The order is the recorded jobs' order.
+WIDE_POINTS = {
+    "bcs_m40_108": POINTS["bcs_m40_108"],
+    "tt_27_120": POINTS["tt_27_120"],
+    "wcs_m40_120": POINTS["wcs_m40_120"],
+    "wcs_m40_132": "the export's slowest step",
+    "wcs_m40_108": "joint slow corner at the lowest supply: least filter voltage above the 0.4 V rail",
+    "ss_m40_120": POINTS["ss_m40_120"],
+    "ss_m40_132": "slow MOS, cold, highest supply",
+    "fs_m40_120": POINTS["fs_m40_120"],
+    "fs_125_132": "the export's smallest dip margin",
+    "ff_125_132": "fast MOS, hot, highest supply",
+    "bcs_125_132": "fast, hot, highest supply",
+    "res_bcs_125_132": "short filter, hot, highest supply",
+    "res_bcs_m40_132": "short filter, cold, highest supply",
+    "tt_27_132": "typical at the highest supply",
+    "res_wcs_125_132": "long filter, hot, highest supply",
+    "sf_125_132": "slow NMOS, fast PMOS, hot",
 }
 STEPS = (0.40, 0.45, 0.50, 0.55)
 NODES = ("vsense", "oa", "na", "tail", "nb", "cmp_b", "cmp", "flt", "rst_i")
@@ -151,6 +175,7 @@ def overdrive_entry(vc: float, level: float, trip: float, m: dict[str, float]) -
     return m["fall"] + (vc - vod) / (vc - level) * (m["fall_end"] - m["fall"])
 
 
+@functools.lru_cache(maxsize=None)
 def sample_trip(name: str) -> float:
     """The falling trip the committed export's campaign measured for this
     point. A candidate netlist has none of its own and is timed with it too."""
@@ -378,7 +403,12 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--netlist", action="append", default=[], metavar="NAME=FILE",
                         help="a candidate subcircuit to probe beside the export, at every point")
     parser.add_argument("--note", help="what the record supersedes, printed in its head")
+    parser.add_argument("--wide", action="store_true",
+                        help="probe WIDE_POINTS instead of POINTS; pass it to submit, summary and record alike")
     a = parser.parse_args(argv)
+    if a.wide:
+        POINTS.clear()
+        POINTS.update(WIDE_POINTS)
     if a.command == "record":
         candidates = {}
         for item in a.netlist:
