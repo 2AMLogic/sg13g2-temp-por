@@ -74,6 +74,8 @@ SOLVERS = ("rshunt=1e12 cshunt=1e-15 itl4=100 method=gear",
            "rshunt=1e12 cshunt=1e-15 itl4=500 method=gear reltol=1e-4",
            "rshunt=1e11 cshunt=2e-15 itl4=100 method=gear")
 
+NGSPICE_INIT = ["set num_threads=1"]
+
 #: variant -> (clocks running?, core offset V, buffer offset V, M3 width factor)
 VARIANTS = {
     "full": (True, 0.0, 0.0, 1.0),
@@ -276,7 +278,8 @@ def write_campaign(out: Path, group: str, members: list[Unit], attempt: int = 0)
         entries.append({"id": u.uid, "deck": f"decks/{u.uid}.spice", "timeout_s": 2400})
     request = directory / "request.json"
     request.write_text(json.dumps(
-        {"models": {"pdk": "ihp-sg13g2"}, "decks": entries}, indent=1) + "\n")
+        {"models": {"pdk": "ihp-sg13g2"}, "decks": entries,
+         "options": {"ngspice_init": NGSPICE_INIT}}, indent=1) + "\n")
     return request
 
 

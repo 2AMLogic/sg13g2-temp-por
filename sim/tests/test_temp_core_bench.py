@@ -1,6 +1,7 @@
 """The committed temp-core benches stay in step with the netlist and generator."""
 
 import contextlib
+import gzip
 import importlib.util
 import io
 import json
@@ -225,6 +226,17 @@ class BenchTests(unittest.TestCase):
         self.assertIn("tran 500n 0.00201 0 500n uic",
                       run.deck(run.unit(run.SWEEP_GROUP, "full", "fast10us", "tt", 27, 1.2)))
 
+    def test_campaign_request_pins_one_simulator_thread_without_changing_decks(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            request = run.write_campaign(Path(tmp), run.SWEEP_GROUP, run.sweep_units())
+            payload = json.loads(request.read_text())
+            self.assertEqual(payload["options"], {"ngspice_init": ["set num_threads=1"]})
+            self.assertEqual({e["id"] for e in payload["decks"]}, {u.uid for u in run.sweep_units()})
+            for entry in payload["decks"]:
+                text = (request.parent / entry["deck"]).read_text()
+                self.assertNotIn("num_threads", text, entry["id"])
+                self.assertEqual(text.splitlines()[0], f"* ptat_ctat_core {entry['id']}")
+
     def test_settling_time_scales_with_the_unit_clock(self):
         v = {f"cyc{k}": 0.6 for k in range(run.SETTLE_CYCLES)}
         v.update(ptat=0.6, cyc0=0.3, cyc1=0.5)
@@ -244,6 +256,22 @@ class BenchTests(unittest.TestCase):
         self.assertEqual(sorted(base), [-40, 27, 125])
         self.assertAlmostEqual(base[27]["ptat"], 0.6032, places=4)
         self.assertAlmostEqual(base[-40]["ctat"], 0.8251, places=4)
+
+    def test_committed_sweep_record_finishes_every_unit_it_lists(self):
+        bundle = record.HERE / "records" / "2026-12-28-tt-chop-sweep-pinned"
+        streams = json.loads(gzip.decompress((bundle / "stdout.json.gz").read_bytes()))
+        md = bundle.with_suffix(".md").read_text()
+        self.assertIn("Every unit finished.", md)
+        self.assertNotIn("PARTIAL RECORD", md)
+        self.assertIn("27 C PTAT, `0.6032 V` from this run, held at every frequency", md)
+        sha = re.search(r"sha256 `([0-9a-f]{64})`", md).group(1)
+        self.assertIn(f"sha256 `{sha}`",
+                      (record.BASELINE.parent / f"{record.BASELINE.name}.md").read_text())
+        for u in run.sweep_units():
+            self.assertTrue(record.completed(streams[u.uid], u), u.uid)
+        for t in run.TEMPS:
+            row = next(ln for ln in md.splitlines() if ln.startswith(f"| {t} |"))
+            self.assertNotIn("n/a", row)
 
     def test_sweep_record_holds_the_nominal_trim_and_names_unfinished_units(self):
         half, nominal, twice = run.SWEEP_CHOPS
