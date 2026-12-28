@@ -7,7 +7,7 @@ feasibility only** (27 C, 1.20 V): the results are in `sim/clock-gen/records/`,
 nothing here is optimised or laid out, no spec row is claimed, and mismatch
 was not sampled. The ring alone runs at 397.9 kHz; in the bench deck, whose
 solver adds 10 fF to every node, it runs at 381 kHz (20 ns step) and 379 kHz
-(10 ns step). Schematic: `clock_gen.sch`; netlist: `clock_gen.sp`
+(10 ns step). Schematic: `clock_gen.sch`; netlist: `clock_gen.spice`
 (regenerate, or add `--check` to test for drift, from `design/`):
 
 ```
@@ -77,7 +77,7 @@ not a stuck-state proof (that is #88's).
   opaque, and ngspice-47's second-order Gear and trapezoidal both abort on
   them with "timestep too small" at a ring, buffer or latch node, in the
   quiet ramp as well as while the clock runs, at every other setting tried
-  (`sim/clock-gen/record.py` lists them). The `cshunt` stands in for those
+  (see the original feasibility record). The `cshunt` stands in for those
   nodes' junction and overlap capacitance and costs about 5 % of frequency
   (the ring alone runs at 397.9 kHz without it). The bench states the solver
   and the step scheme before the run.
@@ -97,16 +97,11 @@ capacitors, and a weaker `chop` driver.
 
 ## The 100 ms ramp does not complete
 
-The slow ramp aborts in its quiet part, before the ring runs: "timestep too
-small" at a ring node (`ro2`) at VDD = 0.37 to 0.41 V (29 to 34 ms), under
-first-order and second-order Gear, at 1 us and at 200 ns steps, with the
-same 10 fF `cshunt`. The fast ramp crosses that voltage in one 20 ns step
-and never sees it; the ring alone passes it at 200 ns steps (a 30 ms ramp
-probe, 80 000 points), so it is the divider's analog state at a low rail
-(its latches partly transparent, their nodes at pA balance points) that the
-solver cannot carry through a long stretch of coarse steps. At 20 ns the
-quiet part would be about 4 million points, which was not run. The record
-quotes the abort; #88 should start from it.
+The [original feasibility record](../sim/clock-gen/records/2026-12-28-tt-feasibility.md)
+reports a low-rail solver abort before the full-rail counting window. The
+loaded rerun with a 200 ns cap also showed switching below 0.43 V before
+aborting. The full-rail thresholds used to grade the clock cannot identify
+those low-voltage transitions.
 
 ## Known limits
 
@@ -116,8 +111,6 @@ quotes the abort; #88 should start from it.
   0.1 V/s at 27 C (pA leakage), which the 2.5 us half periods do not see,
   but 125 C is not shown. A keeper is regenerative and was left out on
   purpose; #88 measures the dead time and overlap this cut hands over.
-- The ramp's low part is simulated at a 200 ns step (the ring does not run
-  below about 0.9 V); the fine step starts at 0.96 V.
 - `chop` changes at `osc` falling edges and the phases at `chop` rising
   edges, a few ns after the crossing; the core's ideal clocks change all four
   at one instant.

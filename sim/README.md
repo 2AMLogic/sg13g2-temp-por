@@ -116,10 +116,12 @@ sample interval.
 tools/ carries repo-level checks that CI runs on every push and pull request — `python3 sim/tools/repo_hygiene.py` keeps tracked files free of unfilled scaffold FILL placeholders, the flow's JSON parseable, and the README status fence on the five-rung ladder — and tests/ carries their unit tests: `python3 -m unittest discover -s sim/tests -t sim/tests`. Both are standard library only.
 
 The clock-gen bench saves the whole transient as an ngspice binary raw file
-(`set filetype=binary`, `write`) and counts from the last millisecond in
-Python: ngspice-47's `wrdata` cannot write a slice of a vector, and a
-`meas WHEN` crossing is the first sample past the threshold. Its slow-ramp
-deck keeps a 200 ns step while the rail is too low for the ring to run and
-uses the reset-path triangle trick to force 20 ns steps from 80 ms on.
-`python3 sim/clock-gen/run.py check OUT` recounts a finished run from its
-raw file.
+and grades the last millisecond in Python. It bounds the sample spacing and
+interpolates state transitions at the two hysteresis thresholds. The slow-ramp
+deck sets a 200 ns global cap and uses an isolated XSPICE triangle source to
+schedule steps of at most 50 ns from 80 ms onward.
+
+Each invocation of `python3 sim/clock-gen/run.py local OUT WAVE STEP` keeps
+the deck, raw waveform, logs and grade in a new attempt directory.
+`python3 sim/clock-gen/run.py check OUT` regrades the latest attempt for
+each unit and exits with a failure status if any attempt fails.

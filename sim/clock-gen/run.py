@@ -18,13 +18,15 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 import re
 import subprocess
 import sys
+import tempfile
 import time
 from array import array
-from bisect import bisect_left
+from bisect import bisect_left, bisect_right
 from pathlib import Path
 from typing import NamedTuple
 
@@ -44,11 +46,8 @@ CORNER = "tt"
 WAVES = {"fast10us": 10e-6, "slow100ms": 100e-3}
 SETTLE_S = 100e-6     # between the ramp end and the window
 HOLD_S = 1e-3         # the counting window, at full rail
-#: STEP -> maximum time step where the clock runs. The slow ramp keeps a
-#: 200 ns cap while the rail is too low for the ring to run, and an isolated
-#: XSPICE triangle source (`tick_lines`, the reset-path scheme) forces the
-#: fine cap from TICK_FROM_S, where VDD = 0.96 V, to the end. The slow ramp
-#: has one step only: its half-step check is the fast ramp's.
+# The fast ramp uses each cap throughout. The slow ramp has a global cap
+# and an isolated XSPICE triangle source to enforce the finer window cap.
 STEPS = {"max": 20e-9, "half": 10e-9}
 UNIT_SPECS = (("fast10us", "max"), ("fast10us", "half"), ("slow100ms", "max"))
 SLOW_TMAX = 200e-9
@@ -73,6 +72,7 @@ FAMILY_LIBS = {"mos_lv": "cornerMOSlv.lib", "mos_hv": "cornerMOShv.lib",
 OSDI = ("psp103", "psp103_nqs", "r3_cmc")
 SIGNALS = ("v(xdut.osc)", "v(chop)", "v(p1)", "v(p2)", "v(p3)", "v(vdd)")
 NGSPICE_MIN_MAJOR = 46
+TIME_EPS_S = 1e-15   # allow rounding at window endpoints and in timestep differences
 
 
 class Unit(NamedTuple):
@@ -99,6 +99,10 @@ class Unit(NamedTuple):
     @property
     def tmax(self) -> float:
         return STEPS[self.step]
+
+    @property
+    def window_step(self) -> float:
+        return SLOW_FINE_S if self.wave == "slow100ms" else self.tmax
 
 
 UNITS = tuple(Unit(w, s) for w, s in UNIT_SPECS)
@@ -142,7 +146,7 @@ def dut_netlist(text: str) -> list[str]:
 
 
 def tick_lines(u: Unit) -> list[str]:
-    """Force fine steps only where the clock runs (slow ramp only).
+    """Schedule the finer steps on the final segment of the slow ramp.
 
     The triangle model sets breakpoints at its corners; while `win` is high
     they come every `tmax`, so no step can be longer. The source drives an
@@ -182,7 +186,7 @@ def control(u: Unit) -> list[str]:
             "let tlast = time[n - 1]", "print tlast",
             f"meas tran m_idd AVG i(vdd) from={lo:.9g} to={hi:.9g}",
             f"meas tran m_ild AVG i(vld) from={lo:.9g} to={hi:.9g}",
-            "write raw_file " + " ".join(SIGNALS) + " i(vdd) i(vld)"]
+            "write raw_file " + " ".join(SIGNALS) + " i(vdd) i(vld)", "quit"]
 
 
 def deck(u: Unit, raw_file: str = "run.raw", text: str | None = None, solver: str | None = None) -> str:
@@ -224,7 +228,7 @@ def read_raw(path: Path) -> tuple[list[str], array, int]:
         raise ValueError(f"{path}: raw header lacks {exc.args[0]}") from None
     names = [ln.split()[1] for ln in head.decode().split("Variables:\n", 1)[1].splitlines()
              if ln.strip()][:nvar]
-    if len(names) != nvar or len(blob) != 8 * nvar * npt:
+    if not names or names[0] != "time" or len(names) != nvar or len(blob) != 8 * nvar * npt:
         raise ValueError(f"{path}: raw header does not match the data")
     values = array("d")
     values.frombytes(blob)
@@ -257,170 +261,184 @@ def printed(stdout: str, name: str) -> float | None:
 
 def solver_message(stderr: str) -> str:
     """The first stderr line that says why a transient did not finish."""
-    for ln in stderr.splitlines():
-        if "aborted" in ln or "timestep too small" in ln.lower() or "error" in ln.lower():
-            return ln.strip()
-    return "no solver message in stderr"
+    messages = [ln.strip() for ln in stderr.splitlines() if ln.strip()]
+    for ln in messages:
+        if any(word in ln.lower() for word in ("timestep too small", "abort", "error", "fatal")):
+            return ln
+    return messages[0] if messages else "no solver message in stderr"
 
 
 # ---------------------------------------------------------------------------
 # The counting check
 # ---------------------------------------------------------------------------
 
-def crossings(t, y, level: float, direction: str) -> list[float]:
-    """Interpolated times `y` crosses `level` ("rise": from below)."""
-    out = []
+def transitions(t, y) -> tuple[int | None, list[float], list[float]]:
+    """Schmitt state at the first sample and the times of later state changes."""
+    initial = 0 if y[0] <= V_LO else 1 if y[0] >= V_HI else None
+    state = initial
+    rises, falls = [], []
     for i in range(1, len(t)):
         a, b = y[i - 1], y[i]
-        if direction == "rise" and a < level <= b:
-            out.append(t[i - 1] + (level - a) * (t[i] - t[i - 1]) / (b - a))
-        elif direction == "fall" and a > level >= b:
-            out.append(t[i - 1] + (level - a) * (t[i] - t[i - 1]) / (b - a))
-    return out
+        if state != 1 and b >= V_HI:
+            if state == 0:
+                rises.append(t[i - 1] + (V_HI - a) * (t[i] - t[i - 1]) / (b - a))
+            state = 1
+        elif state != 0 and b <= V_LO:
+            if state == 1:
+                falls.append(t[i - 1] + (V_LO - a) * (t[i] - t[i - 1]) / (b - a))
+            state = 0
+    return initial, rises, falls
 
 
-def _index_at(t, when: float) -> int:
-    k = bisect_left(t, when)
-    return min(max(k, 0), len(t) - 1)
+def state_at(signal, when: float) -> int | None:
+    initial, rises, falls = signal
+    r, f = bisect_right(rises, when), bisect_right(falls, when)
+    if r and (not f or rises[r - 1] > falls[f - 1]):
+        return 1
+    return 0 if f else initial
 
 
-def count(t, y: dict[str, array], window: tuple[float, float]) -> dict:
-    """Count oscillator cycles against chop periods and the phase sequence.
-
-    A signal is high after rising through V_HI and low after falling through
-    V_LO. A chop period is one chop rising crossing to the next. Over every
-    period inside `window` the check requires: exactly OSC_RISES_PER_CHOP
-    oscillator rising crossings, one in each chop half; exactly
-    PHASE_EDGES_PER_CHOP phase crossings within GUARD_S before the chop rise
-    or HANDOVER_S after it (a phase crossing near no chop rise is a fault);
-    exactly one phase high at the middle of the high half; and the high phase
-    advancing p1 -> p2 -> p3 -> p1. The waveform must span the window on the
-    rail.
-    """
-    problems: list[str] = []
-    osc, chop = y["osc"], y["chop"]
-    phases = [(k, y[k]) for k in ("p1", "p2", "p3")]
+def count(t, y: dict[str, array], window: tuple[float, float], max_step_s: float) -> dict:
+    """Grade each full chop period on a continuously sampled full-rail window."""
     lo, hi = window
     span = hi - lo
+    problems = []
+    verdict = {
+        "window_s": [lo, hi], "span_s": span, "points_in_window": 0,
+        "max_gap_s": None, "chop_rises": 0, "periods": 0, "covered_s": 0.0,
+        "osc_rises_in_window": 0, "chop_period_s": None, "f_osc_hz": None,
+        "f_chop_hz": None, "phase_sequence": [], "handover_max_s": None,
+        "vdd_off_window_v": None,
+    }
+
+    def finish():
+        return {**verdict, "pass": not problems, "problems": problems[:20],
+                "n_problems": len(problems)}
+
     if len(t) < 2:
-        return {"pass": False, "problems": ["fewer than two samples in the waveform"],
-                "n_problems": 1, "window_s": [lo, hi], "span_s": span, "points_in_window": len(t),
-                "max_gap_s": None, "chop_rises": 0, "periods": 0, "covered_s": 0.0,
-                "osc_rises_in_window": 0, "chop_period_s": None, "f_osc_hz": None,
-                "f_chop_hz": None, "phase_sequence": [], "handover_max_s": None,
-                "vdd_off_window_v": None}
-    if t[0] > lo + 1e-6 or t[-1] < hi - 1e-9:
+        problems.append("fewer than two samples in the waveform")
+        return finish()
+    if not all(math.isfinite(x) for x in t) or any(t[i] <= t[i - 1] for i in range(1, len(t))):
+        problems.append("waveform times must be finite and strictly increasing")
+        return finish()
+    if t[0] > lo + TIME_EPS_S or t[-1] < hi - TIME_EPS_S:
         problems.append(f"waveform spans {t[0]:.6g} to {t[-1]:.6g} s, "
                         f"not the window {lo:.6g} to {hi:.6g} s")
-    rail = y["vdd"]
-    off = max(abs(v - VDD) for v in rail) if len(rail) else VDD
+        return finish()
+    # Include the samples bracketing both endpoints when measuring gaps.
+    start = max(0, bisect_right(t, lo) - 1)
+    end = min(len(t) - 1, bisect_left(t, hi))
+    max_gap = max((t[i] - t[i - 1] for i in range(start + 1, end + 1)), default=0.0)
+    verdict.update(max_gap_s=max_gap, points_in_window=bisect_right(t, hi) - bisect_left(t, lo))
+    if max_gap > max_step_s + TIME_EPS_S:
+        problems.append(f"window sample gap {max_gap * 1e9:.3f} ns exceeds "
+                        f"the {max_step_s * 1e9:g} ns bound")
+        return finish()
+    if any(len(sig) != len(t) or not all(math.isfinite(x) for x in sig) for sig in y.values()):
+        problems.append("waveform signals must have a finite value at each sample")
+        return finish()
+    off = max(abs(v - VDD) for v in y["vdd"][start:end + 1])
+    verdict["vdd_off_window_v"] = off
     if off > RAIL_V:
         problems.append(f"VDD is {off * 1e3:.1f} mV off {VDD:g} V in the window")
 
-    rise = [x for x in crossings(t, chop, V_HI, "rise") if lo <= x < hi]
-    fall = crossings(t, chop, V_LO, "fall")
-    osc_rise = crossings(t, osc, V_HI, "rise")
-    edges: list[tuple[float, str]] = []
-    for name, sig in phases:
-        edges += [(x, name) for x in crossings(t, sig, V_HI, "rise")]
-        edges += [(x, name) for x in crossings(t, sig, V_LO, "fall")]
-    edges.sort()
-    if len(rise) < 2:
-        problems.append(f"{len(rise)} chop rising crossing(s) in the window")
+    _, osc_rises, _ = transitions(t, y["osc"])
+    _, chop_rises, chop_falls = transitions(t, y["chop"])
+    first, last = bisect_left(chop_rises, lo), bisect_left(chop_rises, hi)
+    phase_names = ("p1", "p2", "p3")
+    phases = [transitions(t, y[name]) for name in phase_names]
+    edges_by_rise = [[] for _ in chop_rises]
+    if last - first < 2:
+        problems.append(f"{last - first} chop rising crossing(s) in the window")
+    for name, (_, rises, falls) in zip(phase_names, phases):
+        for edge in rises + falls:
+            left = bisect_left(chop_rises, edge - HANDOVER_S)
+            right = bisect_right(chop_rises, edge + GUARD_S)
+            if right - left == 1:
+                edges_by_rise[left].append(edge)
+            elif lo <= edge < hi and last - first >= 2:
+                problems.append(f"phase edge {name} at {edge * 1e6:.4f} us "
+                                "is beside no chop rise or is beside more than one")
 
-    def owner(e: float) -> int | None:
-        """The index of the one chop rise a phase edge at `e` belongs to."""
-        hits = [i for i, a in enumerate(rise) if a - GUARD_S <= e <= a + HANDOVER_S]
-        return hits[0] if len(hits) == 1 else None
-
-    seq: list[int] = []
-    handovers: list[float] = []
-    periods: list[float] = []
-    for e, name in edges:
-        if lo <= e < hi and owner(e) is None and len(rise) >= 2:
-            problems.append(f"phase edge {name} at {e * 1e6:.4f} us is beside no chop rise")
-    for i in range(len(rise) - 1):
-        a, b = rise[i], rise[i + 1]
-        if b > hi:
-            break                         # the period leaves the window
-        inner = [x for x in fall if a < x < b]
+    osc_in_window = osc_rises[bisect_left(osc_rises, lo):bisect_left(osc_rises, hi)]
+    seq, handovers, periods = [], [], []
+    for i in range(first, last - 1):
+        a, b = chop_rises[i:i + 2]
+        falls = chop_falls[bisect_right(chop_falls, a):bisect_left(chop_falls, b)]
+        before, after = bisect_left(osc_rises, a), bisect_left(osc_rises, b)
         us = f"chop period {a * 1e6:.4f}-{b * 1e6:.4f} us"
-        n = sum(a <= x < b for x in osc_rise)
+        n = after - before
         if n != OSC_RISES_PER_CHOP:
             problems.append(f"{us} has {n} oscillator rises")
-        if len(inner) != 1:
-            problems.append(f"{us} has {len(inner)} falling crossing(s)")
-            inner = []
-        elif n == OSC_RISES_PER_CHOP and (sum(a <= x < inner[0] for x in osc_rise) != 1
-                                          or sum(inner[0] <= x < b for x in osc_rise) != 1):
-            problems.append(f"the halves of the {us} do not each span one oscillator cycle")
-        e = [x for x in edges if owner(x[0]) == i]
-        if len(e) != PHASE_EDGES_PER_CHOP:
-            problems.append(f"{us} has {len(e)} phase edges "
-                            f"{[(round(x[0] * 1e6, 4), x[1]) for x in e]}")
-        if inner:
-            k = _index_at(t, (a + inner[0]) / 2)
-            state = tuple(int(sig[k] > V_HI) for _, sig in phases)
+        if len(falls) != 1:
+            problems.append(f"{us} has {len(falls)} falling crossing(s)")
+        else:
+            if n == OSC_RISES_PER_CHOP and bisect_left(osc_rises, falls[0]) - before != 1:
+                problems.append(f"the halves of the {us} do not each span one oscillator cycle")
+            midpoint = (a + falls[0]) / 2
+            state = tuple(state_at(phase, midpoint) for phase in phases)
             if state not in PHASE_ORDER:
-                problems.append(f"phases p1,p2,p3 = {state} at {(a + inner[0]) / 2 * 1e6:.4f} us")
+                problems.append(f"phases p1,p2,p3 = {state} at {midpoint * 1e6:.4f} us")
             else:
                 seq.append(PHASE_ORDER[state])
+        edges = edges_by_rise[i]
+        if len(edges) != PHASE_EDGES_PER_CHOP:
+            problems.append(f"{us} has {len(edges)} phase edges")
+        if edges:
+            handovers.append(max(edges) - a)
         periods.append(b - a)
-        handovers.append(max(x[0] for x in e) - a if e else float("nan"))
     for i in range(1, len(seq)):
         if seq[i] != (seq[i - 1] + 1) % 3:
             problems.append(f"phase order {seq[i - 1]} -> {seq[i]} at sequence index {i}")
     covered = sum(periods)
-    if not periods or covered < span - 2 * max(periods):
+    if periods and (chop_rises[first] - lo > periods[0] + max_step_s
+                    or hi - chop_rises[last - 1] > periods[-1] + max_step_s):
         problems.append(f"only {covered:.6g} s of the {span:.6g} s window holds full chop periods")
-    gaps = [b - a for a, b in zip(t, t[1:]) if lo <= a < hi]
-    freq = {}
-    for name, xs in (("osc", osc_rise), ("chop", rise)):
-        xs = [x for x in xs if lo <= x < hi]
-        freq[name] = (len(xs) - 1) / (xs[-1] - xs[0]) if len(xs) > 2 else None
-    return {
-        "pass": not problems, "problems": problems[:20], "n_problems": len(problems),
-        "window_s": [lo, hi], "span_s": span, "points_in_window": sum(lo <= x <= hi for x in t),
-        "max_gap_s": max(gaps) if gaps else None,
-        "chop_rises": len(rise), "periods": len(periods), "covered_s": covered,
-        "osc_rises_in_window": sum(lo <= x < hi for x in osc_rise),
-        "chop_period_s": sum(periods) / len(periods) if periods else None,
-        "f_osc_hz": freq["osc"], "f_chop_hz": freq["chop"],
-        "phase_sequence": seq[:6], "handover_max_s": max(handovers) if handovers else None,
-        "vdd_off_window_v": off,
-    }
+
+    def frequency(edges):
+        return (len(edges) - 1) / (edges[-1] - edges[0]) if len(edges) >= 2 else None
+
+    verdict.update(chop_rises=last - first, periods=len(periods), covered_s=covered,
+                   osc_rises_in_window=len(osc_in_window),
+                   chop_period_s=covered / len(periods) if periods else None,
+                   f_osc_hz=frequency(osc_in_window), f_chop_hz=frequency(chop_rises[first:last]),
+                   phase_sequence=seq, handover_max_s=max(handovers, default=None))
+    return finish()
 
 
 def check_result(result: dict, raw_path: Path) -> dict:
-    """Judge one finished run from its raw file and its printed numbers."""
+    """Grade one attempt; a completed simulator process is only a prerequisite."""
     u = Unit(result["wave"], result["step"])
     problems = list(result.get("problems", []))
-    names, values, nvar = read_raw(raw_path)
-    t, _ = column(names, values, nvar, "time", u.window[0] - 1e-9)
-    y = {}
-    for key, name in zip(("osc", "chop", "p1", "p2", "p3", "vdd"), SIGNALS):
-        y[key] = column(names, values, nvar, name, u.window[0] - 1e-9)[1]
-    if len(t) >= 2:
-        verdict = count(t, y, u.window)
+    verdict = {}
+    n_problems = len(problems)
+    if not result.get("completed") or result.get("exit", 0) != 0:
+        if not problems:
+            problems.append("simulation did not complete")
+            n_problems += 1
     else:
-        verdict = {"pass": False, "n_problems": 1, "periods": 0}
-    for p in verdict.get("problems", []):
-        problems.append(p)
-    idd, ild = result.get("m_idd"), result.get("m_ild")
-    if idd is None or ild is None:
-        problems.append("no supply-current measurement in the window")
-        idd = ild = None
-    verdict.update({
-        "uid": u.uid, "pass": not problems and result.get("completed", False),
-        "problems": problems[:20], "n_problems": len(problems),
-        # ngspice: i(Vdd) is negative into the circuit; i(Vld) is positive
-        # from ldd back to vdd, so the load's current is +i(vld).
-        "idd_a": None if idd is None else -idd, "ild_a": None if ild is None else ild,
-        "iclk_a": None if idd is None else -idd - ild,
-        "points": result.get("points"), "wall_s": result.get("wall_s"),
-        "tlast_s": result.get("tlast"), "stop_s": u.stop,
-    })
-    return verdict
+        try:
+            names, values, nvar = read_raw(raw_path)
+            t = values[0::nvar]
+            y = {key: values[names.index(name)::nvar]
+                 for key, name in zip(("osc", "chop", "p1", "p2", "p3", "vdd"), SIGNALS)}
+            verdict = count(t, y, u.window, result.get("window_step_s", u.window_step))
+        except (OSError, ValueError, IndexError) as exc:
+            problems.append(f"unreadable waveform: {exc}")
+            n_problems += 1
+        else:
+            problems.extend(verdict["problems"])
+            n_problems += verdict["n_problems"]
+        idd, ild = result.get("m_idd"), result.get("m_ild")
+        if idd is None or ild is None or not all(math.isfinite(x) for x in (idd, ild)):
+            problems.append("no supply-current measurement in the window")
+            n_problems += 1
+        else:
+            # ngspice reports i(Vdd) negative into the circuit, i(Vld) positive.
+            verdict.update(idd_a=-idd, ild_a=ild, iclk_a=-idd - ild)
+    return {**verdict, "uid": u.uid, "pass": not n_problems, "problems": problems[:20],
+            "n_problems": n_problems, "points": result.get("points"), "wall_s": result.get("wall_s"),
+            "tlast_s": result.get("tlast"), "stop_s": u.stop}
 
 
 # ---------------------------------------------------------------------------
@@ -444,56 +462,108 @@ def ngspice_version() -> str:
     return m[1] if m else out.strip().splitlines()[0] if out.strip() else "unknown"
 
 
+def pdk_version() -> str:
+    root = os.environ.get("PDK_ROOT")
+    if root:
+        marker = Path(root) / "ihp-sg13g2" / ".fetched-version"
+        if marker.is_file():
+            return marker.read_text().strip()
+    return "unknown"
+
+
+def write_json(path: Path, data: dict) -> None:
+    # Publish only complete JSON documents to concurrent readers.
+    with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as stream:
+        json.dump(data, stream, indent=1)
+        stream.write("\n")
+    Path(stream.name).replace(path)
+
+
+def attempt_dirs(out: Path) -> dict[str, Path]:
+    """Resolve each latest attempt once; support pre-existing flat output trees."""
+    found = {}
+    for u in UNITS:
+        unit_dir = out / u.uid
+        latest = unit_dir / "latest"
+        if latest.is_symlink():
+            found[u.uid] = latest.resolve(strict=True)
+        elif (unit_dir / "result.json").is_file():
+            found[u.uid] = unit_dir
+    return found
+
+
 def run_local(out: Path, u: Unit) -> dict:
-    """Write the deck, run it here, and keep what the run printed."""
-    directory = out / u.uid
-    directory.mkdir(parents=True, exist_ok=True)
+    """Save the deck, logs, raw and grade together in a new attempt directory."""
+    unit_dir = out / u.uid
+    unit_dir.mkdir(parents=True, exist_ok=True)
+    directory = Path(tempfile.mkdtemp(prefix="attempt-", dir=unit_dir))
+    # Publish at launch so a retry in progress cannot expose its predecessor's pass.
+    link = unit_dir / (directory.name + ".link")
+    link.symlink_to(directory.name, target_is_directory=True)
+    link.replace(unit_dir / "latest")
+
     deck_path = directory / f"{u.uid}.spice"
     raw_path = directory / f"{u.uid}.raw"
     deck_path.write_text(deck(u, raw_path.name))
-    t0 = time.time()
-    with open(directory / "stdout.txt", "w") as so, open(directory / "stderr.txt", "w") as se:
-        code = subprocess.call(["ngspice", "-b", deck_path.name], cwd=directory, stdout=so, stderr=se)
-    wall = time.time() - t0
+    t0 = time.monotonic()
+    with (directory / "stdout.txt").open("w") as so, (directory / "stderr.txt").open("w") as se:
+        try:
+            code = subprocess.call(["ngspice", "-b", deck_path.name], cwd=directory, stdout=so, stderr=se)
+        except OSError as exc:
+            se.write(f"Could not start ngspice: {exc}\n")
+            code = 127
+    wall = time.monotonic() - t0
     stdout = (directory / "stdout.txt").read_text(errors="replace")
     stderr = (directory / "stderr.txt").read_text(errors="replace")
+    tlast = printed(stdout, "tlast")
+    problems = []
+    if tlast is None or not math.isfinite(tlast) or tlast < u.stop - 1e-9:
+        problems.append(f"did not reach the stop time {u.stop:.6g} s: last point {tlast}")
+    if code:
+        problems.append(f"ngspice exited with status {code}")
+    if "aborted" in stderr.lower():
+        problems.append("ngspice reported an aborted analysis")
+    if not raw_path.is_file():
+        problems.append("no raw file")
     result = {
         "uid": u.uid, "wave": u.wave, "step": u.step, "deck": str(deck_path),
         "deck_sha256": hashlib.sha256(deck_path.read_bytes()).hexdigest(),
         "netlist_sha256": hashlib.sha256(NETLIST.read_bytes()).hexdigest(),
         "core_netlist_sha256": hashlib.sha256(CORE_NETLIST.read_bytes()).hexdigest(),
-        "solver": solver_of(deck_path), "tmax_s": u.tmax, "slow_tmax_s": SLOW_TMAX if u.wave == "slow100ms" else None,
-        "tick_from_s": TICK_FROM_S if u.wave == "slow100ms" else None,
+        "solver": solver_of(deck_path), "tmax_s": SLOW_TMAX if u.wave == "slow100ms" else u.tmax,
+        "window_step_s": u.window_step, "tick_from_s": TICK_FROM_S if u.wave == "slow100ms" else None,
+        "ngspice_version": ngspice_version(), "pdk_version": pdk_version(),
         "stop_s": u.stop, "window_s": list(u.window), "ramp_s": u.ramp,
-        "exit": code, "wall_s": wall, "points": printed(stdout, "n"), "tlast": printed(stdout, "tlast"),
-        **parse_measurements(stdout), "solver_message": solver_message(stderr) if "aborted" in stderr else None,
-        "completed": False, "problems": [],
+        "exit": code, "wall_s": wall, "points": printed(stdout, "n"), "tlast": tlast,
+        **parse_measurements(stdout), "solver_message": solver_message(stderr) if problems else None,
+        "completed": not problems, "problems": problems,
     }
-    if result["tlast"] is None or result["tlast"] < u.stop - 1e-9:
-        result["problems"].append(f"did not reach the stop time {u.stop:.6g} s: last point {result['tlast']}")
-    elif not raw_path.exists():
-        result["problems"].append("no raw file")
-    else:
-        result["completed"] = True
-    (directory / "result.json").write_text(json.dumps(result, indent=1) + "\n")
-    if result["completed"]:
-        verdict = check_result(result, raw_path)
-        (directory / "verdict.json").write_text(json.dumps(verdict, indent=1) + "\n")
-    return result
+    verdict = check_result(result, raw_path)
+    write_json(directory / "verdict.json", verdict)
+    write_json(directory / "result.json", result)
+    return {**result, **verdict}
+
+
+def completed_attempts(out: Path) -> dict[str, tuple[Path, dict]]:
+    """Return one consistent artifact directory and grade per finished attempt."""
+    found = {}
+    for uid, directory in attempt_dirs(out).items():
+        result_file = directory / "result.json"
+        if not result_file.is_file():
+            continue
+        r = json.loads(result_file.read_text())
+        verdict_file = directory / "verdict.json"
+        if r.get("completed") and r.get("exit", 0) == 0 and verdict_file.is_file():
+            r.update(json.loads(verdict_file.read_text()))
+        else:
+            r["pass"] = False
+        found[uid] = directory, r
+    return found
 
 
 def collect(out: Path) -> dict[str, dict]:
-    """uid -> verdict (or result when unfinished) of every unit under `out`."""
-    found = {}
-    for u in UNITS:
-        d = out / u.uid
-        if (d / "result.json").exists():
-            v = d / "verdict.json"
-            r = json.loads((d / "result.json").read_text())
-            if v.exists():
-                r.update(json.loads(v.read_text()))
-            found[u.uid] = r
-    return found
+    """uid -> result with its grade, for every available unit under out."""
+    return {uid: result for uid, (_, result) in completed_attempts(out).items()}
 
 
 def main(argv: list[str]) -> int:
@@ -505,25 +575,34 @@ def main(argv: list[str]) -> int:
     if argv[:1] == ["local"] and len(argv) == 4:
         out = Path(argv[1]).resolve()
         u = Unit(argv[2], argv[3])
+        if u not in UNITS:
+            print(f"unknown unit: {u.uid}", file=sys.stderr)
+            return 2
         r = run_local(out, u)
-        print(json.dumps({k: r[k] for k in ("uid", "completed", "points", "wall_s", "tlast", "solver_message", "problems")}, indent=None))
-        v = out / u.uid / "verdict.json"
-        if v.exists():
-            print(json.dumps(json.loads(v.open().read()), indent=None))
-        return 0 if r["completed"] else 1
+        print(json.dumps({k: r[k] for k in ("uid", "completed", "pass", "points", "wall_s",
+                                           "tlast", "solver_message", "problems")}))
+        return 0 if r["pass"] else 1
     if argv[:1] == ["check"] and len(argv) == 2:
         out = Path(argv[1]).resolve()
-        for u in UNITS:
-            d = out / u.uid
-            if (d / "result.json").exists() and (d / f"{u.uid}.raw").exists():
-                r = json.loads((d / "result.json").read_text())
-                if not r.get("completed"):
-                    print(u.uid, "FAIL (did not finish)", r.get("solver_message"))
-                    continue
-                v = check_result(r, d / f"{u.uid}.raw")
-                (d / "verdict.json").write_text(json.dumps(v, indent=1) + "\n")
-                print(u.uid, "PASS" if v["pass"] else "FAIL", v["n_problems"], "problems")
-        return 0
+        directories = attempt_dirs(out)
+        if not directories:
+            print(f"no attempts under {out}", file=sys.stderr)
+            return 1
+        passed = True
+        for uid, directory in directories.items():
+            result_file = directory / "result.json"
+            if not result_file.is_file():
+                print(uid, "FAIL (no finished attempt)")
+                passed = False
+                continue
+            r = json.loads(result_file.read_text())
+            v = check_result(r, directory / f"{uid}.raw")
+            write_json(directory / "verdict.json", v)
+            print(uid, "PASS" if v["pass"] else "FAIL", v["n_problems"], "problems")
+            if not v["pass"]:
+                print(r.get("solver_message") or "; ".join(v["problems"]))
+                passed = False
+        return 0 if passed else 1
     if argv[:1] == ["record"] and len(argv) == 3:
         from record import write_record
         write_record(Path(argv[1]).resolve(), argv[2])

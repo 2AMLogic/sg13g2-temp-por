@@ -13,14 +13,16 @@ from __future__ import annotations
 
 import gzip
 import json
-import shutil
+import os
+import re
+import shlex
+import tempfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-sys_path = HERE.parent
 import sys  # noqa: E402
 
-sys.path.insert(0, str(sys_path))
+sys.path.insert(0, str(HERE.parent))
 import importlib.util  # noqa: E402
 
 
@@ -42,50 +44,38 @@ def solver_text(results: dict) -> str:
     """Which decks ran under which `.options`, from the decks themselves."""
     by = {}
     for uid, r in results.items():
-        by.setdefault(r.get("solver") or run.SOLVER, []).append(uid)
-    if len(by) == 1:
-        return f"`.options {run.SOLVER}` in every deck"
-    return "; ".join(f"`.options {s}` in {', '.join(f'`{u}`' for u in us)}" for s, us in by.items())
+        by.setdefault(r.get("solver"), []).append(uid)
+    entries = []
+    for settings, units in by.items():
+        name = " ".join(f"`{uid}`" for uid in units)
+        text = f"`.options {settings}`" if settings else "No recorded `.options`"
+        entries.append(f"{text} in {name}")
+    return ". ".join(entries)
 
 
-def markdown(results: dict, record_id: str, ngspice: str, pdk: str) -> str:
+def markdown(results: dict, record_id: str) -> str:
     fast = run.Unit("fast10us", "max")
     units = [u for u in run.UNITS if u.uid in results]
     passed = [u for u in units if results[u.uid].get("pass")]
-    lines = [f"# Record {record_id}: clock_gen at tt, a loaded generator whose transient completes and counts by two",
-             "",
-             (f"> **{'PASS' if len(passed) == len(run.UNITS) else 'FAIL'}: {len(passed)} of {len(run.UNITS)} units pass.** "
+    lines = [f"# Clock generator TT feasibility, {record_id}", "",
+             (f"> **{'PASS' if len(passed) == len(run.UNITS) else 'FAIL'}: {len(passed)} of {len(run.UNITS)} units pass.**"
               if len(units) == len(run.UNITS) else
-              f"> **PARTIAL RECORD: {len(units)} of {len(run.UNITS)} units have results; {len(passed)} passes.** "
-              "`n/a` means the unit was not run, not that it failed. ")
-             + "A unit passes only if its transient reached the stated stop time and every full chop period "
-             "in its window met the counting conditions below. An aborted transient is a failure and its "
-             "solver message is quoted.",
+              f"> **PARTIAL RECORD: {len(units)} of {len(run.UNITS)} units have results; {len(passed)} passes.**"),
              "",
-             "`tt` feasibility results at 27 C and 1.20 V, schematic level, from a discharged rail "
-             "(`uic`; no `.ic`, `.nodeset`, external clock, reset or forced bias). **Mismatch was not "
-             "sampled**, no other corner or temperature was run, and there are no layout parasitics. "
-             "No spec row or bound is graded here; the current is compared with the design note's "
-             "budget as a number, not as a verdict.",
+             "`tt` schematic-level feasibility at 27 C and 1.20 V, starting from a discharged rail "
+             "(`uic`, with no external clock, reset, `.ic`, `.nodeset` or forced bias). "
+             "**Mismatch was not sampled**. Comparisons to the design note's current budget "
+             "are informational.",
              "",
              "## Circuit and load",
              "",
-             f"- Generator: `design/clock_gen.spice` (`clock_gen`), sha256 "
-             f"`{next(iter(results.values())).get('netlist_sha256', '?')}`: a five-stage ring on "
-             "12.5 um MIM capacitors, buffered to `osc`; a divide-by-two of two C2MOS latches "
-             "(dynamic, 30 fF hold capacitors, no feedback device) giving `chop`; a one-hot ring "
-             "counter of three more on chop rising edges (`d1 = q1 nor q2`, `d2 = q1`, `d3 = q2`; "
-             "every one of its eight states reaches the one-hot cycle within two clocks).",
-             f"- Load: the core's switch-gate inputs, as sized in `design/ptat_ctat_core.spice`, "
-             f"sha256 `{next(iter(results.values())).get('core_netlist_sha256', '?')}`. Every gate "
-             "of the issue's table is a real device of that size with drain, source and bulk on its "
-             "rail (no channel current; the driver sees its gate capacitance): `chop` drives 8 PMOS "
-             "4/0.3 and 8 NMOS 2/0.3, each `pk` drives 3 NMOS 2/0.3. The four complement inverters "
-             "(PMOS 2/0.13, NMOS 1/0.13) are the core's own and drive the complement gates "
-             "(`chopb`: 8 PMOS 4/0.3 and 8 NMOS 2/0.3; each `pkb`: 3 PMOS 4/0.3) from `ldd`, a copy "
-             "of the supply through a 0 V source, so **the reported generator current excludes the "
-             "inverters' own supply current but includes the gate charge their inputs take from the "
-             "generator's output drivers**.",
+             "- Generator (`design/clock_gen.spice`): five-stage capacitor-loaded ring, C2MOS "
+             "divide-by-two and one-hot phase counter.",
+             "- Load (`design/ptat_ctat_core.spice`): each switch gate is represented by a MOSFET of "
+             "the core device's size, with drain, source and bulk tied to its rail. `chop` drives "
+             "eight 4/0.3 PMOS and eight 2/0.3 NMOS gates. Each phase drives three 2/0.3 NMOS gates. "
+             "The four replica complement inverters drive the corresponding complement gates "
+             "from their separately measured supply `ldd`.",
              "",
              "## Conditions, written down before the runs (`sim/clock-gen/run.py`)",
              "",
@@ -101,20 +91,24 @@ def markdown(results: dict, record_id: str, ngspice: str, pdk: str) -> str:
              f"{run.PHASE_EDGES_PER_CHOP} phase crossings, all within {run.GUARD_S * 1e9:g} ns before "
              f"or {run.HANDOVER_S * 1e6:g} us after the chop rising crossing; exactly one phase high; "
              "and the high phase advancing p1 -> p2 -> p3 -> p1. The oscillator node is `xdut.osc`.",
-             f"- Solver: {solver_text(results)}. Second-order Gear (`method=gear` alone) and "
-             "trapezoidal both abort this deck with \"timestep too small\" at a ring, buffer or "
-             "latch node, in the quiet ramp as well as while the clock runs, at every cshunt, "
-             "gmin, rshunt, reltol, vntol and itl setting tried; first-order Gear with 10 fF of "
-             "`cshunt` completed every probe (160 us at 500 ns, 100 ns and 20 ns steps; 1.11 ms at "
-             "20 ns). The capacitors stand in for the junction and overlap capacitance of the "
-             "latches' stack mid-nodes, which are near-floating while a latch is opaque, and they "
-             "slow the ring by about 5 % (397.9 kHz without them on the ring alone). "
-             "`abstol=1e-9` A relaxes the convergence floor for the same nodes.",
-             "- Step scheme: the fast ramp runs one plain cap, 20 ns (`max`) and 10 ns (`half`). "
-             "The slow ramp keeps a 200 ns cap while the rail is too low for the ring to run, and an "
-             "isolated XSPICE `triangle` source (the reset-path scheme: it drives a 1 k resistor and "
-             f"touches neither the DUT nor its supply) sets a breakpoint every {run.SLOW_FINE_S * 1e9:g} ns "
-             f"from {run.TICK_FROM_S * 1e3:g} ms, where VDD = 0.96 V, to the end.",
+             f"- Solver settings from the archived decks: {solver_text(results)}.",
+             "- Waveforms must cover both window endpoints and stay within the sampling bound "
+             "reported for each unit below.",
+             "",
+             "## Run inputs",
+             "",
+             "| unit | ngspice | IHP-Open-PDK | transient step cap (ns) | window step bound (ns) |",
+             "|---|---|---|---|---|",
+             *[f"| `{u.uid}` | {results[u.uid].get('ngspice_version', 'unknown')} | "
+               f"{results[u.uid].get('pdk_version', 'unknown')} | "
+               f"{_f(results[u.uid].get('slow_tmax_s') or results[u.uid].get('tmax_s'), 1e9, fmt='{:g}')} | "
+               f"{_f(results[u.uid].get('window_step_s'), 1e9, fmt='{:g}')} |" for u in units],
+             "",
+             "| unit | generator netlist SHA-256 | core netlist SHA-256 | deck SHA-256 |",
+             "|---|---|---|---|",
+             *[f"| `{u.uid}` | `{results[u.uid].get('netlist_sha256', 'unknown')}` | "
+               f"`{results[u.uid].get('core_netlist_sha256', 'unknown')}` | "
+               f"`{results[u.uid].get('deck_sha256', 'unknown')}` |" for u in units],
              "",
              "## Results",
              "",
@@ -122,14 +116,12 @@ def markdown(results: dict, record_id: str, ngspice: str, pdk: str) -> str:
              "|---|---|---|---|---|---|---|---|---|---|---|---|"]
     for u in units:
         r = results[u.uid]
-        if r.get("pass"):
-            lines.append(
-                f"| `{u.uid}` | 1 | {int(r['points'])} | {r['wall_s']:.0f} | {_f(r['f_osc_hz'], 1e-3, fmt='{:.2f}')} | "
-                f"{_f(r['f_chop_hz'], 1e-3, fmt='{:.2f}')} | {_f(r['idd_a'], 1e6)} | {_f(r['ild_a'], 1e6)} | "
-                f"{_f(r['iclk_a'], 1e6)} | {r['periods']} | {_f(r['max_gap_s'], 1e9, fmt='{:.1f}')} | "
-                f"{_f(r['handover_max_s'], 1e9, fmt='{:.0f}')} |")
-        else:
-            lines.append(f"| `{u.uid}` | 0 | {_f(r.get('points'), fmt='{:.0f}')} | {_f(r.get('wall_s'), fmt='{:.0f}')} | - | - | - | - | - | - | - | - |")
+        row = (u.uid, int(bool(r.get("pass"))), _f(r.get("points"), fmt="{:.0f}"),
+               _f(r.get("wall_s"), fmt="{:.0f}"), _f(r.get("f_osc_hz"), 1e-3, fmt="{:.2f}"),
+               _f(r.get("f_chop_hz"), 1e-3, fmt="{:.2f}"), _f(r.get("idd_a"), 1e6),
+               _f(r.get("ild_a"), 1e6), _f(r.get("iclk_a"), 1e6), r.get("periods", "-"),
+               _f(r.get("max_gap_s"), 1e9, fmt="{:.1f}"), _f(r.get("handover_max_s"), 1e9, fmt="{:.0f}"))
+        lines.append("| " + " | ".join([f"`{row[0]}`", *map(str, row[1:])]) + " |")
     lines += ["", "I_VDD is the whole bench's supply current averaged over the window; I_load the "
               "four load inverters' share through `Vld`; I_gen = I_VDD - I_load. The count covers "
               "every full chop period in the window; the partial periods at the window edges are "
@@ -137,41 +129,17 @@ def markdown(results: dict, record_id: str, ngspice: str, pdk: str) -> str:
     for u in units:
         r = results[u.uid]
         if not r.get("pass"):
-            lines.append(f"- **`{u.uid}` did not pass:** {'; '.join(r.get('problems', [])[:3])}"
-                         + (f"; solver message `{r['solver_message']}`" if r.get("solver_message") else ""))
-    slow = results.get("slow100ms_max")
-    if slow and not slow.get("pass"):
-        lines += ["", "The slow ramp's abort is in its quiet part, before the ring runs (VDD = "
-                  f"{1.2 * slow['tlast'] / run.WAVES['slow100ms']:.2f} V). Three earlier attempts of this "
-                  "record's session aborted the same way at 29.0, 31.2 and 34.2 ms under the other "
-                  "Gear order and 1 us and 200 ns caps; `design/clock_gen-note.md` says what is "
-                  "known about it. The fast ramp crosses that voltage in one 20 ns step. **This is "
-                  "a failure of the third acceptance check of #97, not a result in either direction "
-                  "about the circuit at full rail.**"]
+            problem = ". ".join(r.get("problems", [])[:3]) or "No passing grade was recorded"
+            lines.append(f"- **`{u.uid}` did not pass.** {problem}."
+                         + (f" Solver message `{r['solver_message']}`." if r.get("solver_message") else ""))
     lines.append("")
-    # half-step comparison
-    for wave in run.WAVES:
-        if f"{wave}_half" not in {u.uid for u in run.UNITS}:
-            continue
-        a, b = results.get(f"{wave}_max"), results.get(f"{wave}_half")
-        if a and b and a.get("pass") and b.get("pass"):
-            df = (b["f_osc_hz"] - a["f_osc_hz"]) / a["f_osc_hz"] * 100
-            di = (b["iclk_a"] - a["iclk_a"]) / a["iclk_a"] * 100
-            lines += [f"### {wave}: maximum step against half", "",
-                      "| step | f_osc (kHz) | I_gen (uA) | points | wall (s) |", "|---|---|---|---|---|",
-                      f"| 20 ns | {a['f_osc_hz'] * 1e-3:.2f} | {a['iclk_a'] * 1e6:.3f} | {int(a['points'])} | {a['wall_s']:.0f} |"
-                      if wave == "fast10us" else
-                      f"| {run.SLOW_FINE_S * 1e9:g} ns tick ({run.SLOW_TMAX * 1e9:g} ns elsewhere) | {a['f_osc_hz'] * 1e-3:.2f} | {a['iclk_a'] * 1e6:.3f} | {int(a['points'])} | {a['wall_s']:.0f} |",
-                      f"| 10 ns | {b['f_osc_hz'] * 1e-3:.2f} | {b['iclk_a'] * 1e6:.3f} | {int(b['points'])} | {b['wall_s']:.0f} |"
-                      if wave == "fast10us" else
-                      f"| 10 ns tick (200 ns elsewhere) | {b['f_osc_hz'] * 1e-3:.2f} | {b['iclk_a'] * 1e6:.3f} | {b['points']} | {b['wall_s']:.0f} |",
-                      "",
-                      f"Halving the step moves the oscillator frequency by {df:+.2f} % and the generator "
-                      f"current by {di:+.2f} %. The count itself is step-independent: both pass. "
-                      "The frequency is the count-derived value over the window, not a zero-crossing fit.", ""]
-        elif a or b:
-            lines += [f"### {wave}: maximum step against half", "",
-                      "Both steps did not pass, so there is no half-step comparison for this waveform.", ""]
+    a, b = results.get("fast10us_max"), results.get("fast10us_half")
+    if a and b and a.get("pass") and b.get("pass"):
+        df = (b["f_osc_hz"] - a["f_osc_hz"]) / a["f_osc_hz"] * 100
+        di = (b["iclk_a"] - a["iclk_a"]) / a["iclk_a"] * 100
+        lines += ["### Fast ramp step comparison", "",
+                  f"Halving the maximum step changes oscillator frequency by {df:+.2f} % "
+                  f"and generator current by {di:+.2f} %.", ""]
     budget = next((results[u.uid] for u in units if u.wave == "fast10us" and u.step == "max" and results[u.uid].get("pass")), None)
     if budget:
         i = budget["iclk_a"]
@@ -182,51 +150,65 @@ def markdown(results: dict, record_id: str, ngspice: str, pdk: str) -> str:
                   f"{abs(i - run.CURRENT_BUDGET_A) * 1e9:.0f} nA. The load's gate charge is included, the "
                   "load inverters' own current is not. A comparison, not a spec verdict.", ""]
     lines += ["## Reproducing", "",
-              "```sh", f"export PDK_ROOT=<open_pdks root>    # ihp-sg13g2 {pdk}",
-              "python3 sim/clock-gen/run.py generate",
-              *[f"python3 sim/clock-gen/run.py local sim/clock-gen/_build/record {u.wave} {u.step}" for u in run.UNITS],
-              "python3 sim/clock-gen/run.py record sim/clock-gen/_build/record " + record_id,
+              "Set `PDK_ROOT` to the installed IHP-Open-PDK root. Run the units individually "
+              "with ngspice and use a fresh output directory.", "", "```sh",
+              *[f"CLOCK_GEN_SOLVER={shlex.quote(r['solver'])} "
+                f"python3 sim/clock-gen/run.py local sim/clock-gen/_build/replay {u.wave} {u.step}"
+                for u in units if (r := results[u.uid]).get('solver')],
+              "python3 sim/clock-gen/run.py check sim/clock-gen/_build/replay",
               "```", "",
-              f"Single decks run locally with `ngspice -b` ({run.NGSPICE_MIN_MAJOR} or later; this record: "
-              f"ngspice-{ngspice}, IHP-Open-PDK {pdk}, `tt`). `set num_threads=1` is in every deck: "
-              "the OpenMP threads made a 3000-point probe 300 times slower on a loaded worker.",
-              ""]
+              f"The exact input decks and logs are in [`{record_id}/`]({record_id}/). "
+              "To replay a deck directly, decompress it into a scratch directory and run "
+              "`ngspice -b <deck>` from that directory.", ""]
     return "\n".join(lines)
 
 
 def write_record(out: Path, record_id: str) -> None:
-    results = run.collect(out)
-    if not results:
+    if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]*", record_id):
+        raise SystemExit(f"invalid record ID: {record_id}")
+    attempts = run.completed_attempts(out)
+    if not attempts:
         raise SystemExit(f"no results under {out}")
     directory = HERE / "records"
     target = directory / record_id
-    if target.exists() or (directory / f"{record_id}.md").exists():
+    document = directory / f"{record_id}.md"
+    if target.exists() or document.exists():
         raise SystemExit(f"record {record_id} already exists; records are append-only")
     directory.mkdir(exist_ok=True)
-    target.mkdir()
-    for uid, r in results.items():
-        d = out / uid
-        deck = d / f"{uid}.spice"
-        if deck.exists():
-            r["solver"] = run.solver_of(deck)
-        (target / f"{uid}.verdict.json.gz").write_bytes(gzip.compress(json.dumps(r, indent=1).encode(), mtime=0))
-        for name in ("stdout.txt", "stderr.txt"):
-            if (d / name).exists():
-                (target / f"{uid}.{name}.gz").write_bytes(gzip.compress((d / name).read_bytes(), mtime=0))
-        deck = d / f"{uid}.spice"
-        if deck.exists():
-            (target / f"{uid}.spice.gz").write_bytes(gzip.compress(deck.read_bytes(), mtime=0))
-    (directory / f"{record_id}.md").write_text(
-        markdown(results, record_id, run.ngspice_version(), _pdk_version()) + "\n")
-
-
-def _pdk_version() -> str:
-    root = run.os.environ.get("PDK_ROOT")
-    for candidate in (root, str(Path.home() / "share" / "pdk"), "/usr/share/pdk"):
-        marker = Path(candidate) / "ihp-sg13g2" / ".fetched-version" if candidate else None
-        if marker and marker.exists():
-            return marker.read_text().strip()
-    return "unknown"
+    with tempfile.TemporaryDirectory(dir=directory) as tmp:
+        stage = Path(tmp)
+        artifacts = stage / "artifacts"
+        artifacts.mkdir()
+        results = {}
+        for uid, (source, result) in attempts.items():
+            result = result.copy()
+            deck = source / f"{uid}.spice"
+            if deck.is_file():
+                result["solver"] = run.solver_of(deck)
+            results[uid] = result
+            (artifacts / f"{uid}.verdict.json.gz").write_bytes(
+                gzip.compress(json.dumps(result, indent=1).encode(), mtime=0))
+            for name in ("stdout.txt", "stderr.txt", f"{uid}.spice"):
+                path = source / name
+                if path.is_file():
+                    suffix = "spice" if path == deck else name
+                    (artifacts / f"{uid}.{suffix}.gz").write_bytes(
+                        gzip.compress(path.read_bytes(), mtime=0))
+        rendered = stage / "record.md"
+        rendered.write_text(markdown(results, record_id) + "\n")
+        # Reserve the append-only ID after staging. Publish the index last.
+        try:
+            target.mkdir()
+        except FileExistsError:
+            raise SystemExit(f"record {record_id} already exists; records are append-only") from None
+        try:
+            artifacts.replace(target)
+            os.link(rendered, document)
+        except OSError:
+            for path in target.iterdir():
+                path.unlink()
+            target.rmdir()
+            raise
 
 
 if __name__ == "__main__":
