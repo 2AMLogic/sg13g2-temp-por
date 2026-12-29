@@ -1122,6 +1122,66 @@ timed with the export's falling trip. Gate area (`w × l × m`) of
 `clamp_inv_p12n8_rf850` is about 170 µm² above the export (`IBP` +66, `IBN`
 +70, `ON` +15, clamp 11, second stage 8), and `RF` is 194 µm² smaller.
 
+### `RF` and `C2` between the two sides of the trade (#83, seventh increment)
+
+The probe compares ten variants of the multiplied output stage with the
+export (`975cc744…`) at the same 16 points.
+[Probe record](../sim/reset-path/records/2026-12-29-step-filter-window.md)
+
+During the 3 µs fault to 0.60 V, the loaded pin reached 0.20 V or below in all
+176 decks. The highest recorded pin minimum was 0.186 mV. The probe reports
+pin extrema from the start of the fall to the start of recovery and
+comparator crossings. The candidates' assertion by the 3 µs deadline and
+continuous low from first assertion until recovery begins remain unverified.
+
+`RF` is in µm. `C2` and `CF` give the square plate sides (36 and 45 µm in
+the export). The table gives the `IBP`/`IBN` multipliers. `ON` is at 2 in
+the candidates. `k_*` carry the rail-leak clamp and `n_*` drop it.
+
+| Netlist | `RF`, `C2`, `IBP`/`IBN` | Dip failures | 0.40 V step misses | Slowest 0.40 V step (µs) | Lowest tested step met at all 16 |
+|---|---|---:|---:|---:|---:|
+| export | 1044, 36, 1/1 (`ON` 1) | 0 | 11 | 36.519 | 0.55 V |
+| `k_rf775` | 775, 36, 12/8 | 0 | 3 | 3.126 | 0.45 V |
+| `k_rf700_c2_42` | 700, 42, 12/8 | 0 | 3 | 3.081 | 0.45 V |
+| `k_rf700_cf50` | 700, 36 (`CF` 50), 12/8 | 3 | 3 | 3.243 | 0.45 V |
+| `k_rf700_c2_30` | 700, 30, 12/8 | 10 | 0 | 2.808 | 0.40 V |
+| `k_rf850_n4` | 850, 36, 12/4 | 5 | 3 | 3.168 | 0.45 V |
+| `k_rf850_n2` | 850, 36, 12/2 | 11 | 3 | 3.117 | 0.45 V |
+| `k_rf850_p24n4` | 850, 36, 24/4 | 5 | 3 | 3.221 | 0.45 V |
+| `k_rf1044_p24n2` | 1044, 36, 24/2 | 6 | 5 | 3.704 | 0.50 V |
+| `n_rf700_n2` | 700, 36, 12/2 | 14 | 0 | 2.965 | 0.40 V |
+| `n_rf850_n2` | 850, 36, 12/2 | 8 | 3 | 3.422 | 0.45 V |
+
+Step results use the export's falling trip and check the pin from the 3 µs
+deadline until recovery begins. The interval from first assertion to the
+deadline remains unchecked.
+
+- `k_rf775` and `k_rf700_c2_42` keep the dip at all 16 points and miss the
+  step only at `wcs`, −40 °C, by at most 0.126 and 0.081 µs.
+- At `RF` = 700 µm, `C2` sets which side fails: 30 µm meets every step and
+  loses the dip at ten points, 42 µm keeps every dip and misses three steps.
+  A larger `C2` helps the dip much more than it costs the step, unlike a
+  larger `CF`, which lost the dip at three points and was slower.
+- A weaker pull-down in the first output inverter (`IBN` multiplier 4 or 2)
+  raises its switching level but costs the dip at more points.
+
+**Export baseline.** All 99 `full` units on `975cc744…` have verified results.
+All 99 pass the dip and both 3 µs faults, and 39 pass the 0.40 V step.
+All 33 `nocap` controls started released and falsely asserted on the dip.
+[Grid replay](../sim/reset-path/grid.py) ·
+[Control record](../sim/reset-path/records/2026-12-28-switched-coupling.md)
+
+**Next.** The 700 µm `RF` / 42 µm `C2` pair was measured at all 16 points.
+The other pairs in the proposed sweep (`RF` 600–725 µm, `C2` 39–48 µm) are
+untested. The batch fleet refused the follow-up sweep for capacity. The ten
+candidates still need the 99-unit grid and `nocap` controls. Open measurements
+include each candidate's falling trip, rows 2 and 3, both cold ramps, the
+trip − 50 mV fault, row 4d and supply current.
+
+Relative to the export, `k_rf700_c2_42` adds about 468 µm² of MIM plate
+area in `C2` (1296 to 1764 µm²) and removes 344 µm² of `RF` body;
+`k_rf775` removes 269 µm² of `RF` body with the plates unchanged.
+
 ## Output at 0.4 V
 
 `ON` is 100 µm / 0.15 µm (W / L = 667) so that it can hold `RST_N` low at
