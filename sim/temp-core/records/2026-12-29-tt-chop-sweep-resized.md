@@ -11,7 +11,7 @@ on the reference's `npn13G2` (`xref.xq3`), at 7.66 us (-40 C) and 2.41 us
 (125 C). Each was then retried here, one unit at a time, on the settings
 listed below. The averages cover whole cancellation sequences at each clock.
 
-The batch runner reported no stdout hash for 7 of these units (klayout-tools#11902). Each is accepted on its deck hash, and `selected.json.gz` marks it `stdout_hash_reported: false` with the hash taken at collection, which is not evidence from the runner: `full_fast10us_tt_125_120`, `full_fast10us_tt_125_120_400k`, `full_fast10us_tt_27_120`, `full_fast10us_tt_27_120_100k`, `full_fast10us_tt_27_120_400k`, `full_fast10us_tt_m40_120`, `full_fast10us_tt_m40_120_400k`.
+The batch runner reported no stdout hash for 7 of these units (klayout-tools#11902). Each is accepted on its deck hash, a successful runner status and the transcript's circuit title, and `selected.json.gz` marks it `stdout_hash_reported: false` with the hash taken at collection, which is not evidence from the runner: `full_fast10us_tt_125_120`, `full_fast10us_tt_125_120_400k`, `full_fast10us_tt_27_120`, `full_fast10us_tt_27_120_100k`, `full_fast10us_tt_27_120_400k`, `full_fast10us_tt_m40_120`, `full_fast10us_tt_m40_120_400k`.
 
 A comparison, not a spec check: no unit is graded and no bound is applied.
 Schematic level, `fast10us` ramp (0.12 V/us, 2 ms hold), `tt`, 1.20 V. **Junction (`pnpMPA`) mismatch is not modelled**, no device mismatch is sampled, and there are no layout parasitics.

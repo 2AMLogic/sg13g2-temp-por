@@ -1,6 +1,6 @@
 # The 100 ms ramp at tt with a longer run budget, 2026-12-29-tt-slow-ramp-long-budget
 
-> **NOT COMPLETED at tt: killed at the 9000 s budget: the transcript's last progress line is at 68.777 ms of 101.1 ms (VDD 0.825 V); no waveform was written. All 99 `slow100ms` grid points stay not run.**
+> **NOT COMPLETED at tt: killed at the 9000 s budget: the transcript's last progress line is at 68.779 ms of 101.1 ms (VDD 0.825 V); no waveform was written. All 99 `slow100ms` grid points stay not run.**
 
 How this run was launched: the three units were run with `run.run_local`
 (the call `slowramp.py long` makes) by a throwaway driver written before that
@@ -24,7 +24,7 @@ The deck is `tight_slow100ms_max`: the `tight` solver setting of `2026-12-29-tt-
 
 ## Outcome
 
-`tight_slow100ms_max`: killed at the 9000 s budget: the transcript's last progress line is at 68.777 ms of 101.1 ms (VDD 0.825 V); no waveform was written.
+`tight_slow100ms_max`: killed at the 9000 s budget: the transcript's last progress line is at 68.779 ms of 101.1 ms (VDD 0.825 V); no waveform was written.
 
 ## Progress against wall time
 
@@ -70,11 +70,11 @@ A changed setting counts only if f_osc stays within 1%, I_gen within 2%, and ove
 | `baseline_fast10us_max_tt_27_120` | pass | 380.78 | 1.106 | 0.00 | 3.98 | 0.00% | 0.00% | 0.00 | 0.00 | yes |
 | `tight_fast10us_max_tt_27_120` | pass | 377.42 | 1.085 | 0.00 | 3.98 | -0.88% | -1.88% | 0.00 | 0.01 | yes |
 
-The current in both is over the 1.0 uA budget: the recorded miss stands.
+Both controls pass, and `tight` stays within the tolerances. The current in both is over the 1.0 uA budget: the recorded miss stands.
 
 ## The 99 `slow100ms` grid points
 
-All 99 are **not run**. The `tt` attempt did not complete within 9000 s, and a fleet deck is killed at 3300 s (job ceiling 3600 s), so no unit of this ramp fits a fleet job with `tight`, the setting that gets past the solver aborts without moving the `fast10us` control. An unsubmitted unit is not a pass.
+All 99 are **not run**. The `tt` attempt did not complete within 9000 s, and a fleet deck is killed at 3300 s (job ceiling 3600 s), so the grid is deferred on the strength of this one `tt`, 27 C, 1.20 V unit. The run time at the other grid points is unmeasured. An unsubmitted unit is not a pass.
 
 ## Reproducing
 

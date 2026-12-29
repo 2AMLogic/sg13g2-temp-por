@@ -32,6 +32,8 @@ IQ_OTHER_A = (("reset path, released, ideal reference", 6.35e-6),
 MIM_F_PER_M2 = 1.5e-15 * 1e12           # spec row 7: 1.5 fF/um2
 DECK_MISMATCH = "simulated deck differs from the current one"
 NO_DECK_HASH = "no deck hash recorded"
+UNSUCCESSFUL = "no stdout hash, and the runner does not report a successful run"
+WRONG_TITLE = "no stdout hash, and the transcript is of another circuit"
 
 parse = functools.partial(read_measurements, prefix="m_")
 
@@ -149,13 +151,21 @@ def verify_output(deck: str, data: bytes, rows: list[dict]) -> tuple[dict, str |
 def verify_allowing_no_stdout_hash(deck: str, data: bytes,
                                    rows: list[dict]) -> tuple[dict, str | None]:
     """`verify_output`, but a run whose report gives no stdout hash at all
-    (klayout-tools#11902) is accepted on its deck hash and marked so. A
-    reported hash that differs is still refused."""
+    (klayout-tools#11902) is accepted and marked so if the runner reports that
+    this deck passed and the transcript names the deck's circuit: the deck hash
+    alone does not tie a transcript to its unit. A reported hash that differs
+    is still refused."""
     evidence, reason = verify_output(deck, data, rows)
     mine = [e for e in rows if e.get("deck_sha256") == evidence["deck_sha256"]]
-    if reason and mine and not any(e.get("stdout_sha256") for e in mine):
-        return {**evidence, "stdout_hash_reported": False}, None
-    return evidence, reason
+    if not reason or not mine or any(e.get("stdout_sha256") for e in mine):
+        return evidence, reason
+    title = f"Circuit: {deck.splitlines()[0]}".encode()
+    if title not in (line.rstrip() for line in data.splitlines()):
+        return evidence, WRONG_TITLE
+    evidence = {**evidence, "stdout_hash_reported": False}
+    if not all(e.get("status") == "pass" for e in mine):
+        return evidence, UNSUCCESSFUL
+    return evidence, None
 
 
 def reported(out_dir: Path, u) -> tuple[str, str]:
@@ -285,6 +295,11 @@ def collect(out_dir: Path, campaign: list[run.Unit] | None = None,
             if not data:
                 continue
             evidence, reason = verify(run.deck(u, attempt), data, entries(directory, u))
+            if reason == UNSUCCESSFUL:
+                # not a completion, but this unit's transcript says why it stopped
+                if not values[u]:
+                    streams[u.uid] = data.decode("utf-8", errors="surrogateescape")
+                continue
             if reason:
                 rejected.append(f"attempt {attempt}: {reason}")
                 continue
@@ -915,8 +930,8 @@ def sweep_markdown(out_dir: Path, values: dict, record_id: str) -> str:
                       if v.get("evidence", {}).get("stdout_hash_reported") is False)
     if unhashed:
         out += [f"The batch runner reported no stdout hash for {len(unhashed)} of these units "
-                "(klayout-tools#11902). Each is accepted on its deck hash, and `selected.json.gz` "
-                "marks it `stdout_hash_reported: false` with the hash taken at collection, which "
+                "(klayout-tools#11902). Each is accepted on its deck hash, a successful runner "
+                "status and the transcript's circuit title, and `selected.json.gz` marks it `stdout_hash_reported: false` with the hash taken at collection, which "
                 "is not evidence from the runner: " + ", ".join(f"`{x}`" for x in unhashed) + ".", ""]
     sha = hashlib.sha256(run.NETLIST.read_bytes()).hexdigest()
     base = baseline_values()

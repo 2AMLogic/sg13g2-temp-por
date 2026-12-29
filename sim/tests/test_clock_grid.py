@@ -537,6 +537,58 @@ class SlowRampTests(unittest.TestCase):
         self.assertIn("NOT COMPLETED at tt", md)
         self.assertIn("All 99 are **not run**", md)
 
+    def test_each_overlapping_attempt_keeps_its_own_budget(self):
+        u = next(x for x in slowramp.run.SLOW_RAMP_UNITS if x.uid == slowramp.LONG_SLOW)
+        directories = []
+
+        def call(cmd, **kwargs):
+            # a second attempt starts and ends while the first is still running
+            if kwargs["timeout"] == 200:
+                slowramp.run.run_local(Path(tmp), u, 10, directories.append)
+            return 1
+
+        with tempfile.TemporaryDirectory() as tmp, \
+                patch.object(slowramp.run.subprocess, "call", call), \
+                patch.object(slowramp.run, "ngspice_version", return_value="47"):
+            slowramp.run.run_local(Path(tmp), u, 200, directories.append)
+            budgets = [json.loads((d / "budget.json").read_text())["budget_s"] for d in directories]
+        self.assertEqual(budgets, [200, 10])
+
+    def test_progress_is_the_last_complete_line(self):
+        self.assertEqual(slowramp.progress_values(b"Reference value :  6.87785e-02\r"), [6.87785e-02])
+        self.assertEqual(slowramp.progress_values(b"Reference value :  4.0e-02\rReference value :  5.1e-0"),
+                         [4.0e-02])
+
+    def test_long_record_conclusions_follow_the_control_grades(self):
+        good = {"wave": "slow100ms", "step": "max", "exit": 124, "pass": True, "f_osc_hz": 380e3,
+                "iclk_a": 1.1e-6}
+        def text(**changed):
+            results = {slowramp.LONG_SLOW: good, slowramp.LONG_CONTROLS[0]: good,
+                       slowramp.LONG_CONTROLS[1]: {**good, **changed}}
+            with patch.object(slowramp, "moves", lambda c, b: {
+                    "within": c["f_osc_hz"] == b["f_osc_hz"], "f_rel": 0, "i_rel": 0,
+                    "overlap_delta_s": 0, "dead_delta_s": 0}), patch.object(slowramp, "worst", return_value=0):
+                return slowramp.long_markdown(results, [], 0.05, 12, "t")
+
+        self.assertIn("stays within the tolerances", text())
+        self.assertIn("The current in both is over", text())
+        moved = text(f_osc_hz=300e3, iclk_a=0.9e-6)
+        self.assertIn("moves the control outside the tolerances", moved)
+        self.assertNotIn("stays within the tolerances", moved)
+        self.assertIn("in 1 of the 2 controls", moved)
+        self.assertIn("do not show", text(**{"pass": False}))
+
+    def test_long_record_refuses_controls_of_other_inputs(self):
+        same = dict.fromkeys(slowramp.LONG_IDENTITY, "a")
+        found = {uid: (Path("."), dict(same)) for uid in (slowramp.LONG_SLOW, *slowramp.LONG_CONTROLS)}
+        found[slowramp.LONG_CONTROLS[1]][1]["core_netlist_sha256"] = "b"
+        with tempfile.TemporaryDirectory() as tmp, \
+                patch.object(slowramp.run, "completed_attempts", return_value=found), \
+                patch.object(slowramp.Path, "read_text", return_value='{"budget_s": 1}'), \
+                patch.object(slowramp.Path, "is_file", return_value=False):
+            with self.assertRaisesRegex(SystemExit, "core_netlist_sha256"):
+                slowramp.write_long_record(Path(tmp), "not-a-committed-record")
+
     def test_trim_raw_keeps_a_valid_file_from_lo_on(self):
         with tempfile.TemporaryDirectory() as tmp:
             raw = Path(tmp) / "x.raw"

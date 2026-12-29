@@ -1220,15 +1220,20 @@ def link_latest(unit_dir: Path, directory: Path) -> None:
     link.replace(unit_dir / "latest")
 
 
-def run_local(out: Path, u: Unit, budget_s: float | None = None) -> dict:
+def run_local(out: Path, u: Unit, budget_s: float | None = None, started=None) -> dict:
     """Run the deck, then keep it with its logs, raw and grade in a new attempt.
 
     `budget_s` bounds the wall time; a unit killed at it exits 124, as under
-    `timeout`, and is not a completion."""
+    `timeout`, and is not a completion. The budget is written into the attempt
+    (`budget.json`) before the run; `started` is called with its directory."""
     unit_dir = out / u.uid
     unit_dir.mkdir(parents=True, exist_ok=True)
     directory = Path(tempfile.mkdtemp(prefix="attempt-", dir=unit_dir))
+    if budget_s is not None:
+        write_json(directory / "budget.json", {"budget_s": budget_s})
     link_latest(unit_dir, directory)
+    if started is not None:
+        started(directory)
     deck_path = directory / f"{u.uid}.spice"
     netlist = netlist_text(u)
     sources = run_inputs(u, netlist)

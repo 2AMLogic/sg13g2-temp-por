@@ -204,8 +204,8 @@ def progress_s(out: Path, uid: str) -> float | None:
     transcript = directory / "stdout.txt" if directory else None
     if transcript is None or not transcript.is_file():
         return None
-    found = re.findall(r"Reference value :\s*(-?[0-9.e+-]+)", transcript.read_text(errors="replace"))
-    return float(found[-1]) if found else None
+    found = progress_values(transcript.read_bytes())
+    return found[-1] if found else None
 
 
 def slow_outcome(r: dict | None, progress: float | None = None) -> dict:
@@ -477,6 +477,16 @@ def write_record(out: Path, record_id: str) -> None:
 LONG_SLOW = "tight_slow100ms_max"
 LONG_CONTROLS = ("baseline_fast10us_max_tt_27_120", "tight_fast10us_max_tt_27_120")
 SAMPLE_S = 300.0
+# what the three attempts of one record must share
+LONG_IDENTITY = ("netlist_sha256", "load_sha256", "core_netlist_sha256", "ngspice_version", "pdk_version")
+
+
+def progress_values(transcript: bytes) -> list[float]:
+    """The time points of the complete progress lines. A line is complete when
+    something follows its number; a killed or running process may leave the
+    last one cut off mid-number."""
+    return [float(x) for x in re.findall(rb"Reference value :\s*(-?[0-9]+(?:\.[0-9]+)?(?:e[-+]?[0-9]+)?)(?=\s)",
+                                         transcript)]
 
 
 def sample_progress(directory: Path, start: float, stop: threading.Event) -> None:
@@ -488,11 +498,11 @@ def sample_progress(directory: Path, start: float, stop: threading.Event) -> Non
             continue
         with transcript.open("rb") as fh:
             fh.seek(max(0, transcript.stat().st_size - 2000))
-            found = re.findall(rb"Reference value :\s*(-?[0-9.e+-]+)", fh.read())
-        if len(found) > 1:     # the last one may be half written
+            found = progress_values(fh.read())
+        if found:
             with (directory / "progress.jsonl").open("a") as fh:
                 fh.write(json.dumps({"elapsed_s": round(time.monotonic() - start),
-                                     "time_s": float(found[-2])}) + "\n")
+                                     "time_s": found[-1]}) + "\n")
 
 
 def run_long(out: Path, uid: str, budget_s: float) -> int:
@@ -501,22 +511,19 @@ def run_long(out: Path, uid: str, budget_s: float) -> int:
         print(f"unknown unit {uid!r}, or PDK_ROOT is not set", file=sys.stderr)
         return 2
     stop = threading.Event()
-    known = set((out / uid).glob("attempt-*"))
+    start = time.monotonic()
+    samplers = []
 
-    def watch(start=time.monotonic()):
-        while not stop.wait(1.0):
-            new = set((out / uid).glob("attempt-*")) - known
-            if new:
-                sample_progress(new.pop(), start, stop)
-                return
+    def watch(directory: Path) -> None:
+        samplers.append(threading.Thread(target=sample_progress, args=(directory, start, stop), daemon=True))
+        samplers[-1].start()
 
-    thread = threading.Thread(target=watch, daemon=True)
-    thread.start()
     try:
-        r = run.run_local(out, u, budget_s)
+        r = run.run_local(out, u, budget_s, watch)
     finally:
         stop.set()
-    (out / uid / "latest" / "budget.json").write_text(json.dumps({"budget_s": budget_s}) + "\n")
+        for thread in samplers:
+            thread.join()
     print(run.summary(r))
     return 0 if r["pass"] else 1
 
@@ -597,6 +604,24 @@ def long_markdown(results: dict, samples: list[dict], progress: float | None, bu
                   "The ramp is slow to simulate because the clocks run for most of it, at a rising frequency, "
                   "and every cycle's edges are resolved.", ""]
     baseline = results.get(LONG_CONTROLS[0])
+    controls = [results.get(uid) for uid in LONG_CONTROLS]
+    graded = all(c is not None and c.get("pass") for c in controls)
+    within = moves(controls[1], baseline)["within"] if graded else None
+    if within:
+        verdict = "Both controls pass, and `tight` stays within the tolerances."
+    elif within is None:
+        verdict = "**The controls do not show whether `tight` stays within the tolerances**: see the table."
+    else:
+        verdict = "**`tight` moves the control outside the tolerances.**"
+    over = [uid for uid, c in zip(LONG_CONTROLS, controls)
+            if c is not None and c.get("iclk_a") is not None and c["iclk_a"] > run.CURRENT_BUDGET_A]
+    measured = sum(c is not None and c.get("iclk_a") is not None for c in controls)
+    budget = f"{run.CURRENT_BUDGET_A * 1e6:.1f} uA budget"
+    if len(over) == len(LONG_CONTROLS):
+        current = f"The current in both is over the {budget}: the recorded miss stands."
+    else:
+        current = (f"The current is over the {budget} in {len(over)} of the {measured} controls that report it "
+                   f"({len(LONG_CONTROLS)} are expected).")
     lines += ["## `fast10us` control on the same inputs", "",
               f"A changed setting counts only if f_osc stays within {run.FREQ_TOL:.0%}, I_gen within "
               f"{run.CURRENT_TOL:.0%}, and overlap and dead time within {run.TIMING_TOL_S * 1e9:g} ns of the "
@@ -614,15 +639,13 @@ def long_markdown(results: dict, samples: list[dict], progress: float | None, bu
                      f"{num(worst(c, 'dead'), 1e9)} | {num(m['f_rel'], 100, 2)}% | {num(m['i_rel'], 100, 2)}% | "
                      f"{num(m['overlap_delta_s'], 1e9)} | {num(m['dead_delta_s'], 1e9)} | "
                      f"{'-' if m['within'] is None else 'yes' if m['within'] else '**no**'} |")
-    lines += ["", f"The current in both is over the {run.CURRENT_BUDGET_A * 1e6:.1f} uA budget: the recorded miss "
-              "stands.", "", "## The 99 `slow100ms` grid points", "",
+    lines += ["", f"{verdict} {current}", "", "## The 99 `slow100ms` grid points", "",
               "All 99 are **not run**. "
               + ("The `tt` attempt did not complete within " + f"{budget_s:g} s, " if not done else
                  f"The `tt` unit took {num(r.get('wall_s'), 1, 0)} s, ")
-              + f"and a fleet deck is killed at {run.UNIT_TIMEOUT_S:g} s (job ceiling 3600 s), so no unit of this "
-              "ramp fits a fleet job with `tight`, the setting that gets past the solver aborts without moving the "
-              "`fast10us` control. An unsubmitted unit is "
-              "not a pass.", "", "## Reproducing", "", "```sh",
+              + f"and a fleet deck is killed at {run.UNIT_TIMEOUT_S:g} s (job ceiling 3600 s), so the grid is "
+              "deferred on the strength of this one `tt`, 27 C, 1.20 V unit. The run time at the other grid points "
+              "is unmeasured. An unsubmitted unit is not a pass.", "", "## Reproducing", "", "```sh",
               "export PDK_ROOT=...   # an IHP-Open-PDK install",
               *[f"python3 sim/clock-gen/slowramp.py long sim/clock-gen/_build/long {uid} 1800"
                 for uid in LONG_CONTROLS],
@@ -649,10 +672,13 @@ def write_long_record(out: Path, record_id: str) -> None:
     progress_file = directory / "progress.jsonl"
     samples = ([json.loads(ln) for ln in progress_file.read_text().splitlines()]
                if progress_file.is_file() else [])
-    reached = re.findall(r"Reference value :\s*(-?[0-9.e+-]+)",
-                         (directory / "stdout.txt").read_text(errors="replace"))
-    # the last progress line of a killed process may be cut off mid-number
-    progress = float(reached[-2]) if len(reached) > 1 else None
+    differing = [key for key in LONG_IDENTITY
+                 if len({r.get(key) for r in results.values()}) != 1 or results[LONG_SLOW].get(key) is None]
+    if differing:
+        raise SystemExit(f"the selected attempts under {out} differ in, or lack, {differing}; "
+                         "rerun the controls on the slow unit's inputs")
+    reached = progress_values((directory / "stdout.txt").read_bytes())
+    progress = reached[-1] if reached else None
     note = out / "NOTE.md"
     text = long_markdown(results, samples, progress, budget_s, record_id,
                          note.read_text() if note.is_file() else "")
