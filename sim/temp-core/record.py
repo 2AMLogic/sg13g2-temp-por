@@ -254,7 +254,8 @@ def unfinished_state(out_dir: Path, u: run.Unit) -> tuple[str, str]:
     return "ran, did not finish", solver_message(stderr)
 
 
-def collect(out_dir: Path, campaign: list[run.Unit] | None = None) -> tuple[dict, dict]:
+def collect(out_dir: Path, campaign: list[run.Unit] | None = None,
+            verify=None) -> tuple[dict, dict]:
     """({unit: values}, {unit id: selected stdout}) over ``campaign``, the
     nine-corner grid by default.
 
@@ -263,6 +264,7 @@ def collect(out_dir: Path, campaign: list[run.Unit] | None = None) -> tuple[dict
     unit that never finishes, for its failure diagnostic.
     """
     values, streams = {}, {}
+    verify = verify or verify_output
     for u in run.units() if campaign is None else campaign:
         values[u] = {}
         rejected = []
@@ -270,7 +272,7 @@ def collect(out_dir: Path, campaign: list[run.Unit] | None = None) -> tuple[dict
             data = find_stdout(directory, u)
             if not data:
                 continue
-            evidence, reason = verify_output(run.deck(u, attempt), data, entries(directory, u))
+            evidence, reason = verify(run.deck(u, attempt), data, entries(directory, u))
             if reason:
                 rejected.append(f"attempt {attempt}: {reason}")
                 continue
@@ -778,7 +780,8 @@ def breakdown_table(g: Grid, fc: dict) -> list[str]:
            "of the first cut minus the same difference of the variant. "
            "`fc_cascode` raises the mirror, cascodes, bias copy, startup and amplifier "
            "PMOS rail by 0.24 V. The paired effect of that intervention covers all of "
-           "those changes. An individual cascode-headroom share remains unassigned.", "",
+           "those changes and is not counted as a share; `fc_hr` is the isolated "
+           "cascode-headroom control.", "",
            "| variant | experiment | E 125 C, 1.08 V (K) | E 125 C, 1.20 V (K) | supply-induced (K) | paired effect (K) |",
            "|---|---|---|---|---|---|"]
     ab = {(v, vdd): g.get(v, "fast10us", "tt", 125, vdd).get("ab")

@@ -1,6 +1,7 @@
 # `ptat_ctat_core`: design note (issues #26 and #85)
 
-An offset-cancelled PTAT/CTAT core on a `pnpMPA` pair. **Second cut**: nothing
+An offset-cancelled PTAT/CTAT core on a `pnpMPA` pair. **Second cut, PTAT
+buffer resized** (issue #85): nothing
 here is optimised or laid out, and no spec row is claimed. Simulated numbers
 are in `sim/temp-core/records/`; the first cut (`a72ccdf`) is frozen in
 `sim/temp-core/first-cut/` for comparison. Schematic: `ptat_ctat_core.sch`; netlist:
@@ -29,6 +30,14 @@ klt netlist ptat_ctat_core.sch -o ptat_ctat_core.spice --block --pdk ihp-sg13g2 
   now takes a quarter of the reference bias through RC (1530 um), and the drop
   is nearly temperature-independent.
 - **PTAT buffer.** Chopped amplifier, PMOS output stage, Miller RZ-CM.
+  **Resized** after the second cut: at +125 C and 1.08 V the input pair had
+  only about 0.06 to 0.11 V of drain-source voltage, and the pin read 11 mV
+  below `pt`. A smaller input pair (`BMN1/2` 16u to 4u, so its source sits
+  lower) and a load and output device sized so the two first-stage drains sit
+  at the same voltage (`BMP1/2` 5u to 2.5u, `BMPO` 10u to 20u) bring pin minus
+  `pt` to within 0.5 mV in the finished `tt` runs, at the same current.
+  The match of those drains was tuned on the PDK models; mismatch is not
+  sampled.
 - **CTAT buffer.** The same amplifier without chopping, on the Q1 emitter.
 - **Startup.** MSP copies half the mirror current into a 36-device NMOS stack
   (18 in the first cut, with a full-current copy). Until current flows,
@@ -109,6 +118,22 @@ the reference bias, the cascode sink at a quarter, the startup copy at a half,
 and the amplifier on a half-current copy of the mirror current.
 
 ## Results (`tt` unless the record says otherwise)
+
+Resized buffer, `sim/temp-core/records/2026-12-29-buffer-resize.md` (the
+current netlist; the second-cut figures further down are history):
+
+- Error after the ideal gain trim at +125 C: -0.31 K at 1.08 V and -0.99 K at
+  1.20 V (second cut as merged: -4.93 and -2.03 K). Over the 24 of 27
+  `tt`/`ss`/`ff` points that finished: -2.65 to +1.92 K. Three -40 C points
+  have no result, so the proposed +/-3 K is not shown at them.
+- Reference plus core plus buffers: 10.98 uA at 25 C (diagnostic model), over
+  the 10 uA of proposed row 6 before the reset path and oscillator: a miss.
+- **Open fault:** on the `slow100ms` ramp at -40 C and 1.08 V the core locks
+  into a high-current state (issue #136). The second cut as merged does the
+  same. `fast10us` and brown-out at that point end active.
+- The real-clock comparison of issue #90 used the second-cut netlist and
+  applies to it only.
+
 
 First cut, `sim/temp-core/records/2026-12-25-tt-local.md` (31 of 267 units):
 
