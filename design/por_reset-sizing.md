@@ -1058,6 +1058,70 @@ start for the step (more coupling through `C2`, re-checking rows 4a and 4b)
 or an output stage that switches at a higher `flt` on a 0.4 V rail remain
 untried.
 
+### Finger width of the output devices at a 0.4 V rail (#83, sixth increment)
+
+The export is unchanged (`975cc744…`). The netlist draws every device with
+`ng=1`, and at a 0.4 V rail and −40 °C the model's `sg13_lv_pmos` current
+does not rise with single-finger width
+([record](../sim/reset-path/records/2026-12-29-pmos-finger-width.md),
+`sim/reset-path/width_probe.py`, one operating-point deck at `wcs`;
+L = 0.5 µm, gate at ground, drain at half the rail):
+
+| Total width, as drawn | Current at 0.4 V | Current at 1.2 V |
+|---|---:|---:|
+| 12 µm, one finger (`IBP` today) | 369 nA | 584 µA |
+| 20 µm, one finger | 192 nA | 861 µA |
+| 36 µm, one finger | 2.9 nA | 918 µA |
+| 36 µm, `ng=6` | 1.14 µA | 1.78 mA |
+| 12 µm × `m=12` | 4.43 µA | 7.01 mA |
+
+Two consequences:
+
+- The second-stage increment's `IBP` 36 µm trial widened a single finger. It
+  removed most of the low-rail current instead of adding to it, so its slower
+  step does not show that a stronger output inverter cannot help. Strength
+  has to be added with `m`.
+- `XIBN` (20 µm) and `XON` (100 µm) are also single fingers in the netlist. A
+  fingered layout is a different device to the model at this rail: the
+  extracted netlist has to be re-simulated for rows 4a to 4c, and the `XON`
+  sink figure under "Output at 0.4 V" holds for the single-finger device only.
+
+**Probe with multiplied output devices**
+([record](../sim/reset-path/records/2026-12-29-step-inverter-strength.md),
+the same 16 points as the fifth increment). `inv_*` candidates sit on
+`csn_oa_w1_ianb20`, `clamp_inv_*` on the rail-leak clamp. A dip fails when the
+loaded pin crosses half-rail; a step is missed when the pin is above 0.20 V at
+or after the 3 µs deadline. The 3 µs fault at 0.60 V asserts at every point of
+every netlist.
+
+| Netlist (`IBP`/`IBN`/`ON` multipliers, `RF`) | Dip failures | 0.40 V step misses | Slowest 0.40 V step (µs) | Lowest tested step met at all 16 |
+|---|---:|---:|---:|---:|
+| export | 0 | 11 | 36.519 | 0.55 V |
+| `csn_oa_w1_ianb20` (1/1/1, 1044 µm) | 0 | 8 | 4.585 | 0.55 V |
+| `inv_p12n4` (12/4/1, 1044 µm) | 0 | 8 | 4.055 | 0.55 V |
+| `inv_p12n8_rf700` (12/8/2, 700 µm) | 1 | 3 | 3.307 | 0.45 V |
+| `clamp_inv_p12n6` (12/6/2, 1044 µm) | 0 | 5 | 3.823 | 0.50 V |
+| `clamp_inv_p12n8_rf850` (12/8/2, 850 µm) | 0 | 3 | 3.346 | 0.45 V |
+| `clamp_inv_p12n8_rf700` (12/8/2, 700 µm) | 4 | 0 | 2.902 | 0.40 V |
+
+- `clamp_inv_p12n8_rf850` is the closest netlist that keeps the dip at all 16
+  points. It misses only at `wcs`, −40 °C (3.326, 3.339 and 3.346 µs at 1.08,
+  1.20 and 1.32 V).
+- `clamp_inv_p12n8_rf700` meets the 0.40 V step at all 16 points, so the
+  deadline is reachable at the 1.08 V cold corner. It fails the dip at
+  `bcs_m40_108`, `bcs_125_132`, `res_bcs_125_132` and `res_bcs_m40_132`. The
+  shorter `RF` also shortens the time constant that rejects the dip.
+- The open trade is therefore dip rejection at the fast resistor and capacitor
+  corners against step delay at the slow ones. Restoring the dip at `RF` =
+  700 µm (more `CF` or `C2`), or a value between 700 and 850 µm, is untested.
+
+"Met" reads the pin from the deadline to the recovery; a rise between first
+assertion and the deadline is not checked. No candidate has a 99-unit result,
+`nocap` controls, a row 4d or supply-current measurement, and each step is
+timed with the export's falling trip. Gate area (`w × l × m`) of
+`clamp_inv_p12n8_rf850` is about 170 µm² above the export (`IBP` +66, `IBN`
++70, `ON` +15, clamp 11, second stage 8), and `RF` is 194 µm² smaller.
+
 ## Output at 0.4 V
 
 `ON` is 100 µm / 0.15 µm (W / L = 667) so that it can hold `RST_N` low at

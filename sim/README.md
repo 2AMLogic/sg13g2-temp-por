@@ -75,6 +75,11 @@ one-corner local DC probe of the reset comparator (issue #82): it drives
 equal, with the device operating points at the decision. A debug probe, never
 a grid; its measurements are quoted in `design/por_reset-sizing.md`.
 
+`python3 sim/reset-path/width_probe.py OUT [RECORD_ID]` is a one-corner local
+operating-point probe of the output PMOS current against finger width at a 0.4 V
+and a 1.2 V rail; with `RECORD_ID` it appends the table under `records/`. It
+needs `PDK_ROOT` set.
+
 `python3 sim/reset-path/step_probe.py submit OUT/ID [--netlist NAME=FILE ...]`
 sends one small deck per point to the batch fleet (about ten seconds each on
 a `c7i.4xlarge`): the 1 µs dip, the 3 µs fault at 0.60 V and four
