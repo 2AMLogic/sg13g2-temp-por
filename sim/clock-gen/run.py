@@ -603,10 +603,10 @@ def startup(t, y, t_from: float, t_until: float) -> dict:
         if any(grades[-1]["end"] <= edge < t_until for _, edge in stray):
             first_good = len(grades)
     # a wrong step ends the run one period in, so a short run shows no phase order
-    if len(grades) - first_good < len(PHASE_ORDER):
+    if len(grades) - first_good < len(PHASES):
         verdict["problems"] = [idle_problem(name, start, end) for name, start, end in idle if end == t_until]
         if not verdict["problems"]:
-            verdict["problems"] = [f"no run of {len(PHASE_ORDER)} counting chop periods in phase order "
+            verdict["problems"] = [f"no run of {len(PHASES)} counting chop periods in phase order "
                                    f"reaches {t_until:.6g} s from {t_from:.6g} s"]
         return verdict
     t_valid = grades[first_good]["rise"]

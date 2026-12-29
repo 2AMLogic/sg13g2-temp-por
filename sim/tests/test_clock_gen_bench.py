@@ -1287,6 +1287,11 @@ class RecordTests(unittest.TestCase):
         self.assertIn("VDD PWL 0 us: 0 V, 10 us: 1.2 V", v)
         self.assertIn("overlap <= 1 ns and dead time <= 5 ns", v)
 
+    def test_record_states_the_minimum_run_for_startup_and_recovery(self):
+        good, _, _, _ = self._results()
+        text = record.markdown({"fast10us_max": good}, "conditions")
+        self.assertIn(f"at least {len(run.PHASES)} consecutive full chop periods in phase order", text)
+
     def test_record_renders_the_observed_solver_and_missing_tlast(self):
         slow = {"solver": "method=trap", "pass": False, "tlast": None, "completed": False,
                 "solver_message": "fatal: could not load device model", "wave": "slow100ms",

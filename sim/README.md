@@ -146,8 +146,11 @@ at VDD/2. The grader requires a resolved measurement of p1 → p2, p2 → p3,
 and p3 → p1 in each steady window. A clock is idle after more than two
 nominal periods without a rising crossing (5 µs for the oscillator, 10 µs
 for chop). An idle interval fails the steady window and moves the
-startup or recovery search past the pause. The clocks must remain active
-through the next dip or the end of the run for that search to report a time.
+startup or recovery search past the pause. To report a time, the search
+must find a run of at least three consecutive full chop periods in phase
+order (one full phase cycle). Every full period from the start of that run
+must count in phase order, and both clocks must remain active through the
+next dip or the end of the run.
 
 `python3 sim/clock-gen/run.py submit OUT [REGEX]` reserves a fresh campaign
 directory, runs the decks through `klt sim` with `--wait-for-capacity 600`
