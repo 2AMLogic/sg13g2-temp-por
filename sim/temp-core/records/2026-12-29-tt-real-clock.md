@@ -1,6 +1,6 @@
 # Temperature core on the real clock generator, 2026-12-29-tt-real-clock
 
-> **Original fleet comparison awaits sequence verification.**
+> **The original fleet averages are unverified.** The archived job lacks the raw waveforms needed to check the cancellation sequences.
 
 `tt`, 27 C, 1.20 V, schematic level, one point. **Mismatch was not sampled**; no layout parasitics. No spec row or bound is graded.
 
@@ -11,7 +11,7 @@
 - Generator `design/clock_gen.spice` sha256 `8090f9d106c6af738022a75f96004f247552805959f301750989267a535fae56`.
 - Fleet job `klt-sim-9333c5551bb7` on `c7i.4xlarge`.
 
-The [source manifest](2026-12-29-tt-real-clock/sources.json.gz) was reconstructed from the reviewed source. All six regenerated decks match the archived fleet deck hashes.
+The job predates submission-time source manifests. The [reconstructed manifest](2026-12-29-tt-real-clock/sources.json.gz) uses the sources at `c83e66b`. Each of the six regenerated decks matches the archived deck byte for byte and has the SHA-256 in the fleet report.
 
 ## Conditions, written down before the run (`sim/temp-core/realclock.py`)
 
@@ -32,7 +32,7 @@ The corrected reducer validates the chop pulses and phase rotation through both 
 
 ### Real minus ideal
 
-| reference | model | PTAT (mV) | CTAT (mV) | within 1 mV |
+| reference | model | original PTAT (mV) | original CTAT (mV) | within 1 mV before sequence verification |
 |---|---|---|---|---|
 | matched | default | -0.212 | -0.004 | yes |
 | nominal | default | -0.235 | -0.006 | yes (not graded) |

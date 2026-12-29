@@ -2,6 +2,7 @@
 """The clock_gen grid and the real-clock core comparison (issue #90)."""
 
 import gzip
+import hashlib
 import importlib.util
 import io
 import json
@@ -277,6 +278,22 @@ class RealClockFleetTests(unittest.TestCase):
         self.assertIn("mixed inputs", text)
         self.assertIn("method=trap", text)
 
+    def test_archived_waveforms_reproduce_the_record_without_using_saved_averages(self):
+        expected = self.results()
+        with patch.object(realclock, "HERE", self.out):
+            realclock.write_record(self.out, "replay")
+        archive = self.out / "records" / "replay"
+        self.assertEqual(json.loads(gzip.decompress((archive / "results.json.gz").read_bytes())), expected)
+        (archive / "results.json.gz").unlink()
+        scratch = self.out / "scratch"
+        scratch.mkdir()
+        alias = self.out / "tmp"
+        alias.symlink_to(scratch, target_is_directory=True)
+        with patch.object(tempfile, "tempdir", str(alias)):
+            self.assertEqual(realclock.check(archive), expected)
+        (archive / "real.raw.gz").unlink()
+        self.assertEqual(realclock.compare(realclock.check(archive))["matched"]["model"], "selft0")
+
 
 class RealClockTests(unittest.TestCase):
     def test_real_and_ideal_decks_differ_only_in_the_clocks(self):
@@ -292,13 +309,45 @@ class RealClockTests(unittest.TestCase):
         self.assertAlmostEqual(realclock.mean(array("d", [0, 1, 2]), array("d", [0, 1, 2]), 0.5, 1.5), 1.0)
 
     def test_tolerance_and_model_fallback(self):
-        a, b = {"ptat_v": 0.5, "ctat_v": 0.6}, {"ptat_v": 0.5009, "ctat_v": 0.6}
+        a = {"ptat_v": 0.5, "ctat_v": 0.6, "verified_chop_rises": 49,
+             "verified_through_s": realclock.STOP_S,
+             "inputs": {"solver": "gear", "embedded_netlists": {"ptat_ctat_core": "core", "por_vref": "ref"}}}
+        b = {**a, "ptat_v": 0.5009}
         c = realclock.compare({"real_selft0": a, "matched_selft0": b})
         self.assertTrue(c["matched"]["within"])
         self.assertEqual(c["matched"]["model"], "selft0")
         self.assertIsNone(c["nominal"])
-        c = realclock.compare({"real": a, "matched": {"ptat_v": 0.5, "ctat_v": 0.6011}})
+        c = realclock.compare({"real": a, "matched": {**a, "ctat_v": 0.6011}})
         self.assertFalse(c["matched"]["within"])
+
+    def test_historical_manifest_identifies_decks_and_legacy_averages_are_unverified(self):
+        archive = SIM / "temp-core" / "records" / "2026-12-29-tt-real-clock"
+
+        def read(name):
+            return json.loads(gzip.decompress((archive / f"{name}.json.gz").read_bytes()))
+
+        sources = read("sources")
+        report = read("report")
+        self.assertEqual(set(sources), {unit["id"] for unit in report["units"]})
+        for unit in report["units"]:
+            uid = unit["id"]
+            digest = hashlib.sha256(gzip.decompress((archive / f"{uid}.spice.gz").read_bytes())).hexdigest()
+            self.assertEqual(sources[uid]["deck_sha256"], digest)
+            self.assertEqual(unit["deck_sha256"], digest)
+        legacy = read("results")
+        self.assertIsNone(realclock.compare(legacy)["matched"])
+        self.assertIn("NOT MEASURED", realclock.markdown(legacy, "historical", report))
+
+    def test_local_submission_uses_two_workers_and_the_same_decks_as_batch(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(realclock.subprocess, "call", return_value=0) as invoke:
+            out = Path(tmp) / "run"
+            self.assertEqual(realclock.main(["local", str(out)]), 0)
+            request = json.loads((out / "request.json").read_bytes())
+            self.assertEqual(request["backend"], "local-parallel")
+            self.assertEqual(request["options"]["max_workers"], 2)
+            self.assertNotIn("--wait-for-capacity", invoke.call_args.args[0])
+            for unit in request["decks"]:
+                self.assertEqual((out / unit["deck"]).read_text(), realclock.deck(unit["id"]))
 
 
 if __name__ == "__main__":

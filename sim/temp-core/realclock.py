@@ -3,7 +3,8 @@
 (issue #90), at tt, 27 C, 1.20 V, 10 us ramp from a discharged rail.
 
     python3 sim/temp-core/realclock.py submit OUT      # one klt sim job
-    python3 sim/temp-core/realclock.py check OUT       # print the comparison
+    python3 sim/temp-core/realclock.py local OUT       # same decks, two local workers
+    python3 sim/temp-core/realclock.py check OUT       # campaign or archived record directory
     python3 sim/temp-core/realclock.py record OUT ID   # append records/ID*
 
 Written down before the run:
@@ -33,8 +34,10 @@ import importlib.util
 import json
 import math
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
 from bisect import bisect_left, bisect_right
 from itertools import pairwise
 from pathlib import Path
@@ -106,7 +109,7 @@ def deck(uid: str, sources: dict[str, str] | None = None) -> str:
 UIDS = tuple(case + model for model in MODELS for case in CASES)
 
 
-def submit(out: Path) -> int:
+def submit(out: Path, *, local: bool = False) -> int:
     # Reserve a fresh campaign so a prior report cannot be reused by submit.
     (out / "decks").mkdir(parents=True)
     sources = netlist_sources()
@@ -122,11 +125,13 @@ def submit(out: Path) -> int:
         entries.append({"id": uid, "deck": f"decks/{uid}.spice", "outputs": [f"{uid}.raw"],
                         "timeout_s": TIMEOUT_S})
     clock.write_json(out / "sources.json", submitted)
-    clock.write_json(out / "request.json", {"backend": "batch", "models": {"pdk": "ihp-sg13g2"},
-                                            "decks": entries, "options": {"max_workers": 8}})
+    backend = "local-parallel" if local else "batch"
+    clock.write_json(out / "request.json", {"backend": backend, "models": {"pdk": "ihp-sg13g2"},
+                                            "decks": entries, "options": {"max_workers": 2 if local else 8}})
+    extra = [] if local else ["--wait-for-capacity", "600"]
     with (out / "stdout.json").open("w") as so, (out / "stderr.log").open("w") as se:
-        return subprocess.call(["klt", "sim", str(out / "request.json"), "--backend", "batch",
-                                "--wait-for-capacity", "600", "-o", str(out / "artifacts"),
+        return subprocess.call(["klt", "sim", str(out / "request.json"), "--backend", backend,
+                                *extra, "-o", str(out / "artifacts"),
                                 "--report-out", str(out / "report.json"), "--format", "json"],
                                stdout=so, stderr=se)
 
@@ -292,8 +297,17 @@ def results(out: Path) -> dict[str, dict]:
     return found
 
 
-def valid(run: dict) -> bool:
-    return "problem" not in run and all(k in run and math.isfinite(run[k]) for k in ("ptat_v", "ctat_v"))
+def measurement_problem(run: dict) -> str | None:
+    if "problem" in run:
+        return run["problem"]
+    if not (run.get("verified_chop_rises", 0) >= 3 * 2 * SEQS + 1
+            and run.get("verified_through_s", 0) >= STOP_S - 1e-9):
+        return "no verified phase rotation through both averaging windows and the final partial sequence"
+    if not all(common_inputs(run)):
+        return "missing solver or circuit identity"
+    if not all(math.isfinite(run.get(k, math.nan)) for k in ("ptat_v", "ctat_v")):
+        return "missing or nonfinite core voltage"
+    return None
 
 
 def common_inputs(run: dict) -> tuple:
@@ -309,7 +323,8 @@ def compare(found: dict) -> dict:
     for other in ("matched", "nominal"):
         for model in MODELS:
             a, b = found.get("real" + model, {}), found.get(other + model, {})
-            if valid(a) and valid(b) and common_inputs(a) == common_inputs(b):
+            if (measurement_problem(a) is None and measurement_problem(b) is None
+                    and common_inputs(a) == common_inputs(b)):
                 d = {k: a[f"{k}_v"] - b[f"{k}_v"] for k in ("ptat", "ctat")}
                 out[other] = {"model": model.strip("_") or "default", **d,
                               "within": all(abs(v) <= TOL_V for v in d.values())}
@@ -373,19 +388,20 @@ def markdown(found: dict, record_id: str, report: dict) -> str:
              f"Ideal chop periods: matched {CHOP_MATCHED_S * 1e6:.4f} us "
              f"(190.60 kHz), nominal {core.CHOP_S * 1e6:g} us. The matched comparison is graded.", "",
              "## Runs", "",
-             "| unit | chop period (us) | PTAT (V) | CTAT (V) | PTAT change from the previous window (mV) "
-             "| CTAT change (mV) | I_VDD (uA) | wall (s) | problem |", "|---|---|---|---|---|---|---|---|---|"]
+             "| unit | verified chop rises | chop period (us) | PTAT (V) | CTAT (V) | PTAT change from the previous window (mV) "
+             "| CTAT change (mV) | I_VDD (uA) | wall (s) | problem |", "|---|---|---|---|---|---|---|---|---|---|"]
     for uid in UIDS:
         r = found.get(uid)
         if r is None:
-            lines.append(f"| `{uid}` | - | - | - | - | - | - | - | not returned |")
-        elif not valid(r):
+            lines.append(f"| `{uid}` | - | - | - | - | - | - | - | - | not returned |")
+        elif (problem := measurement_problem(r)) is not None:
             detail = r.get("solver_message")
-            message = r["problem"] + (f". {detail}" if detail else "")
-            lines.append(f"| `{uid}` | - | - | - | - | - | - | {r.get('wall_s') or '-'} | {message} |")
+            message = problem + (f". {detail}" if detail else "")
+            lines.append(f"| `{uid}` | - | - | - | - | - | - | - | {r.get('wall_s') or '-'} | {message} |")
         else:
             wall = r.get("wall_s")
-            lines.append(f"| `{uid}` | {r['chop_period_s'] * 1e6:.4f} | {r['ptat_v']:.6f} | {r['ctat_v']:.6f} | "
+            lines.append(f"| `{uid}` | {r['verified_chop_rises']} | {r['chop_period_s'] * 1e6:.4f} "
+                         f"| {r['ptat_v']:.6f} | {r['ctat_v']:.6f} | "
                          f"{(r['ptat_v'] - r['ptat_v_before']) * 1e3:+.3f} | "
                          f"{(r['ctat_v'] - r['ctat_v_before']) * 1e3:+.3f} | {r['idd_a'] * 1e6:.3f} | "
                          f"{'-' if wall is None else f'{wall:.0f}'} | - |")
@@ -403,11 +419,41 @@ def markdown(found: dict, record_id: str, report: dict) -> str:
                   "(ideal sources cost VDD nothing), against the 1.0 uA oscillator-and-divider budget at "
                   f"1.20 V, 27 C: {'**over (miss)**' if d > clock.CURRENT_BUDGET_A else 'within'}. It includes "
                   "the charge of the core's switch gates."]
-    lines += ["", "## Reproducing", "", "```sh",
-              "python3 sim/temp-core/realclock.py submit sim/temp-core/_build/realclock",
+    backend = report.get("backend")
+    command = "local" if backend in ("local", "local-parallel") else "submit"
+    lines += ["", "## Reproducing", "",
+              "Recompute the sequence checks and averages from the archived waveforms.", "", "```sh",
+              f"python3 sim/temp-core/realclock.py check sim/temp-core/records/{record_id}", "```", "",
+              "To run the decks again with the same backend, use a fresh output directory.", "", "```sh",
+              f"python3 sim/temp-core/realclock.py {command} sim/temp-core/_build/realclock",
               "python3 sim/temp-core/realclock.py check sim/temp-core/_build/realclock", "```", "",
-              f"The decks, logs and simulator report are in [`{record_id}/`]({record_id}/).", ""]
+              f"The submitted inputs, returned waveforms, logs and simulator report are in [`{record_id}/`]({record_id}/).", ""]
     return "\n".join(lines)
+
+
+def record_files(out: Path) -> dict[str, Path]:
+    files = {name: out / name for name in ("report.json", "request.json", "sources.json")}
+    for uid in UIDS:
+        files[f"{uid}.spice"] = out / "decks" / f"{uid}.spice"
+        unit = out / "artifacts" / uid
+        files[f"{uid}.raw"] = unit / f"{uid}.raw"
+        for stream in ("stdout", "stderr"):
+            files[f"{uid}.{stream}.txt"] = unit / f"{stream}.bin"
+    return files
+
+
+def check(directory: Path) -> dict:
+    if not (directory / "report.json.gz").is_file():
+        return results(directory)
+    with tempfile.TemporaryDirectory() as tmp:
+        out = Path(tmp).resolve()
+        for name, path in record_files(out).items():
+            archive = directory / f"{name}.gz"
+            if archive.is_file():
+                path.parent.mkdir(parents=True, exist_ok=True)
+                with gzip.open(archive, "rb") as src, path.open("wb") as dest:
+                    shutil.copyfileobj(src, dest)
+        return results(out)
 
 
 def write_record(out: Path, record_id: str) -> None:
@@ -419,25 +465,18 @@ def write_record(out: Path, record_id: str) -> None:
     report = json.loads((out / "report.json").read_text())
     text = markdown(found, record_id, report)
     target.mkdir(parents=True)
-    files = {"report.json": out / "report.json", "request.json": out / "request.json",
-             "sources.json": out / "sources.json", "results.json": None}
-    for uid in UIDS:
-        files[f"{uid}.spice"] = out / "decks" / f"{uid}.spice"
-        for stream in ("stdout", "stderr"):
-            files[f"{uid}.{stream}.txt"] = out / "artifacts" / uid / f"{stream}.bin"
-    for name, path in files.items():
-        data = json.dumps(found, indent=1).encode() if path is None else (
-            path.read_bytes() if path.is_file() else None)
-        if data is not None:
-            (target / f"{name}.gz").write_bytes(gzip.compress(data, mtime=0))
+    (target / "results.json.gz").write_bytes(gzip.compress(json.dumps(found, indent=1).encode(), mtime=0))
+    for name, path in record_files(out).items():
+        if path.is_file():
+            (target / f"{name}.gz").write_bytes(gzip.compress(path.read_bytes(), mtime=0))
     document.write_text(text)
 
 
 def main(argv: list[str]) -> int:
-    if argv[:1] == ["submit"] and len(argv) == 2:
-        return submit(Path(argv[1]).resolve())
+    if len(argv) == 2 and argv[0] in ("submit", "local"):
+        return submit(Path(argv[1]).resolve(), local=argv[0] == "local")
     if argv[:1] == ["check"] and len(argv) == 2:
-        found = results(Path(argv[1]).resolve())
+        found = check(Path(argv[1]).resolve())
         print(json.dumps({"runs": found, "compare": compare(found)}, indent=1))
         return 0
     if argv[:1] == ["record"] and len(argv) == 3:
