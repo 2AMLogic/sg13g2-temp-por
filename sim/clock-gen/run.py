@@ -1220,8 +1220,11 @@ def link_latest(unit_dir: Path, directory: Path) -> None:
     link.replace(unit_dir / "latest")
 
 
-def run_local(out: Path, u: Unit) -> dict:
-    """Run the deck, then keep it with its logs, raw and grade in a new attempt."""
+def run_local(out: Path, u: Unit, budget_s: float | None = None) -> dict:
+    """Run the deck, then keep it with its logs, raw and grade in a new attempt.
+
+    `budget_s` bounds the wall time; a unit killed at it exits 124, as under
+    `timeout`, and is not a completion."""
     unit_dir = out / u.uid
     unit_dir.mkdir(parents=True, exist_ok=True)
     directory = Path(tempfile.mkdtemp(prefix="attempt-", dir=unit_dir))
@@ -1233,7 +1236,11 @@ def run_local(out: Path, u: Unit) -> dict:
     t0 = time.monotonic()
     with (directory / "stdout.txt").open("w") as so, (directory / "stderr.txt").open("w") as se:
         try:
-            code = subprocess.call(["ngspice", "-b", deck_path.name], cwd=directory, stdout=so, stderr=se)
+            code = subprocess.call(["ngspice", "-b", deck_path.name], cwd=directory, stdout=so, stderr=se,
+                                   **({} if budget_s is None else {"timeout": budget_s}))
+        except subprocess.TimeoutExpired:
+            se.write(f"\nngspice was killed at the {budget_s:g} s timeout\n")
+            code = 124
         except OSError as exc:
             se.write(f"Could not start ngspice: {exc}\n")
             code = 127

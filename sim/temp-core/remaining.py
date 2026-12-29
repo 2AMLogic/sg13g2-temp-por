@@ -71,12 +71,7 @@ class Data:
         return f"{x:.{digits}f} {record.model(v)}"
 
 
-def verify(deck: str, data: bytes, rows: list[dict]) -> tuple[dict, str | None]:
-    evidence, reason = record.verify_output(deck, data, rows)
-    mine = [e for e in rows if e.get("deck_sha256") == evidence["deck_sha256"]]
-    if reason and mine and not any(e.get("stdout_sha256") for e in mine):
-        return {**evidence, "stdout_hash_reported": False}, None
-    return evidence, reason
+verify = record.verify_allowing_no_stdout_hash
 
 
 def buffer_error_mv(v: dict):

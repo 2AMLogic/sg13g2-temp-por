@@ -790,6 +790,9 @@ class BenchTests(unittest.TestCase):
                 text = record.sweep_markdown(out, values, "t")
         # another netlist than the baseline's: nothing is borrowed from it
         self.assertIn("a missing nominal value is not borrowed", current)
+        self.assertIn("No nominal-clock comparison with an earlier run", current)
+        self.assertNotIn("PTAT baseline (V)", current)
+        self.assertIn("PTAT baseline (V)", text)
         self.assertNotIn("*/", current)
         self.assertIn("27 C PTAT, `n/a V` from this run", current)
         # no nominal unit has a result, so the record must not claim one run

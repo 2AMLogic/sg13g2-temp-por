@@ -146,6 +146,18 @@ def verify_output(deck: str, data: bytes, rows: list[dict]) -> tuple[dict, str |
     return evidence, "stdout differs from the reported hash"
 
 
+def verify_allowing_no_stdout_hash(deck: str, data: bytes,
+                                   rows: list[dict]) -> tuple[dict, str | None]:
+    """`verify_output`, but a run whose report gives no stdout hash at all
+    (klayout-tools#11902) is accepted on its deck hash and marked so. A
+    reported hash that differs is still refused."""
+    evidence, reason = verify_output(deck, data, rows)
+    mine = [e for e in rows if e.get("deck_sha256") == evidence["deck_sha256"]]
+    if reason and mine and not any(e.get("stdout_sha256") for e in mine):
+        return {**evidence, "stdout_hash_reported": False}, None
+    return evidence, reason
+
+
 def reported(out_dir: Path, u) -> tuple[str, str]:
     """(status, solver diagnostics) of the last attempt `klt sim` reported."""
     status = message = ""
@@ -899,6 +911,13 @@ def sweep_markdown(out_dir: Path, values: dict, record_id: str) -> str:
                 "`selft=0` on all three reference junctions. A number tagged [D], and every "
                 "error or shift taken against a D trim or nominal value, depends on one. "
                 "Those units remain open for schematic-model retries.", ""]
+    unhashed = sorted(u.uid for u, v in values.items()
+                      if v.get("evidence", {}).get("stdout_hash_reported") is False)
+    if unhashed:
+        out += [f"The batch runner reported no stdout hash for {len(unhashed)} of these units "
+                "(klayout-tools#11902). Each is accepted on its deck hash, and `selected.json.gz` "
+                "marks it `stdout_hash_reported: false` with the hash taken at collection, which "
+                "is not evidence from the runner: " + ", ".join(f"`{x}`" for x in unhashed) + ".", ""]
     sha = hashlib.sha256(run.NETLIST.read_bytes()).hexdigest()
     base = baseline_values()
     record = BASELINE.parent / f"{BASELINE.name}.md"
@@ -1037,9 +1056,12 @@ def sweep_markdown(out_dir: Path, values: dict, record_id: str) -> str:
         out += ["", note_line]
     if borrowed:
         out += ["", f"`*` nominal-clock value from `{BASELINE.name}`, the rerun having none."]
-    if base:
-        out += ["", f"Nominal rerun against `{BASELINE.name}` (its record "
-                + ("states" if same else "does not state") + " this netlist sha256):", "",
+    if base and not same:
+        out += ["", f"No nominal-clock comparison with an earlier run: `{BASELINE.name}` "
+                "is of another netlist."]
+    elif base:
+        out += ["", f"Nominal rerun against `{BASELINE.name}` (its record states this "
+                "netlist sha256):", "",
                 "| T (C) | PTAT rerun (V) | PTAT baseline (V) | difference (mV) "
                 "| CTAT rerun (V) | CTAT baseline (V) | difference (mV) | rerun model |",
                 "|---|---|---|---|---|---|---|---|"]
@@ -1109,7 +1131,7 @@ def write_record(out_dir: Path, record_id: str) -> None:
 
 
 def write_sweep_record(out_dir: Path, record_id: str) -> None:
-    values, streams = collect(out_dir, run.sweep_units())
+    values, streams = collect(out_dir, run.sweep_units(), verify_allowing_no_stdout_hash)
     controls, control_streams = collect_controls(out_dir, values)
     streams.update(control_streams)
     append(out_dir, record_id, sweep_markdown(out_dir, values, record_id), values, streams,

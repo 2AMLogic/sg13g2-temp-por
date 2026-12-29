@@ -514,6 +514,29 @@ class SlowRampTests(unittest.TestCase):
         self.assertEqual(slowramp.slow_outcome({**done, "pass": False})["state"], "completed, not passing")
         self.assertEqual(slowramp.slow_outcome(None)["state"], "not returned")
 
+    def test_a_unit_killed_at_its_run_budget_is_not_a_completion(self):
+        u = next(x for x in slowramp.run.SLOW_RAMP_UNITS if x.uid == slowramp.LONG_SLOW)
+
+        def killed(cmd, **kwargs):
+            self.assertEqual(kwargs["timeout"], 12)
+            kwargs["stdout"].write("Reference value :  4.0e-02 Reference value :  5.0e-02 Reference value :  5.1")
+            raise slowramp.run.subprocess.TimeoutExpired(cmd, kwargs["timeout"])
+
+        with tempfile.TemporaryDirectory() as tmp, \
+                patch.object(slowramp.run.subprocess, "call", killed), \
+                patch.object(slowramp.run, "ngspice_version", return_value="47"):
+            r = slowramp.run.run_local(Path(tmp), u, 12)
+        self.assertEqual(r["exit"], 124)
+        self.assertFalse(r["completed"])
+        self.assertFalse(r["pass"])
+        self.assertIn("killed at the 12 s timeout", r["solver_message"])
+        text = slowramp.long_outcome(r, 0.05, 12)
+        self.assertIn("killed at the 12 s budget", text)
+        self.assertIn("50.000 ms of 101.1 ms (VDD 0.600 V)", text)
+        md = slowramp.long_markdown({slowramp.LONG_SLOW: r}, [], 0.05, 12, "t")
+        self.assertIn("NOT COMPLETED at tt", md)
+        self.assertIn("All 99 are **not run**", md)
+
     def test_trim_raw_keeps_a_valid_file_from_lo_on(self):
         with tempfile.TemporaryDirectory() as tmp:
             raw = Path(tmp) / "x.raw"

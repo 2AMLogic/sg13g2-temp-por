@@ -481,9 +481,10 @@ def sweep_controls(out: Path) -> int:
     on another solver setting (other shunt capacitance, say) is compared with
     the nominal-clock unit of its temperature rerun on that same setting, under
     ``out``/control<attempt>."""
-    from record import collect, collect_controls, needed_controls, unused
+    from record import (collect, collect_controls, needed_controls, unused,
+                        verify_allowing_no_stdout_hash)
 
-    values, _ = collect(out, sweep_units())
+    values, _ = collect(out, sweep_units(), verify_allowing_no_stdout_hash)
     for u, attempt in needed_controls(values):
         if "ptat" not in collect_controls(out, values)[0].get((u.temp, attempt), {}):
             submit(unused(out / f"control{attempt}"), "", "local", attempt, {u.uid}, [u])
