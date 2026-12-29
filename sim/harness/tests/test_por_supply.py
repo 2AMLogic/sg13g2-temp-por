@@ -8,10 +8,14 @@ negative control plants exactly one defect.
 from __future__ import annotations
 
 import contextlib
+import gzip
 import importlib.util
 import io
+import json
+import math
 import tempfile
 import unittest
+from pathlib import Path
 from unittest import mock
 
 from testutil import SIM_DIR  # noqa: F401  (puts sim/ on sys.path)
@@ -254,6 +258,106 @@ class CheckTests(unittest.TestCase):
         self.assertEqual(grades["P2"].verdict, "UNRESOLVED", grades["P2"].codes)
 
 
+    def test_missing_either_dip_window_boundary_is_unresolved(self):
+        stim = stimulus("4b-od-3us")
+        t, vdd = sample(stim)
+        start, end, _ = stim.window
+        held = pin(t, vdd, deglitch=1.0)          # never reasserts
+        full = grade(stim, t, vdd, held)
+        self.assertEqual((full["P1"].verdict, full["P3"].verdict), ("FAIL", "FAIL"))
+        self.assert_passes(grade(stim, t, vdd, pin(t, vdd)))
+        entry = full["P3"].measurements["dips"][0]["overdrive_entry_s"]
+        cuts = {f"end {d:g}": [i for i, x in enumerate(t) if x <= entry + d]
+                for d in (0.25e-6, 1e-6, 2e-6)}
+        cuts["start"] = [i for i, x in enumerate(t) if x >= start + 0.2e-6]
+        for name, keep in cuts.items():
+            with self.subTest(cut=name):
+                cols = [[s[i] for i in keep] for s in (t, vdd, pin(t, vdd))]
+                grades = grade(stim, *cols)
+                for g in grades.values():
+                    self.assertIn(g.verdict, ("UNRESOLVED", "FAIL"), (g.grader, g.codes))
+                    self.assertIn("dip_window_not_covered", g.codes)
+        # A detected failure is not excused by the missing coverage.
+        keep = [i for i, x in enumerate(t) if x <= end - 0.2e-6]
+        grades = grade(stim, *([s[i] for i in keep] for s in (t, vdd, held)))
+        self.assertEqual(grades["P3"].verdict, "FAIL", grades["P3"].codes)
+
+    def test_one_sample_short_of_a_window_boundary_is_unresolved(self):
+        stim = stimulus("rr-od-1us-0p12Vpus")
+        t, vdd = sample(stim)
+        rst = pin(t, vdd, deglitch=1.0)
+        start, end, _ = stim.window
+        # sample() may hold a boundary only to within roundoff.
+        first, last = (min(range(len(t)), key=lambda k: abs(t[k] - x)) for x in (start, end))
+        # Ending on the boundary is covered; so is starting on it (that trace
+        # skips the power-up, so only its coverage is judged).
+        self.assert_passes(grade(stim, t[:last + 1], vdd[:last + 1], rst[:last + 1]))
+        for g in grade(stim, t[first:], vdd[first:], rst[first:]).values():
+            self.assertNotIn("dip_window_not_covered", g.codes)
+        for cut, i, j in (("starts inside", first + 1, len(t)), ("ends inside", 0, last)):
+            with self.subTest(cut=cut):
+                grades = grade(stim, t[i:j], vdd[i:j], rst[i:j])
+                for g in grades.values():
+                    self.assertIn("dip_window_not_covered", g.codes, g.grader)
+                    self.assertNotEqual(g.verdict, "PASS", g.grader)
+
+    def test_malformed_samples_and_time_are_errors(self):
+        stim = stimulus("W-100us")
+        t, vdd = sample(stim)
+        clean = (t, vdd, pin(t, vdd))
+        planted = [(f"column {c} {bad}", c, bad) for c in range(3)
+                   for bad in (math.nan, math.inf, -math.inf)]
+        planted += [("duplicate time", 0, t[4]), ("backwards time", 0, t[3])]
+        for name, column, value in planted:
+            with self.subTest(name):
+                cols = [list(s) for s in clean]
+                cols[column][5] = value
+                self.assertEqual([g.verdict for g in grade(stim, *cols).values()], ["ERROR"] * 3)
+
+    def test_deadline_is_judged_on_the_interpolated_rail(self):
+        def classify(crossing_after_due):
+            stim = stimulus("4b-od-3us")
+            t, vdd = sample(stim)
+            held = por_checks.check_supply(t, vdd, pin(t, vdd), vc=1.2, vrise=VRISE,
+                                           vfall=VFALL, lim=LIM)
+            due = held[0].measurements["dips"][0]["overdrive_entry_s"] + LIM.assert_deadline_s
+            # Rail at 0.588 V at the deadline (or already below 0.4 V), next sample 0.3 V.
+            keep = [(x, v) for x, v in zip(t, vdd) if x < due - 2e-7]
+            tail = [(due - 1e-7, 0.588 if crossing_after_due else 0.3),
+                    (due + 1.9e-7, 0.3)]
+            if crossing_after_due:
+                tail.insert(1, (due, 0.588))
+            keep += tail + [(x, v) for x, v in zip(t, vdd) if x > due + 4e-7]
+            t, vdd = map(list, zip(*keep))
+            # Held released through the dip, at 0.3 V too: no valid low at all.
+            rst = pin(t, vdd, deglitch=1.0, force=[(due - 1e-6, 1.0, True)])
+            grades = por_checks.check_supply(t, vdd, rst, vc=1.2, vrise=VRISE,
+                                             vfall=VFALL, lim=LIM)
+            return grades[2]
+
+        late = classify(True)
+        self.assertEqual(late.measurements["dips"][0]["kind"], "fault")
+        self.assertIn("missed_assertion", late.codes)
+        self.assertEqual(classify(False).measurements["dips"][0]["kind"], "restart")
+
+    def test_overdrive_entry_and_deadline_inside_one_sample_interval(self):
+        # No sample lies between the dip start and the deadline: the trace is
+        # too coarse to grade, which is a verdict and never an exception.
+        for t_us, low, kind in (((0, 10, 20, 25, 40), 0.0, "restart"),
+                                ((0, 10, 20, 220, 230), 0.45, "fault")):
+            with self.subTest(kind=kind):
+                t = [x * 1e-6 for x in t_us]
+                vdd = [0.0, 1.2, 1.2, low, low]
+                rst = [0.0, 1.2, 1.2, 1.2, 1.2]
+                grades = por_checks.check_supply(t, vdd, rst, vc=1.2, vrise=VRISE,
+                                                 vfall=VFALL, lim=LIM)
+                dip = grades[2].measurements["dips"][0]
+                self.assertEqual(dip["kind"], kind)
+                self.assertLess(dip["overdrive_entry_s"] + LIM.assert_deadline_s, t[3])
+                for g in grades:
+                    self.assertIn("sample_gap_too_large", g.codes)
+
+
 class BiasTests(unittest.TestCase):
     T = [i * 1e-6 for i in range(3001)]
     VDD = [min(1.2, x * 12000) for x in T]
@@ -274,6 +378,32 @@ class BiasTests(unittest.TestCase):
     def test_not_evaluated_without_named_currents(self):
         self.assertEqual(self.check(bias={}).verdict, "NOT_EVALUATED")
         self.assertEqual(self.check(pins={}).verdict, "NOT_EVALUATED")
+
+    def test_malformed_inputs_are_errors(self):
+        n = len(self.T)
+        clean = {"t": self.T, "vdd": self.VDD, "i": [1e-6] * n,
+                 "ptat": [0.8] * n, "ctat": [0.6] * n}
+
+        def check(cols, intended=1e-6):
+            return por_checks.check_bias(
+                cols["t"], cols["vdd"], vc=1.2, lim=LIM, bias={"i": (cols["i"], intended)},
+                pins={"ptat": cols["ptat"], "ctat": cols["ctat"]}).verdict
+
+        self.assertEqual(check(clean), "PASS")
+        # One sample at the judged instant, one far from any judged instant.
+        for name in clean:
+            for bad in (math.nan, math.inf):
+                for k in (1100, 2500):
+                    with self.subTest(column=name, bad=bad, k=k):
+                        col = list(clean[name])
+                        col[k] = bad
+                        self.assertEqual(check({**clean, name: col}), "ERROR")
+        for bad in (math.nan, math.inf):
+            self.assertEqual(check(clean, bad), "ERROR")
+        for when in (self.T[1099], self.T[1098]):
+            col = list(self.T)
+            col[1100] = when
+            self.assertEqual(check({**clean, "t": col}), "ERROR")
 
     def test_uncovered_settling_is_unresolved(self):
         grade_ = por_checks.check_bias(
@@ -326,6 +456,32 @@ class BenchRunner(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             code, builds, members, err = self.cli(["grade", tmp, "W-fast", "--long"])
         self.assertEqual((code, builds), (1, 1))
+
+    def test_malformed_waveform_is_an_error_row_and_grading_continues(self):
+        bench = load_bench()
+        matched = bench.units("^W-(fast|100us)@1.2$")
+        self.assertEqual(len(matched), 2)
+        bad, good = sorted(matched)
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            for uid, stim in matched.items():
+                t, vdd = sample(stim, coarse=1e-7)
+                rst = pin(t, vdd)
+                if uid == bad:
+                    rst[5] = math.nan
+                unit = out / "artifacts" / bench.unit_dir(uid, bench.deck_text(stim)) / "0"
+                unit.mkdir(parents=True)
+                with gzip.open(unit / "wave.txt.gz", "wt") as fh:
+                    fh.write("time v(vdd) v(rst_n)\n")
+                    fh.writelines(f"{a!r} {b!r} {c!r}\n" for a, b, c in zip(t, vdd, rst))
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(bench.grade(out, matched), 1)
+            rows = json.loads((out / "results.json").read_text())["units"]
+        self.assertEqual(rows[bad]["verdict"], "ERROR")
+        self.assertEqual({c["verdict"] for c in rows[bad]["checks"].values()}, {"ERROR"})
+        self.assertIn("non-finite", rows[bad]["detail"])
+        self.assertIn(rows[good]["checks"]["P1"]["verdict"], ("PASS", "UNRESOLVED"))
+        self.assertNotEqual(rows[good]["verdict"], "ERROR")
 
     def test_nothing_matched_and_an_unknown_local_unit_exit_2(self):
         self.assertEqual(self.cli(["submit", "out", "matches-nothing"])[:3], (2, 1, []))
