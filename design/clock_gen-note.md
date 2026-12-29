@@ -82,6 +82,23 @@ limit, with 10.01 ns at `ff`. The probes resolve individual handovers in the
 last 20 µs. Observed zero overlap in a probe does not bound overlap throughout
 the earlier, more coarsely sampled portion.
 
+## Hot-corner reruns of the revised counter
+
+The [selected-point record](../sim/clock-gen/records/2026-12-29-9um-counter-points.md) covers
+local 10 µs ramp and brown-out attempts. At `bcs`/125 °C/1.32 V, both
+20 ns decks stopped at 17.52 µs with `Timestep too small` at `xdut.ro2`.
+
+At `ff`/125 °C/1.20 V the full-window fast ramp reached 310 µs. The phases counted.
+The maximum sample gap was 0.500 ns over the 200 µs window.
+Worst overlap was 0.000 ns (limit 1 ns) and dead time
+was 10.027 ns (limit 5 ns).
+
+At `ff`/125 °C/1.08 V the 20 ns fast ramp reached 309 µs. It counted in order.
+The corresponding brown-out attempt was interrupted before its stop time.
+
+The 99-point reruns on both supply waveforms remain outstanding. The previous
+84/99 fast-ramp and 77/99 brown-out counting results apply to the 4.5 µm counter.
+
 ## Start-up of the original generator
 
 The ring has a DC operating point (with the unequal first stage its five node
