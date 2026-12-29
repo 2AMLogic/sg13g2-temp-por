@@ -2,6 +2,8 @@
 
 > **The original fleet averages are unverified.** The archived job lacks the raw waveforms needed to check the cancellation sequences.
 
+The [local repeat](2026-12-29-tt-real-clock-local.md) uses the same six decks and retains the waveforms for sequence verification.
+
 `tt`, 27 C, 1.20 V, schematic level, one point. **Mismatch was not sampled**; no layout parasitics. No spec row or bound is graded.
 
 ## Inputs

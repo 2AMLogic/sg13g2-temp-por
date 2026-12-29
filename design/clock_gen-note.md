@@ -182,9 +182,10 @@ reach their stop time, and both miss the current budget.
 
 ## The 99-point grid and the core on the real clocks (issue #90)
 
-Records: `sim/clock-gen/records/2026-12-29-grid-99pt.md` (11 corners x
--40/27/125 C x 1.08/1.20/1.32 V, maximum step 20 ns only) and
-`sim/temp-core/records/2026-12-29-tt-real-clock.md`.
+The [grid record](../sim/clock-gen/records/2026-12-29-grid-99pt.md) covers 11
+corners x -40/27/125 C x 1.08/1.20/1.32 V at a maximum step of 20 ns.
+The [loaded-core record](../sim/temp-core/records/2026-12-29-tt-real-clock-local.md)
+compares the real and ideal clocks at the typical point.
 
 | | `fast10us` | `brownout` |
 |---|---|---|
@@ -206,9 +207,11 @@ Records: `sim/clock-gen/records/2026-12-29-grid-99pt.md` (11 corners x
 - At 27 C, 1.20 V the current is over the 1.0 uA budget at 9 of 11 corners on
   `fast10us` (0.85 to 1.52 uA).
 - The 100 ms ramp was not run over the grid (it aborts at `tt`).
-- At `tt`, 27 C, 1.20 V, the original fleet reduction reported -0.212 mV
-  on PTAT and -0.004 mV on CTAT against frequency-matched ideal clocks.
-  The original raw waveforms were unavailable for sequence verification.
+- At `tt`, 27 C, 1.20 V, the local default-model run measured real minus
+  frequency-matched ideal differences of -0.212 mV on PTAT and -0.004 mV
+  on CTAT. Both are within the predeclared ±1 mV tolerance. Each average
+  covers eight whole cancellation sequences. The reducer verified 51 chop
+  rises on the real clock and 49 on the matched clock through 1.01 ms.
 - The frequencies lie inside the 100 to 400 kHz chop range of the #89 sweep,
   but that sweep used the first-cut core netlist.
 
