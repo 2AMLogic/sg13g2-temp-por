@@ -809,6 +809,22 @@ class BenchTests(unittest.TestCase):
         self.assertIn(f"| `{nom.uid}` | ran, did not finish | `ngspice did not complete "
                       "within 2400s, killed -- partial streams preserved` |", text)
 
+    def test_isolated_headroom_control_moves_only_the_pt_cascode_drain(self):
+        plain, edited = breakdown.netlist("fc"), breakdown.netlist("fc_hr")
+        changed = [ln.split()[0] for ln in plain if ln not in edited]
+        self.assertEqual(changed, ["XMC3"])
+        self.assertEqual(sorted(ln.split()[0] for ln in edited if ln not in plain), ["Vhr", "XMC3"])
+
+    def test_batch_output_without_a_stdout_hash_is_marked_and_a_differing_one_rejected(self):
+        with mock.patch.dict(sys.modules, {"run": run, "record": record}):
+            remaining = _load("temp_core_remaining", "remaining.py")
+        deck, data = "deck", b"out"
+        row = {"deck_sha256": hashlib.sha256(deck.encode()).hexdigest(), "stdout_sha256": None}
+        evidence, reason = remaining.verify(deck, data, [row])
+        self.assertIsNone(reason)
+        self.assertFalse(evidence["stdout_hash_reported"])
+        self.assertIsNotNone(remaining.verify(deck, data, [{**row, "stdout_sha256": "0" * 64}])[1])
+        self.assertIsNotNone(remaining.verify("other deck", data, [row])[1])
 
 if __name__ == "__main__":
     unittest.main()

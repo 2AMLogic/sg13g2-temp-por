@@ -63,14 +63,13 @@ to each physical capacitor.
 ## Start-up
 
 The ring has a DC operating point (with the unequal first stage its five node
-voltages need not be equal). For identical stages that point is unstable once
-the stage gain exceeds 1.238 (`1 / cos(pi / 5)`); the asymmetric ring's
-stability has not been analysed (see below). On the 10 us ramp the first
-full oscillator period ends about 1 us after the rail is reached. The
-divider latches are dynamic, so they hold no state to start from: `chop`
-toggles from its first clock and the counter leaves its all-zero state on
-the first chop rising edge. This is an argument plus the recorded waveforms,
-not a stuck-state proof (that is #88's).
+voltages need not be equal), and at every supply from 0.30 to 1.32 V that
+point is unstable: it carries a growing oscillation, so the ring cannot rest
+there (the circuit argument and its numbers are under "The rest state of the
+ring" below). On the 10 us ramp the first full oscillator period ends about
+1 us after the rail is reached. The divider latches are dynamic, so they hold
+no state to start from: `chop` toggles from its first clock and the counter
+leaves its all-zero state on the first chop rising edge.
 
 ## Original generator measurements
 
@@ -198,26 +197,110 @@ reach their stop time, and both miss the current budget.
   circuit or solver problem at the dip.** In the archived decks the pre-dip
   sampling pulse train, meant to cover 10 us from 300 us, had no pulse count
   and kept forcing sub-ns steps through the dip and the recovery. `run.py`
-  now ends each train at its window; the brown-out has not been rerun with
-  it, and a rerun is recorded under a new ID.
+  now ends each train at its window; the rerun is recorded under
+  `2026-12-29-tt-two-steps` (next section).
 - **Negative control.** With the first ring stage made like the other four
   (`nostartup_fast10us_max`, netlist `d5eea93b...`), the transient aborts
-  at 186 us (`xdut.ro2`) with the clocks never having run: the symmetric
-  clocks had not started when the solver gave up. `run.py` grades this
-  `inconclusive`: the expected response is a completed run in which the
-  clocks stay stopped or illegal, and a solver abort is not evidence that
-  the circuit would stay stuck.
+  at 186 us (`xdut.ro2`). The record had no waveform to grade, so `run.py`
+  graded it `inconclusive`. The rest-state record below reads the same run's
+  waveform: the clocks **ran** from 21.4 us to the abort, so the control does
+  not disable the startup path, and its abort is a solver event in a running
+  ring, not a stuck state.
 - **What is shown about startup.** The asymmetric generator started and
-  counted on the 10 us ramp, at `tt`, 27 C, in both runs, and that is all.
-  There is no universal no-stuck-state argument: at DC each ring node is its
-  inverter's transfer function of the preceding node, the five voltages may
-  differ, and the composition of five continuous transfers maps the supply
-  interval into itself, so a DC point exists even with unequal trip points.
-  Whether the ring leaves it depends on that point's stability and on the
-  trajectory through the ramp, neither of which has been analysed. The
-  counter's eight states all reach the one-hot cycle within two clocks
-  (above), which the brown-out check would have exercised had those decks
-  finished.
+  counted on the 10 us ramp, at `tt`, 27 C, in both runs. The rest-state
+  analysis under "The rest state of the ring" below closes the stuck-state
+  question for the ring; the counter's eight states all reach the one-hot
+  cycle within two clocks (above), which the brown-out rerun exercises.
+
+### Both steps rerun with the bounded tick (issue #88)
+
+The record is `sim/clock-gen/records/2026-12-29-tt-two-steps.md`: `fast10us`
+and `brownout` at 20 ns and 10 ns through `klt sim`'s local backend on a
+dispatch worker. The batch fleet refused the campaign for 90 minutes
+(`batch_concurrency_cap`, then `batch_no_capacity` at the shared vCPU
+budget; job `klt-sim-d6257f8cb6e4` never launched), and this worker runs the
+PDK's OSDI models: its fast-ramp numbers reproduce the archived fleet run's,
+381.14 against 381.19 kHz and 1.108 against 1.109 uA.
+
+- **All four units pass.** Each reaches its stop time and every chop period
+  of every steady window counts by two in phase order, and each window
+  resolves all three transitions. The brown-out decks took 1631 s and
+  2317 s here, inside the 3300 s deck timeout that killed the unbounded-tick
+  decks.
+- **The two steps agree.** Halving the step moves f_osc by -0.52 % and I_gen
+  by -0.90 % (fast ramp) and -0.92 % (brown-out), inside the declared 1 %
+  and 2 %. With all three transitions resolved in both units, the worst
+  overlap is 0.000 ns at both steps and the worst dead time is 3.985 against
+  3.978 ns on the fast ramp, 3.976 against 3.977 ns before the dip and 3.971
+  against 3.979 ns after it: deltas of 0.007, 0.001 and 0.008 ns, inside the
+  declared 0.2 ns. The earlier 3.98 against 3.62 ns was two different
+  transitions: at both steps p3 -> p1 takes 3.98 ns, p1 -> p2 3.62 ns and
+  p2 -> p3 2.46 ns.
+- **Brown-out.** Startup is 11.23 us after the rail at both steps. The dip
+  to 0.30 V leaves one phase high at the bottom (p2 at `max`, p1 at `half`,
+  at the 0.30 V rail; the other two at 0 V) and two chop rises occur while
+  VDD is away. After the return one (`half`) or two (`max`) chop periods fail
+  a counting condition, one of them with no phase or several high at `max`;
+  then p1 -> p2 -> p3 resumes and every period counts to the end. Recovery,
+  to the first chop rise that begins sustained counting, is 11.25 us at `max`
+  and 10.28 us at `half` after VDD is back.
+- **The current miss stands:** 1.108 and 1.098 uA against the 1.0 uA budget
+  on both waveforms.
+- **100 ms ramp.** Not rerun: the solver variants above still do not complete
+  it. It stays a failure.
+
+## The rest state of the ring (issue #88)
+
+The record is `sim/clock-gen/records/2026-12-29-tt-rest-state.md`
+(`sim/clock-gen/stuck.py`: ngspice-47, IHP-Open-PDK 0.3.0, `tt`, 27 C, the
+bench's `.options`, schematic level, no mismatch sampled). Each deck is built
+from `design/clock_gen.spice`'s own device lines. It answers the question
+the negative control could not: can the oscillator stay stuck?
+
+- **Every stage drives the next one across its transition band.** At 1.20 V
+  the asymmetric first stage has its unity-gain inputs at 0.377 and 0.529 V
+  and swings 1.119 to 0.087 V; a symmetric stage has them at 0.393 and
+  0.546 V and swings 1.115 to 0.088 V. Every adjacent pair of stages has
+  both noise margins positive: 0.57 to 0.59 V high and 0.29 to 0.31 V low at
+  1.20 V, about the same at 1.08 and 1.32 V, and 0.21 and 0.03 V at the
+  0.30 V bottom of the brown-out. Now take any DC point of the ring and any
+  node in it. If that node were above its stage's V_IH, the stage's output
+  would be below the next stage's V_IL; that stage's output would be above
+  the next V_IH, and so on round the ring; five stages later the first node
+  would be below its V_IL, against the assumption. The same chain runs from
+  a node below V_IL. So at every rest point each node lies inside its own
+  stage's band, where the stage's gain magnitude exceeds one: 119 for the
+  asymmetric stage and 129 for the others at 1.20 V, 14 at 0.30 V.
+- **The rest point is unstable at every supply measured.** With the loop
+  closed at DC through a 0 V source, `.op` finds the ring's rest point
+  (0.466 V at the node the first stage reads, 0.479 V at the other four, at
+  1.20 V), and the loop gain around it makes two clockwise encirclements of
+  +1 on its Nyquist plot at every supply from 0.30 to 1.32 V: one unstable
+  pole pair, and nowhere a stable rest state. The loop gain where the plot
+  passes +1 is 1.1e10 at 1.20 V and 2.2e5 at 0.30 V; the crossing moves
+  from 0.28 kHz at 0.30 V to 7.4 kHz at 1.32 V. At the brown-out bottom the
+  rest point is unstable too, with a loop gain 50 000 times smaller and a
+  crossing 20 times slower; what the clocks do in the 100 us dip is a
+  transient question, answered by the brown-out record.
+- **The designed asymmetry is not what starts the ring.** The control's
+  symmetric ring has the same unstable rest point (loop gain 1.2e10 at
+  1.20 V), and its transient shows it: `nostartup_fast10us_max` counts
+  p1 -> p2 -> p3 at 376.6 kHz from 21.4 us, 0.1 us after the design's ring,
+  through 30 chop periods to the abort. The asymmetry moves the rest point
+  (0.466 against 0.479 V) and nothing else that has been measured. What
+  breaks the ring's symmetry in simulation is the buffer on `ro1` and the
+  solver's own noise; on silicon, mismatch and thermal noise do the same,
+  and on an unstable rest point any of them is enough.
+- **The divider.** The counter's next state is (q1 NOR q2, q1, q2):
+  `000 -> 100`, `110 -> 011 -> 001`, `101 -> 010`, `111 -> 011`, and the
+  one-hot states cycle. Whatever binary state a brown-out leaves, none high
+  or two or three high included, the one-hot cycle resumes within two chop
+  periods. The latches are dynamic: within a chop period after the clocks
+  return, every master has been rewritten by its active inverter from the
+  slaves' levels through the NOR, and every slave from its master, so analog
+  levels left by the dip resolve to logic levels before the count is read.
+  The brown-out record reads the phases at the bottom of the dip and the
+  periods after the return.
 
 ### The 99-point grid and the core on the real clocks (issue #90)
 
@@ -297,7 +380,7 @@ This failure motivated the phase-counter change in #135.
 
 - Schematic level only: no mismatch and no layout parasitics. The corner,
   temperature and supply spread is in the grid record above; the step was not
-  halved off `tt`.
+  halved off `tt`, and the rest-state analysis is at `tt`, 27 C only.
 - The counter still uses dynamic storage. Hold time depends on off-state
   leakage, capacitance and the chop period. The bench adds a 10 fF shunt
   to every node.
