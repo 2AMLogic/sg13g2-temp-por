@@ -39,7 +39,8 @@ def submit(out: Path, wave: str, pattern: str = "") -> int:
     size = CHUNK[wave]
     chunks = [tuple(units[i:i + size]) for i in range(0, len(units), size)]
     base = out / wave
-    first = len(list(base.glob("job*"))) if base.is_dir() else 0
+    existing = [int(m[1]) for path in base.glob("job*") if (m := re.match(r"job(\d+)", path.name))]
+    first = max(existing, default=-1) + 1
     with ThreadPoolExecutor(len(chunks)) as pool:
         codes = list(pool.map(lambda n, c: run.submit(base / f"job{first + n}", candidates=c),
                               range(len(chunks)), chunks))

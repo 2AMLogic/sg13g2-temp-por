@@ -191,22 +191,24 @@ Records: `sim/clock-gen/records/2026-12-29-grid-99pt.md` (11 corners x
 | points meeting the counting conditions | 84 of 99 | 77 of 99 |
 | deck did not finish (`Timestep too small`) | 2 | 5 |
 | phase errors (`ff`/`bcs`, 125 C) | 5 | 5 |
-| only "no resolved handover" | 8 | 12 |
+| counting non-passes with only unresolved handovers in the counting checks | 8 | 12 |
+| of those, points with observed dead time above 5 ns | 6 | 8 |
 | points with a timing-limit miss | 18 | 18 |
 
 - Where it runs, `f_chop` spans 102 to 323 kHz.
 - At `ff` and `bcs`, 125 C (1.20 and 1.32 V, and `bcs` 1.08 V) the phases
   overlap for microseconds and the current rises to about 30 uA. This is a
   circuit failure at those points.
-- "Only no resolved handover" is a bench limit: every chop period counts, but
-  the 20 us fine-sampled stretch, sized for the nominal period, holds too few
-  handovers at slow points. It was not rescaled after the fact.
+- The 20 us fine-sampled window misses some handovers at slow points. The
+  samples still show dead-time violations in six of those fast-ramp points
+  and eight of those brown-out points. At `fs`, 125 C, 1.08 V, the observed
+  dead time is 7.81 ns on the fast ramp and 7.89 ns on brown-out.
 - At 27 C, 1.20 V the current is over the 1.0 uA budget at 9 of 11 corners on
   `fast10us` (0.85 to 1.52 uA).
 - The 100 ms ramp was not run over the grid (it aborts at `tt`).
-- At `tt`, 27 C, 1.20 V the core on the real clocks is -0.212 mV (`PTAT`) and
-  -0.004 mV (`CTAT`) from frequency-matched ideal clocks, inside the +/-1 mV
-  declared beforehand. One point; it says nothing about the failing corners.
+- At `tt`, 27 C, 1.20 V, the original fleet reduction reported -0.212 mV
+  on PTAT and -0.004 mV on CTAT against frequency-matched ideal clocks.
+  The original raw waveforms were unavailable for sequence verification.
 - The frequencies lie inside the 100 to 400 kHz chop range of the #89 sweep,
   but that sweep used the first-cut core netlist.
 

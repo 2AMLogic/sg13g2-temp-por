@@ -3,7 +3,8 @@
 
     python3 sim/clock-gen/grid.py record OUT ID
 
-writes `records/ID.md` and `records/ID/`: every graded unit (`units.json.gz`),
+writes `records/ID.md` and `records/ID/`: displayed units (`units.json.gz`),
+all collected retry grades when present (`retries.json.gz`),
 the decks and simulator logs (`decks.tar.gz`, `logs.tar.gz`) and each job's
 request, sources and fleet report. A grid point with no passing result is
 listed with its reason and is not a pass. No spec row is graded.
@@ -17,6 +18,8 @@ import io
 import json
 import re
 import tarfile
+from collections import defaultdict
+from datetime import datetime
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -54,24 +57,45 @@ def began(r: dict, key: str) -> str:
     return num(s["startup_s"], 1e6) if s.get("pass") else "not valid"
 
 
+def timing_misses(r: dict) -> list[dict]:
+    return [m for m in r.get("misses", []) if m["what"] in ("overlap", "dead_time")]
+
+
+def timing_text(r: dict) -> str:
+    return ", ".join(sorted({f"{m['what']} {m['value_s'] * 1e9:.2f} ns" for m in timing_misses(r)}))
+
+
 def reason(r: dict) -> str:
+    if r.get("collected") is False:
+        return "fleet unit returned, grade not collected"
     if not r.get("completed"):
-        return f"did not finish: {r.get('solver_message')}"
-    return (r.get("problems") or ["no passing grade"])[0]
+        return f"did not finish: {r.get('solver_message') or (r.get('problems') or ['unknown'])[0]}"
+    first = (r.get("problems") or ["no passing grade"])[0]
+    timing = timing_text(r)
+    return f"{first}; {timing}" if timing else first
 
 
-def unsampled_only(r: dict) -> bool:
-    """A non-pass whose every problem is a phase transition the fine-tick
-    stretch did not contain (or contained once unresolved): the per-period
-    counting itself raised nothing."""
+def incomplete_handover(r: dict) -> bool:
+    """The counting problems consist entirely of unresolved transitions."""
     problems = r.get("problems") or []
-    return (bool(r.get("completed")) and not r.get("pass") and len(problems) == r.get("n_problems")
+    return (bool(r.get("completed")) and not r.get("pass") and bool(problems)
+            and len(problems) == r.get("n_problems")
             and all(p.startswith("no resolved handover for ") for p in problems))
 
 
-def table(wave: str, results: dict) -> list[str]:
+def missing_reason(uid: str, jobs: list[dict], ambiguous: dict[str, list[str]]) -> str:
+    if uid in ambiguous:
+        return f"ambiguous retry order ({', '.join(ambiguous[uid])})"
+    if any(uid in j["returned"] for j in jobs):
+        return "fleet unit returned, grade not collected"
+    if any(uid in j["requested"] for j in jobs):
+        return "requested, no fleet unit returned"
+    return "not requested"
+
+
+def table(wave: str, results: dict, ambiguous: dict[str, list[str]]) -> list[str]:
     brown = wave == "brownout"
-    lines = ["| corner | T (C) | VDD (V) | pass | f_osc (kHz) | f_chop (kHz) | startup (us) | "
+    lines = ["| corner | T (C) | VDD (V) | counting | f_osc (kHz) | f_chop (kHz) | startup (us) | "
              + ("recovery (us) | " if brown else "")
              + "I_gen (uA) | overlap (ns) | dead (ns) | timing misses |",
              "|" + "---|" * (12 if brown else 11)]
@@ -79,15 +103,13 @@ def table(wave: str, results: dict) -> list[str]:
         r = results.get(u.uid)
         head = [u.corner, str(u.temp), f"{u.vdd:.2f}"]
         if r is None:
-            cells = head + ["NO RESULT"] + ["-"] * (8 if brown else 7)
+            cells = head + ["AMBIGUOUS RETRY" if u.uid in ambiguous else "NO RESULT"] + ["-"] * (8 if brown else 7)
         else:
-            misses = ", ".join(sorted({f"{m['what']} {m['value_s'] * 1e9:.2f} ns"
-                                       for m in r.get("misses", []) if "value_s" in m})) or "none seen"
             cells = head + ["yes" if r.get("pass") else "**no**", num(r.get("f_osc_hz"), 1e-3),
                             num(r.get("f_chop_hz"), 1e-3), began(r, "startup"),
                             *([began(r, "recovery")] if brown else []), num(r.get("iclk_a"), 1e6, 3),
                             num(worst(r, "overlap"), 1e9), num(worst(r, "dead"), 1e9),
-                            misses if r.get("completed") else "-"]
+                            (timing_text(r) or "none seen") if r.get("completed") else "-"]
         lines.append("| " + " | ".join(cells) + " |")
     return lines
 
@@ -97,14 +119,14 @@ def span(values, scale=1.0, digits=2) -> str:
     return f"{min(values) * scale:.{digits}f} to {max(values) * scale:.{digits}f}" if values else "-"
 
 
-def summary(wave: str, results: dict) -> list[str]:
+def summary(wave: str, results: dict, jobs: list[dict], ambiguous: dict[str, list[str]]) -> list[str]:
     units = run.grid_units(wave)
     got = [results[u.uid] for u in units if u.uid in results]
     done = [r for r in got if r.get("completed")]
     passed = [r for r in done if r.get("pass")]
     freq = [r.get("f_chop_hz") for r in done]
     inside = [f for f in freq if f is not None and TESTED_CHOP_HZ[0] <= f <= TESTED_CHOP_HZ[1]]
-    timing = [r for r in done if any("value_s" in m for m in r.get("misses", []))]
+    timing = [r for r in done if timing_misses(r)]
     at_budget = [(u, results[u.uid]) for u in units
                  if (u.temp, u.vdd) == (run.TEMP, run.VDD) and results.get(u.uid, {}).get("iclk_a") is not None]
     over = [u.corner for u, r in at_budget if r["iclk_a"] > run.CURRENT_BUDGET_A]
@@ -120,12 +142,16 @@ def summary(wave: str, results: dict) -> list[str]:
              f"- **Against the #89 range** (chop {TESTED_CHOP_HZ[0] / 1e3:g} to {TESTED_CHOP_HZ[1] / 1e3:g} kHz): "
              f"{len(inside)} of {len(units)} points are inside it, {len([f for f in freq if f is not None]) - len(inside)} "
              f"outside, {len(units) - len([f for f in freq if f is not None])} have no frequency."]
-    short = [r for r in done if unsampled_only(r)]
+    short = [r for r in done if incomplete_handover(r)]
     if short:
-        lines.append(f"- {len(short)} of the non-passes raised **only** \"no resolved handover\": every chop period "
-                     f"counted, but the last {run.TIMING_S * 1e6:g} us (sized for the nominal period) did not hold all "
-                     f"three phase transitions at their chop frequency ({span([r.get('f_chop_hz') for r in short], 1e-3)} "
-                     "kHz). Their handover timing is not measured. The declared rule is kept, so they are not a pass.")
+        dead = sum(any(m["what"] == "dead_time" for m in timing_misses(r)) for r in short)
+        any_miss = sum(bool(timing_misses(r)) for r in short)
+        observed = f"Of these points, {dead} had observed dead time above {run.DEAD_MAX_S * 1e9:g} ns."
+        if any_miss != dead:
+            observed += f" The total with any timing-limit miss was {any_miss}."
+        lines.append(f"- Incomplete handover coverage accounts for {len(short)} counting non-passes. The "
+                     f"{run.TIMING_S * 1e6:g} us fine-sampled window did not resolve all three transitions "
+                     f"at these frequencies ({span([r.get('f_chop_hz') for r in short], 1e-3)} kHz). {observed}")
     if wave == "brownout":
         rec = [r for r in done if (r.get("recovery") or {}).get("pass")]
         lines.append(f"- Recovery after the dip: valid at {len(rec)} of {len(units)} points, "
@@ -133,29 +159,69 @@ def summary(wave: str, results: dict) -> list[str]:
     failed = [(u, results.get(u.uid)) for u in units if not results.get(u.uid, {}).get("pass")]
     if failed:
         lines += ["", "Points that are not a pass:", ""]
-        lines += [f"- `{u.uid}`: {reason(r) if r else 'not run: no job holding it returned (see Runs)'}" for u, r in failed]
+        lines += [f"- `{u.uid}`: {reason(r) if r else missing_reason(u.uid, jobs, ambiguous)}" for u, r in failed]
     return lines
 
 
-def markdown(results: dict, record_id: str, jobs: list[dict], refused: list[str] = ()) -> str:
-    waves = [w for w in WAVES if any(u.uid in results for u in run.grid_units(w))]
+INPUT_LABELS = {
+    "netlist_sha256": "Generator `design/clock_gen.spice` SHA-256",
+    "core_netlist_sha256": "Core netlist `design/ptat_ctat_core.spice` SHA-256 (load sizes)",
+    "load_sha256": "Switch-gate load SHA-256",
+    "solver": "Deck `.options`",
+}
+
+
+def input_summary(attempts: list[dict]) -> list[str]:
+    lines = []
+    for field, label in INPUT_LABELS.items():
+        groups = defaultdict(list)
+        for attempt in attempts:
+            groups[attempt.get(field)].append(attempt)
+        if not groups:
+            lines.append(f"- {label} unavailable.")
+        elif len(groups) == 1 and None not in groups:
+            lines.append(f"- {label} `{next(iter(groups))}`.")
+        else:
+            lines.append(f"- {label} varies across collected attempts or is missing.")
+            for value, group in sorted(groups.items(), key=lambda item: item[0] or ""):
+                units = ", ".join(f"`{r['attempt']}/{r['uid']}`" for r in group)
+                lines.append(f"  - " + (f"`{value}`" if value else "Unavailable") + f" at {units}.")
+    return lines
+
+
+def no_waveform_results(wave: str, jobs: list[dict]) -> str:
+    uids = {u.uid for u in run.grid_units(wave)}
+    returned = uids.intersection(uid for job in jobs for uid in job["returned"])
+    requested = uids.intersection(uid for job in jobs for uid in job["requested"])
+    if returned:
+        return f"Fleet units returned for {len(returned)} of 99 points. Grades remain uncollected."
+    if requested:
+        return f"Requested {len(requested)} of 99 points. No fleet unit returned."
+    return "No grid units were requested."
+
+
+def markdown(results: dict, record_id: str, jobs: list[dict],
+             retries: dict[str, list[dict]] | None = None,
+             ambiguous: dict[str, list[str]] | None = None) -> str:
+    retries, ambiguous = retries or {}, ambiguous or {}
+    attempts = [r for uid, r in results.items() if uid not in retries]
+    attempts.extend(r for group in retries.values() for r in group if r.get("collected") is not False)
+    waves = [w for w in WAVES if any(u.uid in results or u.uid in ambiguous for u in run.grid_units(w))]
     counts = "; ".join(f"`{w}` {sum(bool(results.get(u.uid, {}).get('pass')) for u in run.grid_units(w))} of 99"
-                       for w in waves)
-    not_run = [w for w in WAVES if w not in waves]
+                       for w in waves) or "none measured"
+    missing = [w for w in WAVES if w not in waves]
     lines = [f"# Clock generator over the 99-point grid, {record_id}", "",
              f"> **Points meeting the counting conditions: {counts}."
-             + (f" Not run over the grid: {', '.join(f'`{w}`' for w in not_run)}." if not_run else "") + "**", "",
+             + (f" No collected grades: {', '.join(f'`{w}`' for w in missing)}." if missing else "") + "**", "",
              "Schematic level, from a discharged rail (`uic`; no external clock, reset, `.ic`, `.nodeset` "
              "or forced bias), with the core's switch-gate load. **Mismatch was not sampled** and there are "
              "no layout parasitics. No spec row or bound is graded.", "",
-             f"- Generator `design/clock_gen.spice` sha256 `{run.sha256_of(run.NETLIST)}`.",
-             f"- Core netlist `design/ptat_ctat_core.spice` (load sizes; driven in the real-clock record) "
-             f"sha256 `{run.sha256_of(run.CORE_NETLIST)}`.", "",
+             *input_summary(attempts), "",
              "## Conditions, written down before the runs (`sim/clock-gen/run.py`)", "",
              f"- Corners {', '.join(run.grid_corners())} x {', '.join(map(str, run.GRID_TEMPS))} C x "
              f"{', '.join(f'{v:.2f}' for v in run.GRID_SUPPLIES)} V = 99 points per waveform.",
              f"- Maximum step {run.STEPS['max'] * 1e9:g} ns only: **no half-step convergence run on the grid** "
-             f"(at `tt` the #88 record found dead time moving by more than its tolerance). `.options {run.SOLVER}`.",
+             f"(at `tt` the #88 record found dead time moving by more than its tolerance).",
              f"- Steady window {run.GRID_HOLD_S * 1e6:g} us (the #88 units used {run.HOLD_S * 1e3:g} ms).",
              "- Logic thresholds scale with VDD/1.2. Ramps keep the 1.20 V slew rate (10 us x VDD/1.2). "
              "Brown-out: 100 ns fall to 0.30 V, 100 us there, return at 0.12 V/us, at every supply.",
@@ -173,17 +239,28 @@ def markdown(results: dict, record_id: str, jobs: list[dict], refused: list[str]
     for w in WAVES:
         lines += [f"## `{w}`", ""]
         if w in waves:
-            lines += [*summary(w, results), "", *table(w, results), ""]
+            lines += [*summary(w, results, jobs, ambiguous), "", *table(w, results, ambiguous), ""]
         else:
-            lines += [f"**Not run at any of the 99 points.** At `tt`, 27 C, 1.20 V record `{TT_RECORD}` "
-                      "(same generator and core netlists) has the transient aborting before the rail at both "
-                      "steps: `Timestep too small` at 42.49 ms (100 ns step, node `xdut.ro2`) and at "
-                      "50.80 ms (50 ns, node `xdut.oscb`). Startup on a 100 ms ramp is not measured anywhere. "
-                      "This is not a pass.", ""]
-    lines += ["## Runs", "", "| job | units | instance | runner klt |", "|---|---|---|---|"]
-    lines += [f"| {j['job_id']} | {j['units']} | {j['instance']} | {j['klt']} |" for j in jobs]
-    if refused:
-        lines += ["", "Submissions that returned no unit: " + "; ".join(f"`{x}`" for x in refused) + "."]
+            lines += [no_waveform_results(w, jobs), ""]
+            if w == "slow100ms":
+                lines += [f"In the separate `tt`, 27 C, 1.20 V record `{TT_RECORD}`, the 100 ms transient "
+                          "aborted before reaching the rail at both steps: `Timestep too small` at "
+                          "42.49 ms (100 ns step, node `xdut.ro2`) and at 50.80 ms (50 ns, node `xdut.oscb`).", ""]
+    lines += ["## Runs", "", "| submission | fleet job | returned | instance | runner klt | state |",
+              "|---|---|---|---|---|---|"]
+    lines += [f"| {j['tag']} | {j['job_id'] or '-'} | {len(j['returned'])} | {j['instance'] or '-'} | "
+              f"{j['klt'] or '-'} | {j['state']} |" for j in jobs]
+    if retries:
+        lines += ["", "When a unit has multiple returned attempts, the table uses the latest recorded "
+                  "submission time, including failures. A pending grade leaves the point ungraded. If a submission time is missing "
+                  "or the latest time is tied, the unit is marked ambiguous. All collected retry grades are "
+                  "in `retries.json.gz` and their decks and logs are grouped by submission.", ""]
+        for uid, group in retries.items():
+            selected = results.get(uid, {}).get("attempt")
+            outcomes = ", ".join(f"`{r['attempt']}` ({'counted' if r.get('pass') else reason(r)})" for r in group)
+            lines.append(f"- `{uid}`: {outcomes}. " +
+                         (f"Displayed `{selected}`." if selected else "Ambiguous submission order."
+                          if uid in ambiguous else "Latest grade pending collection."))
     lines += ["", "## Reproducing", "", "```sh",
               *[f"python3 sim/clock-gen/grid.py submit sim/clock-gen/_build/grid {w}" for w in waves],
               "python3 sim/clock-gen/grid.py collect sim/clock-gen/_build/grid", "```", "",
@@ -202,6 +279,50 @@ def tar_gz(path: Path, files: dict[str, Path]) -> None:
     path.write_bytes(gzip.compress(buffer.getvalue(), mtime=0))
 
 
+def job_summary(tag: str, requested: list[str], report: dict, has_report: bool) -> dict:
+    remote = (report.get("environment") or {}).get("remote") or {}
+    returned = [entry["id"] for entry in report.get("units", [])]
+    state = (report.get("error") or {}).get("code")
+    if not state:
+        state = "fleet report returned" if returned else "fleet report returned no units" if has_report else "no fleet report"
+    return {"tag": tag, "job_id": remote.get("job_id"), "requested": requested, "returned": returned,
+            "instance": remote.get("instance_type"), "klt": remote.get("runner_klt_version"),
+            "submitted_at": remote.get("client_submitted_at"), "state": state}
+
+
+def submission_time(job: dict) -> datetime | None:
+    try:
+        stamp = datetime.fromisoformat(job.get("submitted_at") or "")
+    except ValueError:
+        return None
+    return stamp if stamp.utcoffset() is not None else None
+
+
+def select_attempts(attempts: dict[str, list[dict]], jobs: list[dict]) -> tuple[dict, dict, dict]:
+    times = {job["tag"]: submission_time(job) for job in jobs}
+    returned = defaultdict(list)
+    for job in jobs:
+        for uid in job["returned"]:
+            returned[uid].append(job["tag"])
+    results, retries, ambiguous = {}, {}, {}
+    for uid, collected in sorted(attempts.items()):
+        tags = {r["attempt"] for r in collected}
+        group = [*collected, *({"uid": uid, "attempt": tag, "collected": False}
+                              for tag in returned[uid] if tag not in tags)]
+        if len(group) == 1:
+            results[uid] = group[0]
+            continue
+        retries[uid] = group
+        stamps = [times[r["attempt"]] for r in group]
+        if None in stamps or stamps.count(max(stamps)) != 1:
+            ambiguous[uid] = [r["attempt"] for r in group]
+        else:
+            latest = group[stamps.index(max(stamps))]
+            if latest.get("collected") is not False:
+                results[uid] = latest
+    return results, retries, ambiguous
+
+
 def write_record(out: Path, record_id: str) -> None:
     if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]*", record_id):
         raise SystemExit(f"invalid record ID: {record_id}")
@@ -209,29 +330,39 @@ def write_record(out: Path, record_id: str) -> None:
     document = HERE / "records" / f"{record_id}.md"
     if target.exists() or document.exists():
         raise SystemExit(f"record {record_id} already exists; records are append-only")
-    results, decks, logs, jobs, extra, refused = {}, {}, {}, [], {}, []
+    attempts, paths, jobs, extra = defaultdict(list), {}, [], {}
     for job in sorted(p.parent for p in out.glob("*/job*/request.json")):
         tag = f"{job.parent.name}-{job.name}"
-        report = json.loads((job / "report.json").read_text()) if (job / "report.json").is_file() else {}
-        if not report.get("units"):
-            refused.append(f"{tag}: {(report.get('error') or {}).get('code') or 'no report when recorded'}")
-            continue   # a refused submission: no unit ran
-        remote = (report.get("environment") or {}).get("remote") or {}
-        jobs.append({"job_id": remote.get("job_id"), "units": len(report.get("units", [])),
-                     "instance": remote.get("instance_type"), "klt": remote.get("runner_klt_version")})
+        report_path = job / "report.json"
+        has_report = report_path.is_file()
+        report = json.loads(report_path.read_text()) if has_report else {}
+        details = job_summary(tag, run.requested_units(job), report, has_report)
+        jobs.append(details)
         for name in ("request.json", "sources.json", "report.json"):
             if (job / name).is_file():
                 extra[f"{tag}.{name}.gz"] = (job / name).read_bytes()
-        for uid, (source, result) in run.completed_attempts(job).items():
-            results[uid] = result
-            for name, group in ((f"{uid}.spice", decks), ("stdout.txt", logs), ("stderr.txt", logs)):
-                if (source / name).is_file():
-                    group[name if group is decks else f"{uid}.{name}"] = source / name
-    if not results:
-        raise SystemExit(f"no results under {out}")
-    text = markdown(results, record_id, jobs, refused)
+        for uid, (path, result) in run.completed_attempts(job).items():
+            if uid in details["returned"]:
+                attempts[uid].append({**result, "attempt": tag})
+                paths[tag, uid] = path
+    if not jobs:
+        raise SystemExit(f"no submissions under {out}")
+    results, retries, ambiguous = select_attempts(attempts, jobs)
+    text = markdown(results, record_id, jobs, retries, ambiguous)
+    decks, logs = {}, {}
+    for (tag, uid), path in paths.items():
+        prefix = f"{tag}/" if uid in retries else ""
+        deck = path / f"{uid}.spice"
+        if deck.is_file():
+            decks[prefix + deck.name] = deck
+        for name in ("stdout.txt", "stderr.txt"):
+            if (path / name).is_file():
+                logs[f"{prefix}{uid}.{name}"] = path / name
+
     target.mkdir(parents=True)
     (target / "units.json.gz").write_bytes(gzip.compress(json.dumps(results).encode(), mtime=0))
+    if retries:
+        (target / "retries.json.gz").write_bytes(gzip.compress(json.dumps(retries).encode(), mtime=0))
     tar_gz(target / "decks.tar.gz", decks)
     tar_gz(target / "logs.tar.gz", logs)
     for name, data in extra.items():

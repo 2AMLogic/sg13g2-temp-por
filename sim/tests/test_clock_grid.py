@@ -1,10 +1,17 @@
 #!/usr/bin/env python3
 """The clock_gen grid and the real-clock core comparison (issue #90)."""
 
+import gzip
 import importlib.util
+import io
+import json
+import tarfile
+import tempfile
 import unittest
 from array import array
+from contextlib import redirect_stdout
 from pathlib import Path
+from unittest.mock import patch
 
 SIM = Path(__file__).resolve().parents[1]
 
@@ -18,6 +25,8 @@ def _load(name, path):
 
 run = _load("clock_gen_run_grid_test", SIM / "clock-gen" / "run.py")
 realclock = _load("realclock_test", SIM / "temp-core" / "realclock.py")
+grid_record = _load("grid_record_test", SIM / "clock-gen" / "grid_record.py")
+grid = _load("grid_test", SIM / "clock-gen" / "grid.py")
 
 
 class GridTests(unittest.TestCase):
@@ -59,6 +68,214 @@ class GridTests(unittest.TestCase):
         self.assertAlmostEqual(n["chop"][1], 1.2)
         self.assertEqual(list(n["vdd"]), [1.08, 1.08])
         self.assertIs(run.normalised(y, 1.2), y)
+
+
+class GridRecordTests(unittest.TestCase):
+    def setUp(self):
+        self.out = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch.object(grid_record, "HERE", self.out))
+        self.fast = run.grid_units("fast10us")[0]
+        self.brown = run.grid_units("brownout")[0]
+
+    def job(self, unit, name, timestamp, result=None, *, returned=True, error=None):
+        out = self.out / unit.wave / name
+        out.mkdir(parents=True)
+        run.write_json(out / "request.json", {"decks": [{"id": unit.uid}]})
+        report = {"environment": {"remote": {"client_submitted_at": timestamp, "job_id": name}},
+                  "units": [{"id": unit.uid}] if returned else []}
+        if error:
+            report["error"] = {"code": error}
+        run.write_json(out / "report.json", report)
+        if result is not None:
+            path = out / unit.uid
+            path.mkdir()
+            run.write_json(path / "result.json", result)
+            run.write_json(path / "verdict.json", {"pass": result["completed"]})
+            (path / f"{unit.uid}.spice").write_text(f"* {name}")
+            (path / "stdout.txt").write_text(f"stdout from {name}")
+
+    def test_submission_allocates_after_the_highest_existing_job_number(self):
+        for name in ("job0", "job9r1", "job10"):
+            (self.out / self.fast.wave / name).mkdir(parents=True)
+        with patch.object(grid.run, "submit", return_value=0) as submit:
+            self.assertEqual(grid.submit(self.out, self.fast.wave, f"^{self.fast.uid}$"), 0)
+        self.assertEqual(submit.call_args.args[0].name, "job11")
+
+    def test_writes_latest_retry_and_preserves_both_attempts(self):
+        self.job(self.fast, "job9", "2026-12-29T01:00:00Z",
+                 {"completed": True, "uid": self.fast.uid, "solver": "method=gear", "netlist_sha256": "a" * 64})
+        self.job(self.fast, "job10", "2026-12-29T02:00:00Z",
+                 {"completed": False, "uid": self.fast.uid, "solver": "method=trap", "netlist_sha256": "b" * 64,
+                  "solver_message": "timeout"})
+        grid_record.write_record(self.out, "test")
+        directory = self.out / "records/test"
+        chosen = json.loads(gzip.decompress((directory / "units.json.gz").read_bytes()))
+        self.assertEqual(chosen[self.fast.uid]["attempt"], "fast10us-job10")
+        self.assertFalse(chosen[self.fast.uid]["pass"])
+        retries = json.loads(gzip.decompress((directory / "retries.json.gz").read_bytes()))[self.fast.uid]
+        self.assertEqual({r["attempt"]: r["pass"] for r in retries}, {"fast10us-job9": True, "fast10us-job10": False})
+        for file, suffix in (("decks.tar.gz", ".spice"), ("logs.tar.gz", ".stdout.txt")):
+            with tarfile.open(directory / file) as archive:
+                self.assertEqual(set(archive.getnames()), {f"fast10us-job{i}/{self.fast.uid}{suffix}" for i in (9, 10)})
+        text = directory.with_suffix(".md").read_text()
+        for option in ("method=gear", "method=trap"):
+            self.assertIn(option, text)
+        for digest in ("a" * 64, "b" * 64):
+            self.assertIn(digest, text)
+        self.assertNotIn(run.SOLVER, text)
+
+    def test_unordered_or_uncollected_retry_does_not_display_older_grade(self):
+        old = {"tag": "fast10us-job9", "submitted_at": "2026-12-29T01:00:00Z", "returned": [self.fast.uid]}
+        for stamp, expected in (
+            (None, "ambiguous retry order"),
+            (old["submitted_at"], "ambiguous retry order"),
+            ("2026-12-29T02:00:00Z", "fleet unit returned, grade not collected"),
+        ):
+            with self.subTest(stamp=stamp):
+                new = {"tag": "fast10us-job10", "submitted_at": stamp, "returned": [self.fast.uid]}
+                collected = [{"attempt": old["tag"], "pass": True}]
+                results, retries, ambiguous = grid_record.select_attempts({self.fast.uid: collected}, [old, new])
+                self.assertEqual(len(retries[self.fast.uid]), 2)
+                self.assertNotIn(self.fast.uid, results)
+                self.assertIn(expected, grid_record.missing_reason(self.fast.uid, [old, new], ambiguous))
+
+    def test_missing_waveforms_use_their_own_submission_state(self):
+        self.job(self.fast, "job9", None, {"completed": True, "uid": self.fast.uid})
+        for returned, expected in ((False, "Requested 1 of 99 points. No fleet unit returned."),
+                                   (True, "Fleet units returned for 1 of 99 points. Grades remain uncollected.")):
+            with self.subTest(returned=returned):
+                self.job(self.brown, f"job{int(returned)}", None, returned=returned,
+                         error=None if returned else "batch_no_capacity")
+                grid_record.write_record(self.out, f"missing-{returned}")
+                text = (self.out / "records" / f"missing-{returned}.md").read_text()
+                brown, slow = text.split("## `brownout`")[1].split("## `slow100ms`")
+                self.assertIn(expected, brown)
+                self.assertNotIn("Timestep too small", brown)
+                self.assertIn("No grid units were requested", slow)
+                self.assertIn("Timestep too small", slow)
+
+    def test_timing_misses_are_visible_with_incomplete_coverage(self):
+        missed = {"completed": True, "pass": False, "n_problems": 1, "f_chop_hz": 124000,
+                  "problems": ["no resolved handover for p3 -> p1"],
+                  "misses": [{"what": "dead_time", "value_s": 7.81e-9}]}
+        other = {**missed, "misses": [{"what": "current", "value_a": 1.1e-6}]}
+        results = {self.fast.uid: missed, run.grid_units("fast10us")[1].uid: other}
+        text = "\n".join(grid_record.summary("fast10us", results, [], {}))
+        self.assertIn("Incomplete handover coverage accounts for 2", text)
+        self.assertIn("1 had observed dead time above 5 ns", text)
+        self.assertIn("no resolved handover for p3 -> p1; dead_time 7.81 ns", text)
+
+
+class RealClockFleetTests(unittest.TestCase):
+    @staticmethod
+    def raw_bytes(uid, *, rotation=(0, 1, 2), stop=None, freeze_chop=False):
+        step = 20e-9
+        stop_index = round(realclock.STOP_S / step)
+        samples = array("d")
+        for i in range(stop_index + 1):
+            # Offset from the sample grid origin, and end midway through p2.
+            clock_index = min(i, stop) if stop is not None else i
+            within = (i + 175) % 250
+            phase = rotation[((clock_index + 175) // 250) % 3]
+            chop = 1.2 if within < 125 and (not freeze_chop or stop is None or i <= stop) else 0.0
+            phases = [1.2 if phase == j else 0.0 for j in range(3)]
+            samples.extend((i * step, 0.5, 0.6, chop, *phases, 1.2, -3e-6))
+        variables = "\n".join(f"{i} {name} voltage" for i, name in enumerate(("time", *realclock.SAVED)))
+        return (f"Title: * realclock {uid}\nNo. Variables: 9\nNo. Points: {stop_index + 1}\n"
+                f"Variables:\n{variables}\nBinary:\n").encode() + samples.tobytes()
+
+    def setUp(self):
+        self.out = Path(self.enterContext(tempfile.TemporaryDirectory())) / "realclock"
+        with patch.object(realclock.subprocess, "call", return_value=0):
+            self.assertEqual(realclock.submit(self.out), 0)
+        self.report = {"units": []}
+        for uid in ("real", "matched", "real_selft0", "matched_selft0"):
+            name = f"{uid}.raw"
+            deck = self.out / "decks" / f"{uid}.spice"
+            self.report["units"].append({"id": uid, "status": "pass", "exit_code": 0, "timed_out": False,
+                                         "deck_sha256": run.sha256_of(deck), "outputs": [f"{uid}/{name}"]})
+            path = self.out / "artifacts" / uid / name
+            path.parent.mkdir(parents=True)
+            path.write_bytes(self.raw_bytes(uid))
+
+    def results(self):
+        run.write_json(self.out / "report.json", self.report)
+        return realclock.results(self.out)
+
+    def test_invalid_default_runs_use_fallback_or_are_unmeasured(self):
+        original = self.report["units"][0]
+        name = f"{original['id']}.raw"
+        raw = self.out / "artifacts" / "real" / name
+        invalid = [
+            {"timed_out": True},
+            {"status": "error"},
+            {"exit_code": None},
+            {"deck_sha256": "0" * 64},
+            {"outputs": [], "missing_outputs": [name]},
+            {"missing_outputs": [name]},
+            {"output_sha256": {name: "0" * 64}},
+        ]
+        for change in invalid:
+            with self.subTest(change=change):
+                self.report["units"][0] = {**original, **change}
+                found = self.results()
+                self.assertIn("problem", found["real"])
+                self.assertNotIn("ptat_v", found["real"])
+                self.assertEqual(realclock.compare(found)["matched"]["model"], "selft0")
+        self.report["units"][0] = original
+        raw.write_bytes(self.raw_bytes("matched"))
+        found = self.results()
+        self.assertIn("expected '* realclock real'", found["real"]["problem"])
+        self.assertEqual(realclock.compare(found)["matched"]["model"], "selft0")
+        self.report["units"][2]["status"] = "fail"
+        run.write_json(self.out / "report.json", self.report)
+        with redirect_stdout(io.StringIO()) as stdout:
+            self.assertEqual(realclock.main(["check", str(self.out)]), 0)
+        self.assertIsNone(json.loads(stdout.getvalue())["compare"]["matched"])
+
+    def test_verifies_chop_and_rotation_through_final_partial_sequence(self):
+        raw = self.out / "artifacts/real/real.raw"
+        result = realclock.reduce(raw, "real")
+        self.assertAlmostEqual(result["chop_period_s"], 5e-6)
+        self.assertAlmostEqual(result["window_s"][1] - result["window_s"][0], 8 * 15e-6)
+        self.assertAlmostEqual(result["ptat_v"], 0.5)
+        self.assertAlmostEqual(result["verified_through_s"], realclock.STOP_S)
+        self.assertEqual(result["verified_chop_rises"], 3 * (2 * realclock.SEQS) + 2)
+        cases = (
+            ({"rotation": (0, -1, -1), "stop": 17000}, "expected p3 to hand over to p1"),
+            ({"rotation": (0, 2, 1)}, "expected .* to hand over"),
+            ({"stop": 50300}, "expected p1 to hand over to p2"),
+            ({"stop": 50300, "freeze_chop": True}, "chop stopped cycling"),
+        )
+        for options, problem in cases:
+            with self.subTest(options=options):
+                raw.write_bytes(self.raw_bytes("real", **options))
+                with self.assertRaisesRegex(ValueError, problem):
+                    realclock.reduce(raw, "real")
+
+    def test_source_hashes_come_from_the_submitted_deck_inputs(self):
+        before = self.results()
+        changed = {name: self.out / f"{name}.spice" for name in realclock.NETLISTS}
+        for name, path in changed.items():
+            path.write_text(f"* replacement {name}")
+        with patch.object(realclock, "NETLISTS", changed):
+            after = self.results()
+            self.assertEqual(after, before)
+            text = realclock.markdown(after, "test", self.report)
+            for digest in after["real"]["inputs"]["source_netlists"].values():
+                self.assertIn(digest, text)
+        path = self.out / "decks/matched.spice"
+        path.write_text(path.read_text().replace("method=gear", "method=trap"))
+        self.report["units"][1]["deck_sha256"] = run.sha256_of(path)
+        self.assertIn("changed since submit", self.results()["matched"]["problem"])
+
+        (self.out / "sources.json").unlink()
+        found = self.results()
+        self.assertEqual(realclock.compare(found)["matched"]["model"], "selft0")
+        text = realclock.markdown(found, "test", self.report)
+        self.assertIn("source SHA-256 unavailable", text)
+        self.assertIn("mixed inputs", text)
+        self.assertIn("method=trap", text)
 
 
 class RealClockTests(unittest.TestCase):

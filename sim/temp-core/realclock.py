@@ -16,21 +16,27 @@ Written down before the run:
   `nominal` uses the 5 us period of the earlier core records.
 - PTAT and CTAT are time averages over the last SEQS whole cancellation
   sequences, a sequence starting where p1 rises, each run's own edges.
+  Verify each chop pulse advances the phase rotation, through both averaging
+  windows and the final partial sequence.
 - Tolerance: |real - matched| <= 1 mV on PTAT and on CTAT. `nominal` is
   reported, not graded.
 - Each case also runs with `selft=0` on the reference's npn13G2 junctions
   (sim/temp-core/run.py SOLVERS); those runs are used only for a comparison
-  whose default-model runs do not both finish.
+  without a valid default-model pair.
 """
 
 from __future__ import annotations
 
 import gzip
+import hashlib
 import importlib.util
 import json
+import math
+import re
 import subprocess
 import sys
-from bisect import bisect_left
+from bisect import bisect_left, bisect_right
+from itertools import pairwise
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -60,12 +66,21 @@ TIMEOUT_S = 3300
 SAVED = ("v(ptat)", "v(ctat)", "v(chop)", "v(p1)", "v(p2)", "v(p3)", "v(vdd)", "i(vdd)")
 
 
-def deck(uid: str) -> str:
+NETLISTS = {"ptat_ctat_core": core.NETLIST, "por_vref": core.REF_NETLIST, "clock_gen": clock.NETLIST}
+
+
+def netlist_sources() -> dict[str, str]:
+    return {name: path.read_bytes().decode() for name, path in NETLISTS.items()}
+
+
+def deck(uid: str, sources: dict[str, str] | None = None) -> str:
+    if sources is None:
+        sources = netlist_sources()
     case, _, model = uid.partition("_")
     pdk = "$PDK_ROOT/ihp-sg13g2/libs.tech/ngspice"
     corner = clock.resolve_corners(["tt"])[0]
     sections = dict(zip(clock.FAMILIES, corner.sections))
-    ref = core.plain(core.REF_NETLIST.read_text())
+    ref = core.plain(sources["por_vref"])
     if model:
         ref = [ln + " selft=0" if ln.split()[:1] in (["XQ1"], ["XQ2"], ["XQ3"]) else ln for ln in ref]
     lines = [f"* realclock {uid}",
@@ -75,9 +90,9 @@ def deck(uid: str) -> str:
              "Clp ptat 0 10p", "Rlp ptat 0 10meg", "Clc ctat 0 10p", "Rlc ctat 0 10meg",
              "Xref vdd 0 vref nbias por_vref", *ref,
              "Xdut vdd 0 ptat ctat chop p1 p2 p3 nbias ptat_ctat_core",
-             *core.plain(core.NETLIST.read_text())]
+             *core.plain(sources["ptat_ctat_core"])]
     if CASES[case] is None:
-        lines += ["Xclk vdd 0 chop p1 p2 p3 clock_gen", *clock.dut_netlist(clock.NETLIST.read_text())]
+        lines += ["Xclk vdd 0 chop p1 p2 p3 clock_gen", *clock.dut_netlist(sources["clock_gen"])]
     else:
         lines += core.clock_sources(True, 0.0, CASES[case])
     lines += [".control", "set num_threads=1", "set filetype=binary",
@@ -92,12 +107,21 @@ UIDS = tuple(case + model for model in MODELS for case in CASES)
 
 
 def submit(out: Path) -> int:
+    # Reserve a fresh campaign so a prior report cannot be reused by submit.
     (out / "decks").mkdir(parents=True)
-    entries = []
+    sources = netlist_sources()
+    hashes = {name: hashlib.sha256(source.encode()).hexdigest() for name, source in sources.items()}
+    entries, submitted = [], {}
     for uid in UIDS:
-        (out / "decks" / f"{uid}.spice").write_text(deck(uid))
+        path = out / "decks" / f"{uid}.spice"
+        contents = deck(uid, sources).encode()
+        path.write_bytes(contents)
+        names = NETLISTS if uid.partition("_")[0] == "real" else ("ptat_ctat_core", "por_vref")
+        submitted[uid] = {"deck_sha256": hashlib.sha256(contents).hexdigest(),
+                          "netlists": {name: hashes[name] for name in names}}
         entries.append({"id": uid, "deck": f"decks/{uid}.spice", "outputs": [f"{uid}.raw"],
                         "timeout_s": TIMEOUT_S})
+    clock.write_json(out / "sources.json", submitted)
     clock.write_json(out / "request.json", {"backend": "batch", "models": {"pdk": "ihp-sg13g2"},
                                             "decks": entries, "options": {"max_workers": 8}})
     with (out / "stdout.json").open("w") as so, (out / "stderr.log").open("w") as se:
@@ -118,54 +142,174 @@ def mean(t, y, lo: float, hi: float) -> float:
     return sum((ys[k] + ys[k - 1]) * (xs[k] - xs[k - 1]) for k in range(1, len(xs))) / 2 / (hi - lo)
 
 
-def reduce(raw: Path) -> dict:
+def sequence_edges(t, y) -> tuple[list[float], list[float], int]:
+    """Return matching p1 and chop rises and the number of chop rises checked."""
+    chop, falls = clock.crossings(t, y["v(chop)"], clock.V_MID)
+    phase_edges = {name: clock.crossings(t, y[f"v({name})"], clock.V_MID)
+                   for name in clock.PHASES}
+    starts = phase_edges["p1"][0][-(2 * SEQS + 1):]
+    if len(starts) < 2 * SEQS + 1:
+        raise ValueError(f"only {len(starts)} p1 rising edges")
+
+    first = bisect_left(chop, starts[0] - clock.HANDOVER_S)
+    if first == len(chop) or chop[first] > starts[0] + clock.GUARD_S:
+        raise ValueError("first averaging edge has no matching chop rise")
+    rises = chop[first:]
+    if len(rises) < 3 * 2 * SEQS + 1:
+        raise ValueError("too few chop rises for both averaging windows")
+
+    end = t[-1]
+    events = sorted((edge, name, direction)
+                    for name, edges in phase_edges.items()
+                    for direction, times in zip(("rise", "fall"), edges)
+                    for edge in times if edge >= rises[0] - clock.GUARD_S)
+    cursor = 0
+    high_times = []
+    for i, rise in enumerate(rises):
+        last = i == len(rises) - 1
+        next_rise = end if last else rises[i + 1]
+        pulse_falls = falls[bisect_right(falls, rise):bisect_right(falls, next_rise)]
+        if not last and (len(pulse_falls) != 1 or pulse_falls[0] >= next_rise):
+            raise ValueError(f"chop period at {rise:.6g} s does not contain one falling edge")
+        if not last:
+            high_times.append(pulse_falls[0] - rise)
+        elif not pulse_falls and end - rise > max(high_times) + clock.GUARD_S:
+            raise ValueError(f"chop never fell in the final partial period at {rise:.6g} s")
+
+        left, right = rise - clock.GUARD_S, rise + clock.HANDOVER_S
+        if not last and right >= next_rise - clock.GUARD_S:
+            raise ValueError(f"chop rises are too close at {rise:.6g} s to identify a phase handover")
+        stop = bisect_right(events, right, lo=cursor, key=lambda event: event[0])
+        edges = events[cursor:stop]
+        cursor = stop
+        incoming, outgoing = clock.PHASES[i % 3], clock.PHASES[(i - 1) % 3]
+        expected = {(incoming, "rise"), (outgoing, "fall")}
+        observed = {(name, direction) for _, name, direction in edges}
+        if (any(edge < left for edge, _, _ in edges) or len(edges) != len(observed)
+                or not observed <= expected or (right <= end and observed != expected)):
+            raise ValueError(f"expected {outgoing} to hand over to {incoming} at chop rise {rise:.6g} s")
+    if cursor != len(events):
+        raise ValueError("phase edge after the last chop handover")
+    if any(right - left > clock.CLOCK_IDLE_MAX_S["chop"] for left, right in pairwise(rises)):
+        raise ValueError("chop stopped cycling in the averaging windows")
+    if end - rises[-1] > max(b - a for a, b in pairwise(rises)) + clock.GUARD_S:
+        raise ValueError("chop stopped cycling before the end of the waveform")
+
+    chop_starts = rises[:3 * len(starts):3]
+    if any(not (rise - clock.GUARD_S <= start <= rise + clock.HANDOVER_S)
+           for start, rise in zip(starts, chop_starts)):
+        raise ValueError("p1 averaging edges do not match the chop rotation")
+    return starts, chop_starts, len(rises)
+
+
+def reduce(raw: Path, uid: str, expected_sha256: str | None = None) -> dict:
     """Averages over the last SEQS whole sequences, and the SEQS before them."""
-    names, values, nvar = clock.read_raw(raw)
+    names, values, nvar = clock.read_raw(raw, title=f"* realclock {uid}", expected_sha256=expected_sha256)
     t = values[0::nvar]
     y = {n: values[names.index(n)::nvar] for n in SAVED}
+    if len(t) < 2 or any(not math.isfinite(v) for v in values) or any(b <= a for a, b in pairwise(t)):
+        raise ValueError("waveform must have finite samples and strictly increasing times")
     if t[-1] < STOP_S - 1e-9:
-        return {"problem": f"stopped at {t[-1]:.6g} of {STOP_S:.6g} s"}
-    starts = clock.crossings(t, y["v(p1)"], 0.6)[0]
-    if len(starts) < 2 * SEQS + 1:
-        return {"problem": f"only {len(starts)} p1 rising edges"}
-    out = {}
-    for tag, a, b in (("", -1 - SEQS, -1), ("_before", -1 - 2 * SEQS, -1 - SEQS)):
+        raise ValueError(f"stopped at {t[-1]:.6g} of {STOP_S:.6g} s")
+    starts, chop, checked = sequence_edges(t, y)
+    first = max(0, bisect_left(t, min(starts[0], chop[0]) - clock.GUARD_S) - 1)
+    if any(b - a > TMAX_S + clock.TIME_EPS_S for a, b in pairwise(t[first:])):
+        raise ValueError("sample gap exceeds the maximum step in the averaging span")
+    if any(abs(v - clock.VDD) > clock.RAIL_V for v in y["v(vdd)"][first:]):
+        raise ValueError("VDD is outside the steady rail tolerance in the averaging span")
+    out = {"verified_through_s": t[-1], "verified_chop_rises": checked}
+    for tag, a, b in (("", SEQS, 2 * SEQS), ("_before", 0, SEQS)):
         lo, hi = starts[a], starts[b]
         out["window_s" + tag] = [lo, hi]
-        out["chop_period_s" + tag] = (hi - lo) / (3 * SEQS)
+        out["chop_period_s" + tag] = (chop[b] - chop[a]) / (3 * SEQS)
         out["ptat_v" + tag] = mean(t, y["v(ptat)"], lo, hi)
         out["ctat_v" + tag] = mean(t, y["v(ctat)"], lo, hi)
         out["idd_a" + tag] = -mean(t, y["i(vdd)"], lo, hi)
     return out
 
 
+def deck_inputs(path: Path, entry: dict, submitted: dict | None) -> dict:
+    """Validate a submitted deck and identify the circuit and solver it carries."""
+    contents = path.read_bytes()
+    digest = hashlib.sha256(contents).hexdigest()
+    if entry.get("deck_sha256") != digest:
+        raise ValueError("the fleet report's deck digest is not the submitted deck's")
+    if submitted is not None and submitted.get("deck_sha256") != digest:
+        raise ValueError("the submitted deck changed since submit")
+    text = contents.decode()
+    if not text.startswith(f"* realclock {entry['id']}\n"):
+        raise ValueError("submitted deck title does not identify the requested unit")
+    circuits = {name: hashlib.sha256(match[0].encode()).hexdigest()
+                for name in NETLISTS
+                if (match := re.search(rf"^\.subckt {name}\b.*?^\.ends[^\n]*", text, re.M | re.S))}
+    solver = re.search(r"^\.options (.+)$", text, re.M)
+    required = {"ptat_ctat_core", "por_vref"}
+    if entry["id"].partition("_")[0] == "real":
+        required.add("clock_gen")
+    if circuits.keys() != required or not solver:
+        raise ValueError("submitted deck is missing its expected circuit definitions or solver options")
+    return {"deck_sha256": digest, "solver": solver[1], "embedded_netlists": circuits,
+            "source_netlists": submitted.get("netlists", {}) if submitted is not None else {}}
+
+
+def run_measurements(art: Path, entry: dict) -> dict:
+    uid = entry["id"]
+    name = f"{uid}.raw"
+    if entry.get("status") != "pass" or entry.get("exit_code") != 0 or entry.get("timed_out"):
+        raise ValueError(f"fleet status {entry.get('status')}, exit {entry.get('exit_code')}, "
+                         f"timed out {entry.get('timed_out')}")
+    outputs = entry.get("outputs")
+    if entry.get("missing_outputs") or not isinstance(outputs, list) or len(outputs) != 1:
+        raise ValueError(f"fleet report did not return exactly one raw output for {uid}")
+    raw = clock.artifact_path(art, outputs[0], name)
+    digest = (entry.get("output_sha256") or {}).get(name)
+    return reduce(raw, uid, digest)
+
+
 def results(out: Path) -> dict[str, dict]:
     report = json.loads((out / "report.json").read_text())
+    path = out / "sources.json"
+    sources = json.loads(path.read_text()) if path.is_file() else None
     found = {}
     for entry in report.get("units", []):
         uid = entry["id"]
+        if uid not in UIDS:
+            continue
+        if uid in found:
+            found[uid] = {"problem": "duplicate unit in the fleet report"}
+            continue
         art = out / "artifacts" / uid
-        raw = art / f"{uid}.raw"
-        r = reduce(raw) if raw.is_file() else {"problem": "no raw file"}
-        if entry.get("exit_code") or entry.get("timed_out"):
-            r["problem"] = f"exit {entry.get('exit_code')}, timed out {entry.get('timed_out')}"
-        if "problem" in r and (art / "stderr.bin").is_file():
-            r["solver_message"] = clock.solver_message((art / "stderr.bin").read_text(errors="replace"))
-        if entry.get("deck_sha256") != clock.sha256_of(out / "decks" / f"{uid}.spice"):
-            r["problem"] = "the fleet report's deck digest is not the submitted deck's"
-        r["wall_s"] = entry.get("duration_s")
+        r = {"wall_s": entry.get("duration_s")}
+        try:
+            r["inputs"] = deck_inputs(out / "decks" / f"{uid}.spice", entry,
+                                      sources.get(uid, {}) if sources is not None else None)
+            r.update(run_measurements(art, entry))
+        except (OSError, RuntimeError, ValueError, IndexError) as exc:
+            r["problem"] = str(exc)
+            if (art / "stderr.bin").is_file():
+                r["solver_message"] = clock.solver_message((art / "stderr.bin").read_text(errors="replace"))
         found[uid] = r
     return found
 
 
+def valid(run: dict) -> bool:
+    return "problem" not in run and all(k in run and math.isfinite(run[k]) for k in ("ptat_v", "ctat_v"))
+
+
+def common_inputs(run: dict) -> tuple:
+    inputs = run.get("inputs", {})
+    embedded = inputs.get("embedded_netlists", {})
+    return inputs.get("solver"), embedded.get("ptat_ctat_core"), embedded.get("por_vref")
+
+
 def compare(found: dict) -> dict:
     """real against matched (graded) and nominal (reported), on the default
-    model where both runs finished, else both with selft=0."""
+    model with two valid runs, else both with selft=0."""
     out = {}
     for other in ("matched", "nominal"):
         for model in MODELS:
             a, b = found.get("real" + model, {}), found.get(other + model, {})
-            if "ptat_v" in a and "ptat_v" in b:
+            if valid(a) and valid(b) and common_inputs(a) == common_inputs(b):
                 d = {k: a[f"{k}_v"] - b[f"{k}_v"] for k in ("ptat", "ctat")}
                 out[other] = {"model": model.strip("_") or "default", **d,
                               "within": all(abs(v) <= TOL_V for v in d.values())}
@@ -175,26 +319,58 @@ def compare(found: dict) -> dict:
     return out
 
 
+def values_by_unit(values: dict) -> str:
+    groups = {}
+    for uid, value in values.items():
+        groups.setdefault(value, []).append(uid)
+    if not groups:
+        return "unavailable"
+    if len(groups) == 1:
+        value = next(iter(groups))
+        return f"`{value}`" if value else "unavailable"
+    return "mixed inputs (" + "; ".join(
+        f"{', '.join(uids)}: " + (f"`{value}`" if value else "unavailable")
+        for value, uids in groups.items()) + ")"
+
+
+def input_lines(found: dict) -> list[str]:
+    verified = {uid: r["inputs"] for uid, r in found.items() if "inputs" in r}
+    lines = []
+    for name in NETLISTS:
+        embedded = {uid: info["embedded_netlists"][name] for uid, info in verified.items()
+                    if name in info["embedded_netlists"]}
+        source = {uid: verified[uid]["source_netlists"].get(name) for uid in embedded}
+        lines.append(f"- `design/{name}.spice` source SHA-256 {values_by_unit(source)}. "
+                     f"Embedded circuit SHA-256 {values_by_unit(embedded)}.")
+    if any("_selft0" in uid for uid in verified):
+        lines.append("- The embedded reference in the `selft0` units includes the `selft=0` edits.")
+    lines.append("- Deck `.options` " + values_by_unit({uid: r["solver"] for uid, r in verified.items()}) + ".")
+    return lines
+
+
 def markdown(found: dict, record_id: str, report: dict) -> str:
     c = compare(found)
     m = c["matched"]
     verdict = ("NOT MEASURED" if m is None else
                "WITHIN TOLERANCE" if m["within"] else "MISS")
-    remote = (report.get("environment") or {}).get("remote") or {}
+    environment = report.get("environment") or {}
+    remote = environment.get("remote") or {}
     lines = [f"# Temperature core on the real clock generator, {record_id}", "",
              f"> **{verdict}: core on `design/clock_gen.spice` against frequency-matched ideal clocks, "
              f"tolerance +/-{TOL_V * 1e3:g} mV on PTAT and CTAT.**", "",
              "`tt`, 27 C, 1.20 V, schematic level, one point. **Mismatch was not sampled**; no layout "
              "parasitics. No spec row or bound is graded.", "",
              "## Inputs", "",
-             f"- Core `design/ptat_ctat_core.spice` sha256 `{clock.sha256_of(core.NETLIST)}`.",
-             f"- Reference `design/por_vref.spice` sha256 `{clock.sha256_of(core.REF_NETLIST)}`.",
-             f"- Generator `design/clock_gen.spice` sha256 `{clock.sha256_of(clock.NETLIST)}`.",
-             f"- Fleet job `{remote.get('job_id')}` on `{remote.get('instance_type')}`.", "",
+             *input_lines(found),
+             (f"- Fleet job `{remote['job_id']}` on `{remote.get('instance_type')}`."
+              if remote.get("job_id") else f"- Simulator backend `{report.get('backend', 'unknown')}`, "
+              f"ngspice `{environment.get('engine_version', 'unknown')}`."), "",
+
              "## Conditions, written down before the run (`sim/temp-core/realclock.py`)", "",
-             f"VDD 0 to 1.2 V in 10 us, `uic`, stop {STOP_S * 1e3:g} ms, maximum step {TMAX_S * 1e9:g} ns, "
-             f"`.options {clock.SOLVER}` on every run. Averages over the last {SEQS} whole cancellation "
-             f"sequences (p1 rise to p1 rise). Ideal chop periods: matched {CHOP_MATCHED_S * 1e6:.4f} us "
+             f"VDD 0 to 1.2 V in 10 us, `uic`, stop {STOP_S * 1e3:g} ms, maximum step {TMAX_S * 1e9:g} ns. "
+             f"Averages over the last {SEQS} whole cancellation sequences (p1 rise to p1 rise). "
+             "Chop pulses and phase rotation must be present in both windows and through the final partial sequence. "
+             f"Ideal chop periods: matched {CHOP_MATCHED_S * 1e6:.4f} us "
              f"(190.60 kHz), nominal {core.CHOP_S * 1e6:g} us. The matched comparison is graded.", "",
              "## Runs", "",
              "| unit | chop period (us) | PTAT (V) | CTAT (V) | PTAT change from the previous window (mV) "
@@ -203,14 +379,16 @@ def markdown(found: dict, record_id: str, report: dict) -> str:
         r = found.get(uid)
         if r is None:
             lines.append(f"| `{uid}` | - | - | - | - | - | - | - | not returned |")
-        elif "ptat_v" not in r or "problem" in r:
-            lines.append(f"| `{uid}` | - | - | - | - | - | - | {r.get('wall_s') or '-'} | "
-                         f"{r.get('problem')}. {r.get('solver_message', '')} |")
+        elif not valid(r):
+            detail = r.get("solver_message")
+            message = r["problem"] + (f". {detail}" if detail else "")
+            lines.append(f"| `{uid}` | - | - | - | - | - | - | {r.get('wall_s') or '-'} | {message} |")
         else:
+            wall = r.get("wall_s")
             lines.append(f"| `{uid}` | {r['chop_period_s'] * 1e6:.4f} | {r['ptat_v']:.6f} | {r['ctat_v']:.6f} | "
                          f"{(r['ptat_v'] - r['ptat_v_before']) * 1e3:+.3f} | "
                          f"{(r['ctat_v'] - r['ctat_v_before']) * 1e3:+.3f} | {r['idd_a'] * 1e6:.3f} | "
-                         f"{r['wall_s']:.0f} | - |")
+                         f"{'-' if wall is None else f'{wall:.0f}'} | - |")
     lines += ["", "## Real minus ideal", "", "| reference | model | PTAT (mV) | CTAT (mV) | within 1 mV |",
               "|---|---|---|---|---|"]
     for name, d in c.items():
@@ -228,7 +406,7 @@ def markdown(found: dict, record_id: str, report: dict) -> str:
     lines += ["", "## Reproducing", "", "```sh",
               "python3 sim/temp-core/realclock.py submit sim/temp-core/_build/realclock",
               "python3 sim/temp-core/realclock.py check sim/temp-core/_build/realclock", "```", "",
-              f"The decks, logs and fleet report are in [`{record_id}/`]({record_id}/).", ""]
+              f"The decks, logs and simulator report are in [`{record_id}/`]({record_id}/).", ""]
     return "\n".join(lines)
 
 
@@ -241,7 +419,8 @@ def write_record(out: Path, record_id: str) -> None:
     report = json.loads((out / "report.json").read_text())
     text = markdown(found, record_id, report)
     target.mkdir(parents=True)
-    files = {"report.json": out / "report.json", "results.json": None}
+    files = {"report.json": out / "report.json", "request.json": out / "request.json",
+             "sources.json": out / "sources.json", "results.json": None}
     for uid in UIDS:
         files[f"{uid}.spice"] = out / "decks" / f"{uid}.spice"
         for stream in ("stdout", "stderr"):

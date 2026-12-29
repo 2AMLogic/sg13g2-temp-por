@@ -1,6 +1,6 @@
 # Temperature core on the real clock generator, 2026-12-29-tt-real-clock
 
-> **WITHIN TOLERANCE: core on `design/clock_gen.spice` against frequency-matched ideal clocks, tolerance +/-1 mV on PTAT and CTAT.**
+> **Original fleet comparison awaits sequence verification.**
 
 `tt`, 27 C, 1.20 V, schematic level, one point. **Mismatch was not sampled**; no layout parasitics. No spec row or bound is graded.
 
@@ -11,11 +11,15 @@
 - Generator `design/clock_gen.spice` sha256 `8090f9d106c6af738022a75f96004f247552805959f301750989267a535fae56`.
 - Fleet job `klt-sim-9333c5551bb7` on `c7i.4xlarge`.
 
+The [source manifest](2026-12-29-tt-real-clock/sources.json.gz) was reconstructed from the reviewed source. All six regenerated decks match the archived fleet deck hashes.
+
 ## Conditions, written down before the run (`sim/temp-core/realclock.py`)
 
 VDD 0 to 1.2 V in 10 us, `uic`, stop 1.01 ms, maximum step 20 ns, `.options rshunt=1e12 cshunt=1e-14 itl4=100 method=gear maxord=1 abstol=1e-9` on every run. Averages over the last 8 whole cancellation sequences (p1 rise to p1 rise). Ideal chop periods: matched 5.2466 us (190.60 kHz), nominal 5 us. The matched comparison is graded.
 
-## Runs
+The corrected reducer validates the chop pulses and phase rotation through both averaging windows and the final partial sequence. The original fleet waveforms were unavailable for those checks.
+
+## Original fleet reduction
 
 | unit | chop period (us) | PTAT (V) | CTAT (V) | PTAT change from the previous window (mV) | CTAT change (mV) | I_VDD (uA) | wall (s) | problem |
 |---|---|---|---|---|---|---|---|---|
@@ -26,14 +30,14 @@ VDD 0 to 1.2 V in 10 us, `uic`, stop 1.01 ms, maximum step 20 ns, `.options rshu
 | `matched_selft0` | 5.2466 | 0.609822 | 0.718638 | -0.008 | -0.000 | 11.011 | 92 | - |
 | `nominal_selft0` | 5.0000 | 0.609844 | 0.718640 | -0.000 | -0.000 | 11.015 | 91 | - |
 
-## Real minus ideal
+### Real minus ideal
 
 | reference | model | PTAT (mV) | CTAT (mV) | within 1 mV |
 |---|---|---|---|---|
 | matched | default | -0.212 | -0.004 | yes |
 | nominal | default | -0.235 | -0.006 | yes (not graded) |
 
-## Supply current
+### Supply current
 
 I_VDD with the real generator is 1.075 uA more than with matched ideal clocks (ideal sources cost VDD nothing), against the 1.0 uA oscillator-and-divider budget at 1.20 V, 27 C: **over (miss)**. It includes the charge of the core's switch gates.
 

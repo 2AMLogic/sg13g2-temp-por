@@ -337,22 +337,28 @@ def generated() -> dict[str, str]:
 # Reading a run
 # ---------------------------------------------------------------------------
 
-def read_raw(path: Path) -> tuple[list[str], array, int]:
+def read_raw(path: Path, *, title: str | None = None,
+             expected_sha256: str | None = None) -> tuple[list[str], array, int]:
     """(vector names, values, variables per point) of an ngspice binary raw
     file: `No. Points` rows of `No. Variables` little-endian float64, the
-    first of each row the time."""
+    first of each row the time. Validate any supplied identity against the bytes read."""
     data = path.read_bytes()
+    if expected_sha256 is not None and hashlib.sha256(data).hexdigest() != expected_sha256:
+        raise ValueError("raw output does not match the fleet report's digest")
     marker = b"\nBinary:\n"
     head, _, blob = data.partition(marker)
     if not blob or len(blob) % 8:
         raise ValueError(f"{path}: not a binary raw file")
-    fields = dict(ln.split(":", 1) for ln in head.decode().splitlines() if ":" in ln)
+    header = head.decode()
+    fields = dict(ln.split(":", 1) for ln in header.splitlines() if ":" in ln)
+    if title is not None and fields.get("Title", "").strip() != title:
+        raise ValueError(f"raw file is titled {fields.get('Title', '').strip()!r}, expected {title!r}")
     try:
         nvar = int(fields["No. Variables"])
         npt = int(fields["No. Points"])
     except KeyError as exc:
         raise ValueError(f"{path}: raw header lacks {exc.args[0]}") from None
-    names = [ln.split()[1] for ln in head.decode().split("Variables:\n", 1)[1].splitlines()
+    names = [ln.split()[1] for ln in header.split("Variables:\n", 1)[1].splitlines()
              if ln.strip()][:nvar]
     if not names or names[0] != "time" or len(names) != nvar or len(blob) != 8 * nvar * npt:
         raise ValueError(f"{path}: raw header does not match the data")
