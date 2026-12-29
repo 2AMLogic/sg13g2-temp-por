@@ -527,6 +527,35 @@ class SlowRampTests(unittest.TestCase):
             self.assertEqual((values[0], values[-nvar]), (251e-6, t[-1]))
 
 
+    def test_archived_slow_ramp_record_never_completes_and_its_tail_matches_its_digest(self):
+        archive = SIM / "clock-gen" / "records" / "2026-12-29-tt-slow-ramp-solver-variants"
+        read = lambda name: json.loads(gzip.decompress((archive / name).read_bytes()))  # noqa: E731
+        units, probe = read("units.json.gz"), read("probe.json.gz")
+        self.assertEqual(len(units), 17)
+        slow = {uid: r for uid, r in units.items() if uid.endswith("_slow100ms_max")}
+        self.assertEqual(len(slow), 9)
+        self.assertFalse(any(r.get("completed") or r.get("pass") for r in slow.values()))
+        self.assertAlmostEqual(slow["baseline_slow100ms_max"]["tlast"], 0.0424934, places=6)
+        self.assertIsNone(slow["tight_slow100ms_max"]["tlast"])
+        self.assertIn("3300 s timeout", slow["tight_slow100ms_max"]["solver_message"])
+        base = units["baseline_fast10us_max_tt_27_120"]
+        self.assertTrue(all(r["pass"] for uid, r in units.items() if "fast10us" in uid))
+        self.assertEqual((round(base["f_osc_hz"]), round(base["iclk_a"] * 1e9)), (380780, 1106))
+        for variant, within in (("itl4", True), ("gmin", True), ("lvltim", True), ("trtol", True), ("tight", True),
+                                ("cshunt13", False), ("loose", False)):
+            self.assertEqual(slowramp.moves(units[f"{variant}_fast10us_max_tt_27_120"], base)["within"], within, variant)
+        tail = gzip.decompress((archive / "probe_slow100ms_max.tail.raw.gz").read_bytes())
+        self.assertEqual(hashlib.sha256(tail).hexdigest(), probe["tail_sha256"])
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "tail.raw").write_bytes(tail)
+            names, values, nvar = run.read_raw(Path(tmp) / "tail.raw", title="* clock_gen probe_slow100ms_max")
+            self.assertEqual(len(values) // nvar, probe["summary"]["points"] - probe["tail_dropped_points"])
+            self.assertAlmostEqual(values[-nvar], probe["summary"]["t_last_s"], places=12)
+        document = (SIM / "clock-gen" / "records" / "2026-12-29-tt-slow-ramp-solver-variants.md").read_text()
+        self.assertIn("NOT COMPLETED at tt: 9 variants", document)
+        self.assertIn("53.29 and 77.43 ms", document)
+
+
 class OverlapTests(unittest.TestCase):
     @staticmethod
     def waveform(title, *, overlap=True, period=6e-6, periods=12, start=100e-6, vdd=1.2):
