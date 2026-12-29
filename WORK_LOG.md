@@ -10,8 +10,92 @@ _None yet._
 
 ## Entries
 
+### 2026-12-29
+
+- **PR #130**: sim(reset-path): probe a stronger output stage for the 0.4 V step (#83)
+- **PR #129**: sim: clock_gen 99-point grid and temperature core on the real clock
+- **PR #128**: clock-gen: startup() no longer passes a waveform with the wrong phase order
+- **PR #125**: sim(reset-path): probe a rail-referenced filter clamp for the 0.4 V step (#83)
+- **PR #120**: por_checks: refuse truncated or non-finite traces, stop reading past the assertion deadline
+- **PR #124**: sim: delete unused imports and parameters from the bench scripts
+- **Issue #127** (closed): sim/clock-gen: startup() passes a waveform whose phases are in the wrong order throughout
+- **Issue #119** (closed): por_checks: truncated or non-finite traces can pass, and fault classification reads past the deadline
+- **Issue #117** (closed): Delete unused imports and parameters from the sim bench scripts
+
+### 2026-12-28
+
+- **PR #123**: sim(por-vref): share abort-line parsing and status labels across the two recorders
+- **PR #121**: sim(brownout): read POR brown-out measurement names from the control commands
+- **PR #122**: sim(reset-path): share the breakpoint clock renderer between campaign and probes
+- **PR #113**: sim(reset-path): floor the fault bottom from a seven-digit-safe measurement, re-score the six units, probe a second stage gated by oa (#83)
+- **PR #111**: sim(clock-gen): three-waveform tt campaign and record: the 10 us ramp counts, the 100 ms ramp aborts, brown-out times out (issue #88)
+- **PR #112**: sim(por-vref): finish the ff/-40 C slow100ms mismatch point to 200 seeds (issue #86)
+- **PR #114**: sim(harness): share the por_vref startup-device edits between both campaign runners (issue #108)
+- **PR #109**: sim(por-vref): record the brown-out, mismatch and start-up campaign on the four-port export (issue #86)
+- **PR #107**: sim(reset-path): complete the 99-unit grid and locate the 0.4 V step floor (issue #83)
+- **PR #106**: refactor(reset-path): share the dip deck generators with the candidate comparisons
+- **PR #105**: chore(sim): remove three unreferenced definitions from the bench scripts
+- **PR #103**: design(por_reset): switched coupling capacitor holds the 1 µs dip at the fast corners and quickens the 0.60 V fault; grid record (issue #83)
+- **PR #102**: design: clock_gen oscillator and phase divider with a loaded tt feasibility bench (#97)
+- **PR #100**: sim(por-vref-brownout): second campaign records: brown-out restart and mismatch a2 (#86)
+- **PR #94**: Second cut of the temperature core: bias from the reference, cascode fixed at 1.08 V, breakdown of the first cut's error (issue #85)
+- **PR #98**: sim(temp-core): pin one simulator thread per deck worker; chop-frequency record 9 of 9 (issue #89)
+- **PR #92**: design(por_reset): split the deglitch capacitor between VSS and VDD; reset-filter timing budget and candidate comparison (#83)
+- **PR #96**: Measure the temperature core's error at half and twice the nominal chop frequency
+- **PR #93**: sim(por-vref-brownout): brown-out, restart and mismatch benches with first partial records (#86)
+- **PR #91**: Hold the reset comparator's threshold and hysteresis over temperature (#82)
+- **Issue #118** (closed): Share abort-line parsing and status labels across the two POR reference recorders
+- **Issue #115** (closed): Read POR brown-out measurement names from the control commands
+- **Issue #116** (closed): Share the reset-path breakpoint clock renderer between the campaign and probes
+- **Issue #110** (closed): Use the shared ngspice stdout reader in the clock bench
+- **Issue #88** (closed): Second cut of the on-die oscillator and phase divider: a transient that completes and a tt record
+- **Issue #86** (closed): Test the voltage reference on brown-outs, partial-discharge restarts and device mismatch
+- **Issue #108** (closed): Share the POR reference startup-device edits across both campaign runners
+- **Issue #101** (closed): Share reset-path dip deck generation across campaigns and candidate comparisons
+- **Issue #104** (closed): Remove three unreferenced definitions from the sim bench scripts
+- **Issue #97** (closed): Oscillator and phase divider: a loaded clock generator whose transient completes and counts by two
+- **Issue #85** (closed): Second cut of the temperature core: fix the error at 1.08 V and fit the current budget
+- **Issue #89** (closed): Measure the temperature core's error at half and twice the nominal chop frequency
+- **Issue #82** (closed): Hold the reset comparator's threshold and hysteresis over temperature
+
+### 2026-12-27
+
+- **PR #76**: sim(reset-path): record the 10 ns return in the last 24 full units and the 32 nocap controls, completing the grid (#25)
+- **PR #79**: refactor(por-vref): select retries from one campaign load (#78)
+- **PR #77**: refactor(reset-path): share release measurement formatting across tables
+- **PR #73**: refactor(harness,reset-path): drop test-only Pdk.model_lib and unread streams arg (#72)
+- **PR #74**: sim(harness): remove the unused VERDICTS tuple and Waveform.n property (#71)
+- **PR #70**: sim(reset-path): record the 10 ns return in 52 more units at the other supplies (#25)
+- **Issue #25** (closed): Design a first-cut reset path: divider, hysteresis comparator, deglitch latch and RST_N driver
+- **Issue #78** (closed): Use one campaign load to select POR reference retries
+- **Issue #75** (closed): Share release measurement formatting across reset-path tables
+- **Issue #72** (closed): Remove the test-only Pdk.model_lib property and the unread streams argument of the reset record writer
+- **Issue #71** (closed): Remove the unused VERDICTS tuple and Waveform.n property from the sim graders
+
 ### 2026-12-26
 
+- **PR #68**: sim(reset-path): record the 10 ns return in eight HBT units and list what the fleet refused (#25)
+- **PR #69**: sim(reset-path): read ngspice stdout through harness.measurements in the recorder (#66)
+- **PR #67**: sim(reset-path): record the 10 ns return at ff, fs and tt (#25)
+- **PR #64**: sim(reset-path): record the 10 ns return at bcs and wcs (#25)
+- **PR #65**: sim(harness): drop the orphaned Waveform.max_sample_gap helper
+- **PR #63**: sim(reset-path): record the remaining corners and the nohys controls (#25)
+- **PR #62**: sim(reset-path): trace the 12 V/s return at 10 ns and bracket its crossing on the edge's own rail history (#53)
+- **PR #60**: sim(harness): share the ngspice stdout reader between the campaign recorders (#40)
+- **PR #55**: sim(reset-path): record the retry-ladder re-run and the res_wcs corner (#25)
+- **PR #59**: sim(harness): retire the first-generation POR graders and their smoke benches (#34)
+- **PR #58**: refactor(sim): remove four never-passed optional harness parameters (#29)
+- **PR #57**: sim(temp-core): drop the unused Q1 crossing-time measurements (#36)
+- **PR #54**: sim(reset-path): run the reset-path grid on the fleet in slices and record the corners (#25)
+- **PR #50**: refactor(sim): read the POR reference netlist once per campaign operation (#45)
+- **Issue #66** (closed): Use harness.measurements to parse ngspice stdout in the reset recorder
+- **Issue #61** (closed): Remove the Waveform.max_sample_gap helper orphaned by the retired POR graders
+- **Issue #53** (closed): Resolve the 12 V/s return from 0.4 V at 10 ns so its release-delay result can qualify
+- **Issue #40** (closed): Share ngspice stdout parsing between the two campaign recorders
+- **Issue #34** (closed): Retire the first-generation POR graders now covered by the spec section 3 checks
+- **Issue #29** (closed): Remove four never-passed optional parameters from the sim harness report and runner
+- **Issue #36** (closed): Drop unused Q1 crossing-time measurements from future temp-core decks
+- **Issue #45** (closed): Use one netlist snapshot for each POR reference campaign operation
 - **PR #39**: design: characterize the first-cut POR reset path with an ideal reference (#25)
 - **PR #49**: sim(por-vref): read a failed attempt's stderr once for its diagnostic and the selected result (#46)
 - **Issue #46** (closed): Reuse the captured stderr for selected POR reference failures

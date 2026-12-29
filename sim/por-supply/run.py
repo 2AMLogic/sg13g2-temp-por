@@ -136,8 +136,11 @@ def grade_unit(stim: supply.Stimulus, path: Path, lim: por_checks.PorLimits) -> 
     t, vdd, rst = load_wave(path)
     if not t or t[-1] < stim.tstop * (1 - 1e-6):
         raise ValueError(f"{path}: transient stopped early")
-    measured = supply.measure_stimulus(stim, t, vdd, VFALL)
     grades = por_checks.check_supply(t, vdd, rst, vc=stim.vc, vrise=VRISE, vfall=VFALL, lim=lim, window=stim.window)
+    if any(g.verdict == "ERROR" for g in grades):  # nothing in the trace can be measured
+        return {"samples": len(t), "verdict": "ERROR", "detail": grades[0].detail,
+                "checks": {g.grader: {"verdict": g.verdict, "codes": g.codes} for g in grades}}
+    measured = supply.measure_stimulus(stim, t, vdd, VFALL)
     grades.append(por_checks.check_bias(t, vdd, vc=stim.vc, lim=lim, bias={}, pins={}))
     info = grades[0].measurements
     row = {"samples": len(t), "stimulus": measured, "releases": info["releases"],

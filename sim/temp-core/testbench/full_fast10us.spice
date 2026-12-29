@@ -8,13 +8,46 @@ Vp2 p2_raw 0 PULSE(0 1 5e-06 1e-08 1e-08 5e-06 1.5e-05)
 Bp2 p2 0 V=v(vdd)*v(p2_raw)
 Vp3 p3_raw 0 PULSE(0 1 1e-05 1e-08 1e-08 5e-06 1.5e-05)
 Bp3 p3 0 V=v(vdd)*v(p3_raw)
-Xdut vdd 0 ptat ctat chop p1 p2 p3 ptat_ctat_core
 * spec section 1 analog load
 Clp ptat 0 10p
 Rlp ptat 0 10meg
 Clc ctat 0 10p
 Rlc ctat 0 10meg
-.subckt ptat_ctat_core vdd vss ptat ctat chop p1 p2 p3
+* bias from the reference (design/por_vref.spice)
+Xref vdd 0 vref nbias por_vref
+.subckt por_vref vdd vss vref nbias
+XM1 na vg vdd vdd sg13_lv_pmos w=20u l=2u ng=1 m=1
+XM2 nb vg vdd vdd sg13_lv_pmos w=20u l=2u ng=1 m=1
+XM3 vref vg vdd vdd sg13_lv_pmos w=20u l=2u ng=1 m=1
+XQ1 na na vss vss npn13G2 Nx=1
+XR2A na vss vss rppd w=0.5e-6 l=1850u m=1 b=0
+XR1 nb ne vss rppd w=0.5e-6 l=195u m=1 b=0
+XQ2 ne ne vss vss npn13G2 Nx=8
+XR2B nb vss vss rppd w=0.5e-6 l=1850u m=1 b=0
+XR3 vref vss vss rppd w=0.5e-6 l=780u m=1 b=0
+XMP1 nl nl vdd vdd sg13_lv_pmos w=5u l=2u ng=1 m=1
+XMP2 vg nl vdd vdd sg13_lv_pmos w=5u l=2u ng=1 m=1
+XMNB nl nb tail vss sg13_lv_nmos w=8u l=1u ng=1 m=1
+XMNA vg na tail vss sg13_lv_nmos w=8u l=1u ng=1 m=1
+XMT tail nbias vss vss sg13_lv_nmos w=4u l=2u ng=1 m=1
+XCC vdd vg cap_cmim w=30e-6 l=30e-6 m=1
+XMPC nbias vg vdd vdd sg13_lv_pmos w=10u l=2u ng=1 m=1
+XMND nbias nbias vss vss sg13_lv_nmos w=4u l=2u ng=1 m=1
+XQ3 su_c na vss vss npn13G2 Nx=1
+XMSP1 su_c su_c vdd vdd sg13_lv_pmos w=4u l=2u ng=1 m=1
+XMSP2 su_s su_c vdd vdd sg13_lv_pmos w=8u l=2u ng=1 m=1
+XMSPD1 su_s vdd su_m1 vss sg13_lv_nmos w=0.15u l=10u ng=1 m=1
+XMSPD2 su_m1 vdd su_m2 vss sg13_lv_nmos w=0.15u l=10u ng=1 m=1
+XMSPD3 su_m2 vdd su_m3 vss sg13_lv_nmos w=0.15u l=10u ng=1 m=1
+XMSPD4 su_m3 vdd su_m4 vss sg13_lv_nmos w=0.15u l=10u ng=1 m=1
+XMSPD5 su_m4 vdd su_m5 vss sg13_lv_nmos w=0.15u l=10u ng=1 m=1
+XMSPD6 su_m5 vdd vss vss sg13_lv_nmos w=0.15u l=10u ng=1 m=1
+XMSIP su_on su_s vdd vdd sg13_lv_pmos w=1u l=0.5u ng=1 m=1
+XMSIN su_on su_s vss vss sg13_lv_nmos w=0.5u l=0.5u ng=1 m=1
+XMSUSW vg su_on vss vss sg13_lv_nmos w=1u l=0.5u ng=1 m=1
+.ends
+Xdut vdd 0 ptat ctat chop p1 p2 p3 nbias ptat_ctat_core
+.subckt ptat_ctat_core vdd vss ptat ctat chop p1 p2 p3 nbias
 XM1 md1 vg vdd vdd sg13_lv_pmos w=20u l=4u ng=1 m=1
 XM2 md2 vg vdd vdd sg13_lv_pmos w=20u l=4u ng=1 m=1
 XM3 md3 vg vdd vdd sg13_lv_pmos w=20u l=4u ng=1 m=1
@@ -39,14 +72,14 @@ XMPD33 md3 p3b sb vdd sg13_lv_pmos w=4u l=0.3u ng=1 m=1
 XMC1 a vc sa vdd sg13_lv_pmos w=20u l=1u ng=1 m=1
 XMC2 b vc sb vdd sg13_lv_pmos w=20u l=1u ng=1 m=1
 XMC3 pt vc sp vdd sg13_lv_pmos w=20u l=1u ng=1 m=1
-XRC vdd cs vss rppd w=0.5e-6 l=600u m=1 b=0
+XRC vdd cs vss rppd w=0.5e-6 l=1530u m=1 b=0
 XMCB vc vc cs vdd sg13_lv_pmos w=20u l=1u ng=1 m=1
-XMCS vc nbias vss vss sg13_lv_nmos w=4u l=2u ng=1 m=1
+XMCS vc nbias vss vss sg13_lv_nmos w=1u l=2u ng=1 m=1
 XQ1 vss vss a pnpMPA a=2e-12 p=6e-06 m=1
 XR1 b e2 vss rppd w=0.5e-6 l=210u m=1 b=0
 XQ2 vss vss e2 pnpMPA a=2e-12 p=6e-06 m=8
 XR2 pt vss vss rppd w=0.5e-6 l=2310u m=1 b=0
-XCF pt vss cap_cmim w=70e-6 l=70e-6 m=1
+XCF pt vss cap_cmim w=50e-6 l=50e-6 m=1
 XMIP0 chopb chop vdd vdd sg13_lv_pmos w=2u l=0.13u ng=1 m=1
 XMIN0 chopb chop vss vss sg13_lv_nmos w=1u l=0.13u ng=1 m=1
 XMIP1 p1b p1 vdd vdd sg13_lv_pmos w=2u l=0.13u ng=1 m=1
@@ -59,7 +92,7 @@ XAMP1 Ad1 Alg vdd vdd sg13_lv_pmos w=10u l=4u ng=1 m=1
 XAMP2 Ad2 Alg vdd vdd sg13_lv_pmos w=10u l=4u ng=1 m=1
 XAMN1 Ad1 Ag1 Atail vss sg13_lv_nmos w=16u l=1u ng=1 m=1
 XAMN2 Ad2 Ag2 Atail vss sg13_lv_nmos w=16u l=1u ng=1 m=1
-XAMT Atail nbias vss vss sg13_lv_nmos w=4u l=2u ng=1 m=1
+XAMT Atail nbias_c vss vss sg13_lv_nmos w=4u l=2u ng=1 m=1
 XMNAI1 a chopb Ag1 vss sg13_lv_nmos w=2u l=0.3u ng=1 m=1
 XMPAI1 a chop Ag1 vdd sg13_lv_pmos w=4u l=0.3u ng=1 m=1
 XMNAI2 b chopb Ag2 vss sg13_lv_nmos w=2u l=0.3u ng=1 m=1
@@ -76,12 +109,12 @@ XMNAO1 Ad1 chopb vg vss sg13_lv_nmos w=2u l=0.3u ng=1 m=1
 XMPAO1 Ad1 chop vg vdd sg13_lv_pmos w=4u l=0.3u ng=1 m=1
 XMNAO2 Ad2 chop vg vss sg13_lv_nmos w=2u l=0.3u ng=1 m=1
 XMPAO2 Ad2 chopb vg vdd sg13_lv_pmos w=4u l=0.3u ng=1 m=1
-XCC vdd vg cap_cmim w=82e-6 l=82e-6 m=1
-XBMP1 Bd1 Blg vdd vdd sg13_lv_pmos w=5u l=2u ng=1 m=1
-XBMP2 Bd2 Blg vdd vdd sg13_lv_pmos w=5u l=2u ng=1 m=1
-XBMN1 Bd1 Bg1 Btail vss sg13_lv_nmos w=16u l=1u ng=1 m=1
-XBMN2 Bd2 Bg2 Btail vss sg13_lv_nmos w=16u l=1u ng=1 m=1
-XBMT Btail nbias vss vss sg13_lv_nmos w=4u l=2u ng=1 m=1
+XCC vdd vg cap_cmim w=58e-6 l=58e-6 m=1
+XBMP1 Bd1 Blg vdd vdd sg13_lv_pmos w=2.5u l=2u ng=1 m=1
+XBMP2 Bd2 Blg vdd vdd sg13_lv_pmos w=2.5u l=2u ng=1 m=1
+XBMN1 Bd1 Bg1 Btail vss sg13_lv_nmos w=4u l=1u ng=1 m=1
+XBMN2 Bd2 Bg2 Btail vss sg13_lv_nmos w=4u l=1u ng=1 m=1
+XBMT Btail nbias vss vss sg13_lv_nmos w=1u l=2u ng=1 m=1
 XMNBI1 pt chopb Bg1 vss sg13_lv_nmos w=2u l=0.3u ng=1 m=1
 XMPBI1 pt chop Bg1 vdd sg13_lv_pmos w=4u l=0.3u ng=1 m=1
 XMNBI2 ptat chopb Bg2 vss sg13_lv_nmos w=2u l=0.3u ng=1 m=1
@@ -98,22 +131,20 @@ XMNBO1 Bd1 chopb bo vss sg13_lv_nmos w=2u l=0.3u ng=1 m=1
 XMPBO1 Bd1 chop bo vdd sg13_lv_pmos w=4u l=0.3u ng=1 m=1
 XMNBO2 Bd2 chop bo vss sg13_lv_nmos w=2u l=0.3u ng=1 m=1
 XMPBO2 Bd2 chopb bo vdd sg13_lv_pmos w=4u l=0.3u ng=1 m=1
-XBMPO ptat bo vdd vdd sg13_lv_pmos w=10u l=2u ng=1 m=1
-XBMNO ptat nbias vss vss sg13_lv_nmos w=4u l=2u ng=1 m=1
+XBMPO ptat bo vdd vdd sg13_lv_pmos w=20u l=2u ng=1 m=1
+XBMNO ptat nbias vss vss sg13_lv_nmos w=2u l=2u ng=1 m=1
 XBRZ bo bz vss rppd w=0.5e-6 l=100u m=1 b=0
 XBCM bz ptat cap_cmim w=58e-6 l=58e-6 m=1
 XCMP1 co Cd2 vdd vdd sg13_lv_pmos w=5u l=2u ng=1 m=1
 XCMP2 Cd2 Cd2 vdd vdd sg13_lv_pmos w=5u l=2u ng=1 m=1
 XCMN1 co a Ctail vss sg13_lv_nmos w=16u l=1u ng=1 m=1
 XCMN2 Cd2 ctat Ctail vss sg13_lv_nmos w=16u l=1u ng=1 m=1
-XCMT Ctail nbias vss vss sg13_lv_nmos w=4u l=2u ng=1 m=1
+XCMT Ctail nbias vss vss sg13_lv_nmos w=1u l=2u ng=1 m=1
 XCMPO ctat co vdd vdd sg13_lv_pmos w=10u l=2u ng=1 m=1
-XCMNO ctat nbias vss vss sg13_lv_nmos w=4u l=2u ng=1 m=1
+XCMNO ctat nbias vss vss sg13_lv_nmos w=2u l=2u ng=1 m=1
 XCRZ co cz vss rppd w=0.5e-6 l=100u m=1 b=0
 XCCM cz ctat cap_cmim w=58e-6 l=58e-6 m=1
-XMPC nbias vg vdd vdd sg13_lv_pmos w=20u l=4u ng=1 m=1
-XMND nbias nbias vss vss sg13_lv_nmos w=4u l=2u ng=1 m=1
-XMSP su_s vg vdd vdd sg13_lv_pmos w=20u l=4u ng=1 m=1
+XMSP su_s vg vdd vdd sg13_lv_pmos w=10u l=4u ng=1 m=1
 XMSPD1 su_s vdd su_m1 vss sg13_lv_nmos w=0.15u l=10u ng=1 m=1
 XMSPD2 su_m1 vdd su_m2 vss sg13_lv_nmos w=0.15u l=10u ng=1 m=1
 XMSPD3 su_m2 vdd su_m3 vss sg13_lv_nmos w=0.15u l=10u ng=1 m=1
@@ -131,7 +162,27 @@ XMSPD14 su_m13 vdd su_m14 vss sg13_lv_nmos w=0.15u l=10u ng=1 m=1
 XMSPD15 su_m14 vdd su_m15 vss sg13_lv_nmos w=0.15u l=10u ng=1 m=1
 XMSPD16 su_m15 vdd su_m16 vss sg13_lv_nmos w=0.15u l=10u ng=1 m=1
 XMSPD17 su_m16 vdd su_m17 vss sg13_lv_nmos w=0.15u l=10u ng=1 m=1
-XMSPD18 su_m17 vdd vss vss sg13_lv_nmos w=0.15u l=10u ng=1 m=1
+XMSPD18 su_m17 vdd su_m18 vss sg13_lv_nmos w=0.15u l=10u ng=1 m=1
+XMSPD19 su_m18 vdd su_m19 vss sg13_lv_nmos w=0.15u l=10u ng=1 m=1
+XMSPD20 su_m19 vdd su_m20 vss sg13_lv_nmos w=0.15u l=10u ng=1 m=1
+XMSPD21 su_m20 vdd su_m21 vss sg13_lv_nmos w=0.15u l=10u ng=1 m=1
+XMSPD22 su_m21 vdd su_m22 vss sg13_lv_nmos w=0.15u l=10u ng=1 m=1
+XMSPD23 su_m22 vdd su_m23 vss sg13_lv_nmos w=0.15u l=10u ng=1 m=1
+XMSPD24 su_m23 vdd su_m24 vss sg13_lv_nmos w=0.15u l=10u ng=1 m=1
+XMSPD25 su_m24 vdd su_m25 vss sg13_lv_nmos w=0.15u l=10u ng=1 m=1
+XMSPD26 su_m25 vdd su_m26 vss sg13_lv_nmos w=0.15u l=10u ng=1 m=1
+XMSPD27 su_m26 vdd su_m27 vss sg13_lv_nmos w=0.15u l=10u ng=1 m=1
+XMSPD28 su_m27 vdd su_m28 vss sg13_lv_nmos w=0.15u l=10u ng=1 m=1
+XMSPD29 su_m28 vdd su_m29 vss sg13_lv_nmos w=0.15u l=10u ng=1 m=1
+XMSPD30 su_m29 vdd su_m30 vss sg13_lv_nmos w=0.15u l=10u ng=1 m=1
+XMSPD31 su_m30 vdd su_m31 vss sg13_lv_nmos w=0.15u l=10u ng=1 m=1
+XMSPD32 su_m31 vdd su_m32 vss sg13_lv_nmos w=0.15u l=10u ng=1 m=1
+XMSPD33 su_m32 vdd su_m33 vss sg13_lv_nmos w=0.15u l=10u ng=1 m=1
+XMSPD34 su_m33 vdd su_m34 vss sg13_lv_nmos w=0.15u l=10u ng=1 m=1
+XMSPD35 su_m34 vdd su_m35 vss sg13_lv_nmos w=0.15u l=10u ng=1 m=1
+XMSPD36 su_m35 vdd vss vss sg13_lv_nmos w=0.15u l=10u ng=1 m=1
+XMPC nbias_c vg vdd vdd sg13_lv_pmos w=10u l=4u ng=1 m=1
+XMND nbias_c nbias_c vss vss sg13_lv_nmos w=2u l=2u ng=1 m=1
 XMSIP su_on su_s vdd vdd sg13_lv_pmos w=1u l=0.5u ng=1 m=1
 XMSIN su_on su_s vss vss sg13_lv_nmos w=0.5u l=0.5u ng=1 m=1
 XMSUSW vg su_on su_sw vss sg13_lv_nmos w=0.5u l=2u ng=1 m=1

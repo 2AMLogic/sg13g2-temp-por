@@ -2,7 +2,9 @@
 
 A current-mode (Banba-type) reference on an `npn13G2` core, for the POR
 threshold. **First cut**: nothing here is optimised, mismatch-checked or laid
-out, and no spec row is claimed. Schematic: `por_vref.sch`; netlist:
+out, and no spec row is claimed. Since issue #85 the block has a fourth port,
+`nbias` (the `MND` diode, about 0.6 uA), which biases the temperature core
+`ptat_ctat_core`; the device list is unchanged. Schematic: `por_vref.sch`; netlist:
 `por_vref.spice` (regenerate or check from `design/`):
 
 ```

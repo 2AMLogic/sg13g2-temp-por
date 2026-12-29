@@ -1,9 +1,15 @@
-# `clock_gen`: first-cut design note (issue #84)
+# `clock_gen`: oscillator and phase divider (issue #97)
 
-A relaxation oscillator and phase divider for `ptat_ctat_core`: **first cut**,
-drawn and netlisted, with a bench, but **no recorded result**: the transient of
-this cut does not yet finish under any solver setting tried, see [Known
-limits](#known-limits). Schematic: `clock_gen.sch`; netlist: `clock_gen.spice`
+A loaded clock generator for `ptat_ctat_core` that counts by two on the
+10 us ramp in ngspice: `osc` near 400 kHz, `chop` at half of it, and the
+one-hot phases `p1 -> p2 -> p3` advancing once per chop period. **tt
+feasibility only** (27 C, 1.20 V): the results are in `sim/clock-gen/records/`
+(the 10 us ramp and the brown-out count at both steps and miss the current
+budget; the 100 ms ramp does not complete),
+nothing here is optimised or laid out, no spec row is claimed, and mismatch
+was not sampled. The ring alone runs at 397.9 kHz; in the bench deck, whose
+solver adds 10 fF to every node, it runs at 381 kHz (20 ns step) and 379 kHz
+(10 ns step). Schematic: `clock_gen.sch`; netlist: `clock_gen.spice`
 (regenerate, or add `--check` to test for drift, from `design/`):
 
 ```
@@ -11,141 +17,361 @@ klt netlist clock_gen.sch -o clock_gen.spice --block --pdk ihp-sg13g2 \
     --rcfile xschemrc --relative-paths
 ```
 
+The schematic is written from a device list (every device drawn with its pins
+labelled, no wires), so the netlist is one device per line in a fixed order.
+
 ## Topology
 
-- **Oscillator.** A self-biased inverter I1 (`x` to `y`, PMOS 1.35/2, NMOS
-  0.15/2) with `rppd` R (1.2 MOhm) from `y` back to `x`, MIM `CX` (0.8 pF) at
-  `x`, and a second inverter I2 (`y` to `z`) whose output is coupled to `x`
-  through MIM `CC` (0.39 pF). `z` is the oscillator; `clk = not z` and
-  `clkb = not clk` are buffered for the first flip-flop.
-- **Divider.** `chop` is `z` through a divide-by-two (a transmission-gate
-  master-slave D flip-flop with `D = not Q`). The three rotation phases come
-  from two more flip-flops on `chop`: `Q1` toggles every chop and
-  `Q2 = Q1 xor Q2`, so the count runs 00, 10, 01 and returns; `11` goes to
-  `00` in one chop. Every one of the four states decodes to exactly one phase
-  (`r1 = Q1 nor Q2`, `r2 = Q1 and not Q2`, `r3 = Q2`), so the divider has no
-  illegal state by construction.
-- **Overlap killer.** Each output is `rk and not rj and not rl` (NAND plus two
-  inverters), so at most one phase is high whatever the decode skew: the
-  handover is break-before-make by logic, not by matched delays.
-- **Interface.** `vdd vss chop p1 p2 p3`, the four clock ports of
-  `ptat_ctat_core`. 123 MOSFETs, two MIM capacitors and one resistor.
-
-## Required relation between the phases (written down before any run)
-
-A phase is **high** at `VDD / 2`. The core's DEM switches are transmission
-gates on the mirror drains: two phases high at once cross-connects the three
-switch nodes (each mirror drain to two branches), and no phase high leaves
-every mirror drain open, which stops all three branch currents.
-
-- **Overlap** (two or more phases high): **at most 1 ns per handover.** The
-  element-matching average assumes each mirror spends exactly one third of a
-  sequence in each branch; 1 ns is under 0.04 % of the fastest chop period the
-  core is to be tested at (2.5 us). The cascodes hold the branch currents
-  while two switches on one drain share it, so a brief overlap is not the
-  damaging case.
-- **Dead time** (no phase high): **at most 5 ns per handover.** During it the
-  branch currents stop; at the largest branch current (about 0.7 uA, 125 C) a
-  5 ns gap removes 3.5 fC from each emitter node. There is no lower bound: the
-  ideal-clock reference of `sim/temp-core` has none (its phases cross at one
-  instant). The divider's own dead time is a few gate delays.
-
-Any time with no phase, or more than one, outside these limits is a miss.
-`sim/clock-gen/run.py` measures the crossings of `p1` to `p3` and the fraction
-of the window with none or two high (`dead`, `two`), and carries the limits as
-constants.
+- **Oscillator.** Five capacitor-loaded inverters (PMOS 0.30/12, NMOS
+  0.15/12, a 12.5 um square `cap_cmim` at every node, about 235 fF). The
+  first stage's NMOS is 0.18 um wide: a ring started from the discharged rail
+  rises through its symmetric metastable state, and the asymmetry is what
+  breaks it. Three inverters (0.3/2, then 1/0.5, then 3/0.13) buffer the first
+  node to `osc`; an inverter gives `oscb`. The long channels make the ring's
+  edges slow (hundreds of ns), which is what keeps its crowbar current small
+  and its period well resolved at a 20 ns step.
+- **Divider: C2MOS latches only.** A latch is a clocked inverter of four
+  devices (PMOS 0.6/1, NMOS 0.3/1) with a 30 fF MIM capacitor at its output.
+  While its clock is high it inverts its input; while the clock is low every
+  device is off and the output holds on the capacitor. There is **no
+  cross-coupled pair and no transmission gate anywhere**: a latch has one
+  driven node, its state is a capacitor voltage, and the Newton iteration at a
+  clock edge has one solution, not two basins to fall into. The two earlier
+  cuts (`b55cb7b`, the Builder report on #88) both failed on regenerative
+  latches. `chop` comes from a master-slave pair on `osc` with its output
+  inverted back to its input: it toggles at every `osc` falling edge. The
+  phases come from three master-slave pairs on `chop` (`chopb` from an
+  inverter) that sample at the rising edge, wired as a one-hot ring counter:
+  `d1 = q1 nor q2`, `d2 = q1`, `d3 = q2`. Every one of the eight states
+  reaches the one-hot cycle within two clocks (`000 -> 100`; `110 -> 011 ->
+  001`; `101 -> 010`; `111 -> 011`), so the counter needs no reset and the
+  all-zero state it starts from is one of them.
+- **Outputs.** `chop` through a 4/0.13 + 2/0.13 inverter (it drives the
+  counter's six clock gates, `chopb` and the core's sixteen switch gates);
+  each `pk` through two inverters (1/0.13, then 2/0.13 + 1/0.13) because the
+  latch output inverts. 85 devices: 66 MOSFETs (10 ring, 8 buffer, 32 latch,
+  4 NOR, 10 output, 2 `chopb`) and 19 MIM capacitors.
 
 ## Start-up
 
-- **Oscillator.** The only DC solution is `x = y = V_M(I1)`, with `z = I2(y)`
-  and no current in R; it is **unstable**: a step at `z` reaches `x` through
-  `CC` with the sign that reinforces it, and the loop gain around
-  `x -> I1 -> y -> I2 -> z -> CC -> x` is `A1 * A2 * CC / (CC + CX)`, far above
-  one for any CMOS inverter pair. Below the supply at which the inverters have
-  gain the loop gain is below one and the circuit sits quiet; nothing is
-  latched either way, and the ramp itself perturbs the equilibrium. So the
-  oscillator has no state to start from and needs no start-up path. This is an
-  argument, not a recorded result: every point still has to show `x` swinging
-  about `V_M` and `z` reaching both rails.
-- **Divider latches.** A two-inverter latch started with every node at 0 V
-  rises symmetrically and settles exactly on its metastable point, where it
-  stays in a deterministic simulator (in silicon noise resolves it in
-  nanoseconds). Each latch's hold inverter is therefore 0.6 times the strength
-  of its main inverter: at power-up the weaker-driven node lags, the other
-  crosses first, and the latch leaves the metastable point on its own. The
-  first cut of the divider without this sat mid-rail and drew 11 uA.
+The ring has a DC operating point (with the unequal first stage its five node
+voltages need not be equal), and at every supply from 0.30 to 1.32 V that
+point is unstable: it carries a growing oscillation, so the ring cannot rest
+there (the circuit argument and its numbers are under "The rest state of the
+ring" below). On the 10 us ramp the first full oscillator period ends about
+1 us after the rail is reached. The divider latches are dynamic, so they hold
+no state to start from: `chop` toggles from its first clock and the counter
+leaves its all-zero state on the first chop rising edge.
 
-## Current and the 1.0 uA budget
+## Why this cut simulates and the earlier ones did not
 
-Not recorded. In local probes at `tt`, 27 C, 1.20 V, over a 20 us window, the
-total supply current of oscillator and divider (no load) came out between
-1.0 and 2.1 uA depending on the solver setting (design history, not a record).
-The inherent cost is the charge that `CC` takes from I2 each cycle and the
-charge through R: about `2 f (CC VDD + (CC + CX) dV)` with `dV = VDD CC /
-(CC + CX)`, which is 0.7 to 0.8 uA at 400 kHz for the values above. **This cut
-is likely to miss the 1.0 uA budget once it is measured; a second cut should
-start from a larger R and a smaller CC, which costs resistor area.**
+- **No regenerative element.** A cross-coupled latch at a clock edge has two
+  consistent solutions for almost the same capacitor voltages, and at a step
+  much longer than its transition the Newton iteration lands in either.
+- **Hold capacitors.** 30 fF at every latch output makes the state a
+  capacitor voltage that a 20 ns step cannot flip: the devices drive about
+  3 to 10 uA, so the node moves about 0.2 to 0.7 V per step at most, and the
+  solver has to follow it.
+- **Solver.** The deck needs first-order Gear (`method=gear maxord=1`), 10 fF
+  of `cshunt` and `abstol=1e-9`. The stack mid-nodes of a C2MOS latch (the
+  node between its two series devices) are near-floating while the latch is
+  opaque, and ngspice-47's second-order Gear and trapezoidal both abort on
+  them with "timestep too small" at a ring, buffer or latch node, in the
+  quiet ramp as well as while the clock runs, at every other setting tried
+  (see the original feasibility record). The `cshunt` stands in for those
+  nodes' junction and overlap capacitance and costs about 5 % of frequency
+  (the ring alone runs at 397.9 kHz without it). The bench states the solver
+  and the step scheme before the run.
 
-## Frequency
+## Current
 
-Not recorded. Local probes gave `z` between 370 and 500 kHz for
-`R = 1.2 MOhm` depending on solver setting (see below); the spread with supply
-and corner has not been measured. The core's tolerance to chop frequency has
-not been tested.
+Measured in the bench at 1.20 V and 27 C over the 1 ms window (fast ramp):
+the whole bench draws 1.16 uA (`fast10us_max`) and 1.15 uA (`fast10us_half`);
+the four load inverters take 0.05 uA of that, so the loaded generator draws
+**1.11 and 1.10 uA**, gate charge of the core's switch inputs included. The
+ring is most of it: five 235 fF nodes charged to 1.2 V at 380 kHz is
+0.54 uA, and the rest is crowbar current in the slow edges and the output
+drivers. The 1.0 uA budget of `ptat_ctat_core-note.md` is for the oscillator
+and divider alone; this cut is **over it by about 0.1 uA** before the core
+load's own current. The first places to look are three stages with larger
+capacitors, and a weaker `chop` driver.
+
+## The 100 ms ramp
+
+With a 200 ns maximum step the slow ramp aborts with `Timestep too small`
+between 29 and 39 ms, where VDD is 0.35 to 0.47 V and the ring first
+starts: the loaded rerun of the feasibility record at 35.6 ms
+(`xdut.ob1`), and on the fleet at 31.8 ms (`xdut.osc`), 32.4 ms
+(`xdut.ob0`), 30.3 ms (`xdut.oscb`, with 1 GOhm of `rshunt`) and 56.4 ms
+(`xdut.oscb`, with 100 fF of `cshunt`). Each time the last samples show
+the buffer or the divider taking its first transitions at that supply,
+where the devices draw tens of nA: the whole generator toggles
+rail to rail at 0.35 V, slowly. No quiet stretch of ramp before the ring
+runs ever failed. Tried on the fleet, none of it helps: `rshunt=1e10`,
+`reltol=1e-2 vntol=1e-4 abstol=1e-8`, `reltol=1e-4`, `cshunt=1e-13`,
+`lvltim=1`, high-Vth (`sg13_hv`, 0.45 um) inverters for `osc` and `oscb`,
+100 fF at every buffer node, both together, and 0.5 um low-Vth buffer
+devices; every one aborts between 30.3 and 39.2 ms. A finer maximum step
+is what passes: 20 ns, 100 ns and 50 ns all reach 40 ms. The 20 ns run
+took 1713 s for 1.8 M points on a c6i.4xlarge, which is not affordable
+over the whole ramp, so the campaign runs the slow ramp at a 100 ns
+maximum step (`max`) and 50 ns (`half`); the fast ramp and the brownout
+stay at 20 ns and 10 ns. These are unrecorded probes, named here only to
+save the next reader the round trips; the record is `sim/clock-gen/records/`.
+
+### Solver variants on the 100 ns ramp (issue #90)
+
+The record is `sim/clock-gen/records/2026-12-29-tt-slow-ramp-solver-variants.md`
+(`sim/clock-gen/slowramp.py`). Nine decks at `tt`, 27 C, 1.20 V, 100 ns maximum
+step, each changing only the `.options` line, each variant also running the
+grid's `fast10us_max_tt_27_120` as a control against the baseline.
+
+- The baseline, `gmin=1e-9` and `lvltim=1` abort at 42.49 ms to the digit, so
+  neither setting changes the integration here. `itl4=500` (39.91 ms) and the
+  loose tolerances (41.93 ms) stop earlier; `trtol=3` gets to 50.63 ms, as far
+  as the 50 ns step did.
+- Tighter tolerances (`reltol=1e-4 vntol=1e-7 abstol=1e-11`) and `cshunt=1e-13`
+  pass the region every other run dies in and were still integrating, at 53.3
+  and 77.4 ms, when the 3300 s per-deck timeout killed them, with no waveform.
+  The tighter tolerances stay within the declared ones on the control
+  (f -0.9 %, I -1.9 %); `cshunt=1e-13` moves it (f -36 %). A longer per-deck
+  budget for the tighter tolerances is the next thing to try.
+- The probe's waveform ends with the clocks having run since 21.8 ms
+  (VDD 0.26 V) and toggling normally, a ring edge in flight and the step cut
+  to 0.2 ns: the abort is the solver failing to carry one ring edge at that
+  supply.
+- Nothing completed. All 99 `slow100ms` points stay not run.
+
+## Three supply waveforms at tt (issue #88)
+
+The record is `sim/clock-gen/records/2026-12-28-tt-three-waveforms.md`
+(`sim/clock-gen/run.py`, run through `klt sim` on the fleet, m6i.4xlarge,
+ngspice-47, IHP-Open-PDK 0.3.0). It is a **failure record**: 2 of 6 units
+reach their stop time, and both miss the current budget.
+
+- **10 us ramp (`fast10us`), the only waveform that completes.** At 20 ns
+  and 10 ns maximum steps the clocks first count 21.2 us from 0 s, 11.2 us
+  after the rail; from there every chop period counts to the end. 381.19
+  and 379.18 kHz (halving the step moves f by -0.53 %), 1.109 and 1.099 uA
+  for the loaded generator (-0.95 %), **over the 1.0 uA budget by 109 and
+  99 nA: a miss**.
+- **Handover timing at VDD/2** (0.5 ns and 0.25 ns ticks over the last
+  10 us, samples 0.25 and 0.11 ns apart at the handovers): each run sampled
+  two handovers. Across those observations the worst overlap was zero
+  and the **worst dead time was 3.98 ns at 20 ns against 3.62 ns at 10 ns**.
+  That is inside the first cut's 5 ns candidate but the two steps disagree
+  by 0.36 ns, more than the declared 0.2 ns tolerance: the dead time is
+  real, its second digit is not resolved. The new phase rises only after
+  the old one is below VDD/2: the slave latches turn on more slowly than
+  they turn off, or the output drivers' rise lags their fall. These samples
+  leave the third transition unassessed. Subsequent decks sample the last
+  20 us and the grader requires all three transitions in each steady window.
+  It also reports, as a miss, any longer violation the samples of the rest
+  of a window show, and counts a window as inside the limits only if all of
+  it is sampled at the tick. The current decks tick only the last 20 us, so
+  a unit with no miss is reported as not shown within the timing limits.
+- **100 ms ramp (`slow100ms`).** At a 100 ns maximum step the transient
+  aborts at 42.49 ms (`xdut.ro2`), at 50 ns at 50.80 ms (`xdut.oscb`),
+  `Timestep too small` both times, past the region where the 200 ns runs
+  died and still short of the rail. Nothing is measured: no startup time,
+  no frequency, no current.
+- **Brown-out.** Both decks were killed at the 3300 s deck timeout: the
+  20 ns run had reached 541 us and the 10 ns run 421 us of the 1518 us
+  stop time, with no waveform returned. **These timeouts do not locate a
+  circuit or solver problem at the dip.** In the archived decks the pre-dip
+  sampling pulse train, meant to cover 10 us from 300 us, had no pulse count
+  and kept forcing sub-ns steps through the dip and the recovery. `run.py`
+  now ends each train at its window; the rerun is recorded under
+  `2026-12-29-tt-two-steps` (next section).
+- **Negative control.** With the first ring stage made like the other four
+  (`nostartup_fast10us_max`, netlist `d5eea93b...`), the transient aborts
+  at 186 us (`xdut.ro2`). The record had no waveform to grade, so `run.py`
+  graded it `inconclusive`. The rest-state record below reads the same run's
+  waveform: the clocks **ran** from 21.4 us to the abort, so the control does
+  not disable the startup path, and its abort is a solver event in a running
+  ring, not a stuck state.
+- **What is shown about startup.** The asymmetric generator started and
+  counted on the 10 us ramp, at `tt`, 27 C, in both runs. The rest-state
+  analysis under "The rest state of the ring" below closes the stuck-state
+  question for the ring; the counter's eight states all reach the one-hot
+  cycle within two clocks (above), which the brown-out rerun exercises.
+
+### Both steps rerun with the bounded tick (issue #88)
+
+The record is `sim/clock-gen/records/2026-12-29-tt-two-steps.md`: `fast10us`
+and `brownout` at 20 ns and 10 ns through `klt sim`'s local backend on a
+dispatch worker. The batch fleet refused the campaign for 90 minutes
+(`batch_concurrency_cap`, then `batch_no_capacity` at the shared vCPU
+budget; job `klt-sim-d6257f8cb6e4` never launched), and this worker runs the
+PDK's OSDI models: its fast-ramp numbers reproduce the archived fleet run's,
+381.14 against 381.19 kHz and 1.108 against 1.109 uA.
+
+- **All four units pass.** Each reaches its stop time and every chop period
+  of every steady window counts by two in phase order, and each window
+  resolves all three transitions. The brown-out decks took 1631 s and
+  2317 s here, inside the 3300 s deck timeout that killed the unbounded-tick
+  decks.
+- **The two steps agree.** Halving the step moves f_osc by -0.52 % and I_gen
+  by -0.90 % (fast ramp) and -0.92 % (brown-out), inside the declared 1 %
+  and 2 %. With all three transitions resolved in both units, the worst
+  overlap is 0.000 ns at both steps and the worst dead time is 3.985 against
+  3.978 ns on the fast ramp, 3.976 against 3.977 ns before the dip and 3.971
+  against 3.979 ns after it: deltas of 0.007, 0.001 and 0.008 ns, inside the
+  declared 0.2 ns. The earlier 3.98 against 3.62 ns was two different
+  transitions: at both steps p3 -> p1 takes 3.98 ns, p1 -> p2 3.62 ns and
+  p2 -> p3 2.46 ns.
+- **Brown-out.** Startup is 11.23 us after the rail at both steps. The dip
+  to 0.30 V leaves one phase high at the bottom (p2 at `max`, p1 at `half`,
+  at the 0.30 V rail; the other two at 0 V) and two chop rises occur while
+  VDD is away. After the return one (`half`) or two (`max`) chop periods fail
+  a counting condition, one of them with no phase or several high at `max`;
+  then p1 -> p2 -> p3 resumes and every period counts to the end. Recovery,
+  to the first chop rise that begins sustained counting, is 11.25 us at `max`
+  and 10.28 us at `half` after VDD is back.
+- **The current miss stands:** 1.108 and 1.098 uA against the 1.0 uA budget
+  on both waveforms.
+- **100 ms ramp.** Not rerun: the solver variants above still do not complete
+  it. It stays a failure.
+
+## The rest state of the ring (issue #88)
+
+The record is `sim/clock-gen/records/2026-12-29-tt-rest-state.md`
+(`sim/clock-gen/stuck.py`: ngspice-47, IHP-Open-PDK 0.3.0, `tt`, 27 C, the
+bench's `.options`, schematic level, no mismatch sampled). Each deck is built
+from `design/clock_gen.spice`'s own device lines. It answers the question
+the negative control could not: can the oscillator stay stuck?
+
+- **Every stage drives the next one across its transition band.** At 1.20 V
+  the asymmetric first stage has its unity-gain inputs at 0.377 and 0.529 V
+  and swings 1.119 to 0.087 V; a symmetric stage has them at 0.393 and
+  0.546 V and swings 1.115 to 0.088 V. Every adjacent pair of stages has
+  both noise margins positive: 0.57 to 0.59 V high and 0.29 to 0.31 V low at
+  1.20 V, about the same at 1.08 and 1.32 V, and 0.21 and 0.03 V at the
+  0.30 V bottom of the brown-out. Now take any DC point of the ring and any
+  node in it. If that node were above its stage's V_IH, the stage's output
+  would be below the next stage's V_IL; that stage's output would be above
+  the next V_IH, and so on round the ring; five stages later the first node
+  would be below its V_IL, against the assumption. The same chain runs from
+  a node below V_IL. So at every rest point each node lies inside its own
+  stage's band, where the stage's gain magnitude exceeds one: 119 for the
+  asymmetric stage and 129 for the others at 1.20 V, 14 at 0.30 V.
+- **The rest point is unstable at every supply measured.** With the loop
+  closed at DC through a 0 V source, `.op` finds the ring's rest point
+  (0.466 V at the node the first stage reads, 0.479 V at the other four, at
+  1.20 V), and the loop gain around it makes two clockwise encirclements of
+  +1 on its Nyquist plot at every supply from 0.30 to 1.32 V: one unstable
+  pole pair, and nowhere a stable rest state. The loop gain where the plot
+  passes +1 is 1.1e10 at 1.20 V and 2.2e5 at 0.30 V; the crossing moves
+  from 0.28 kHz at 0.30 V to 7.4 kHz at 1.32 V. At the brown-out bottom the
+  rest point is unstable too, with a loop gain 50 000 times smaller and a
+  crossing 20 times slower; what the clocks do in the 100 us dip is a
+  transient question, answered by the brown-out record.
+- **The designed asymmetry is not what starts the ring.** The control's
+  symmetric ring has the same unstable rest point (loop gain 1.2e10 at
+  1.20 V), and its transient shows it: `nostartup_fast10us_max` counts
+  p1 -> p2 -> p3 at 376.6 kHz from 21.4 us, 0.1 us after the design's ring,
+  through 30 chop periods to the abort. The asymmetry moves the rest point
+  (0.466 against 0.479 V) and nothing else that has been measured. What
+  breaks the ring's symmetry in simulation is the buffer on `ro1` and the
+  solver's own noise; on silicon, mismatch and thermal noise do the same,
+  and on an unstable rest point any of them is enough.
+- **The divider.** The counter's next state is (q1 NOR q2, q1, q2):
+  `000 -> 100`, `110 -> 011 -> 001`, `101 -> 010`, `111 -> 011`, and the
+  one-hot states cycle. Whatever binary state a brown-out leaves, none high
+  or two or three high included, the one-hot cycle resumes within two chop
+  periods. The latches are dynamic: within a chop period after the clocks
+  return, every master has been rewritten by its active inverter from the
+  slaves' levels through the NOR, and every slave from its master, so analog
+  levels left by the dip resolve to logic levels before the count is read.
+  The brown-out record reads the phases at the bottom of the dip and the
+  periods after the return.
+
+## The 99-point grid and the core on the real clocks (issue #90)
+
+The [grid record](../sim/clock-gen/records/2026-12-29-grid-99pt.md) covers 11
+corners x -40/27/125 C x 1.08/1.20/1.32 V at a maximum step of 20 ns.
+The [loaded-core record](../sim/temp-core/records/2026-12-29-tt-real-clock-fleet.md)
+compares the real and ideal clocks at the typical point, on the fleet's own
+waveforms (job `klt-sim-9333c5551bb7`, recovered from the campaign's output
+directory and verified against the digests the collecting runner recorded); the
+[local repeat](../sim/temp-core/records/2026-12-29-tt-real-clock-local.md) of the
+same six decks gives the same averages to the microvolt.
+
+| | `fast10us` | `brownout` |
+|---|---|---|
+| points meeting the counting conditions | 84 of 99 | 77 of 99 |
+| deck did not finish (`Timestep too small`) | 2 | 5 |
+| phase errors (`ff`/`bcs`, 125 C) | 5 | 5 |
+| counting non-passes with only unresolved handovers in the counting checks | 8 | 12 |
+| of those, points with observed dead time above 5 ns | 6 | 8 |
+| points with a timing-limit miss | 18 | 18 |
+
+- Where it runs, `f_chop` spans 102 to 323 kHz.
+- At `ff` and `bcs`, 125 C (1.20 and 1.32 V, and `bcs` 1.08 V) the phases
+  overlap for microseconds and the current rises to about 30 uA. This is a
+  circuit failure at those points: the [overlap record](../sim/clock-gen/records/2026-12-29-ff125-phase-overlap.md)
+  shows the one-hot counter's dynamic C2MOS latches losing their held state
+  (below).
+- The 20 us fine-sampled window misses some handovers at slow points. The
+  samples still show dead-time violations in six of those fast-ramp points
+  and eight of those brown-out points. At `fs`, 125 C, 1.08 V, the observed
+  dead time is 7.81 ns on the fast ramp and 7.89 ns on brown-out.
+- At 27 C, 1.20 V the current is over the 1.0 uA budget at 9 of 11 corners on
+  `fast10us` (0.85 to 1.52 uA).
+- The 100 ms ramp was not run over the grid (it aborts at `tt`).
+- At `tt`, 27 C, 1.20 V, the default-model fleet run measured real minus
+  frequency-matched ideal differences of -0.212 mV on PTAT and -0.004 mV
+  on CTAT. Both are within the predeclared ±1 mV tolerance. Each average
+  covers eight whole cancellation sequences. The reducer verified 51 chop
+  rises on the real clock and 49 on the matched clock through 1.01 ms, on
+  the fleet's waveforms and again on the local repeat.
+- The frequencies lie inside the 100 to 400 kHz chop range of the #89 sweep,
+  but that sweep used the first-cut core netlist.
+
+## The phase overlap at 125 C (issue #90)
+
+The record is `sim/clock-gen/records/2026-12-29-ff125-phase-overlap.md`
+(`sim/clock-gen/overlap.py`). It re-reads the five grid waveforms the fleet
+returned, each checked against a recorded digest, and runs the same bench at
+`ff`, 125 C, 1.20 V and at `tt`, 27 C, 1.20 V with the counter's masters,
+slaves and C2MOS stack mid-nodes saved.
+
+- **Every hold node loses its state in every hold half at `ff`, 125 C.** Held
+  high, `r1m`, `r2m`, `r3m` fall 0.54 to 0.70 V across the 3 us chop-high half
+  and cross VDD/2 in 17 of 17, 33 of 33 and 16 of 16 halves; the slaves fall
+  0.57 to 0.65 V across the chop-low half and cross in 33 of 33 each. At `tt`
+  the same nodes move 0.08 to 0.19 V and never cross.
+- **The droop is a step and then a steady fall.** The step at the chop edge
+  (charge shared with the stack's mid-node) is 0.05 to 0.09 V at both points;
+  the steady fall is 0.16 V/us at `ff`, 125 C against 0.01 V/us at `tt`, that
+  is 7 to 10 nA against 0.3 to 0.5 nA on about 45 fF. The corners say which
+  devices leak: the failures are the fast-MOS corners (`ff`, and `bcs`, whose
+  MOS sections are `mos_ff`) at 125 C; `ss`/`wcs` at 125 C and `ff` at 27 C
+  pass, and `fs` at 125 C only misses dead time.
+- A transparent slave follows its drooping master and snaps at its trip point,
+  so the next phase rises early and the old one falls late; two phases are
+  high for most of the period, three at the handover, and the current is the
+  stacks' crowbar current (30.8 uA against 1.1 uA at `tt`).
+- It is in the circuit: `chopb` is clean, the drooping nodes are the counter's
+  own, the samples are 0.005 to 0.25 ns apart, and a local run of the probe
+  reproduced the grid's fleet run point for point.
+- `ff`, 125 C, 1.08 V still did not finish (`Timestep too small`, `xdut.ob1`);
+  that abort is not diagnosed.
+
+A fix (a keeper, a larger hold capacitor, or devices that leak less) is a
+design change and belongs to a new issue; nothing was changed here.
 
 ## Known limits
 
-- **No result.** `python3 sim/clock-gen/run.py local OUT ''` writes the decks;
-  every unit aborted with "timestep too small" in the attempts made, at `y`,
-  `clk`, `clkb`, `d`, `chop` or `chopb`, under 15 solver settings (cshunt 1 fF
-  to 100 fF, trapezoidal and Gear, `itl4` 20 to 100, `reltol` 1e-2, `gmin`
-  1e-10, 50 ns to 500 ns maximum step). A transient that does not finish is not
-  a result in either direction.
-- **Spurious state changes.** In transients that ran for part of the hold, the
-  flip-flops changed state at a few points with no clock edge (the step
-  collapsed to about 2 ns and the solver landed in the other latch state), and
-  the chop edges were irregular. 100 fF of `cshunt` removes the aborts but
-  adds trapezoidal ringing on every gate and several uA of artificial supply
-  current.
-- **Step sensitivity.** The kick through `CC` lasts about 30 ns; at a 500 ns
-  maximum step it is under-resolved and the frequency moves by 25 % between
-  settings. The campaign needs a converged step before its frequencies mean
-  anything.
-- **Not yet done from the issue:** frequency, start-up, current and overlap at
-  the 99 points; the core driven by the real phases against the ideal clocks
-  (tolerance set at +/-1 mV on the PTAT and CTAT means over four whole
-  sequences); the core at half and twice the nominal chop; the switch-gate load;
-  the 100 ms ramp (an estimated 27 core-hours on this fleet image, as the
-  oscillator runs from about 0.8 V up).
-- No mismatch sampling, no layout parasitics. The resistor's own capacitance
-  (included in the `rppd` model) is a large part of the capacitance at `x`.
-
-## Alternatives tried before this one (design history, not a record)
-
-Local probes at `tt`, 27 C, 1.20 V, all from a discharged rail:
-
-1. **Schmitt trigger with parallel feedback** (feedback PMOS and NMOS across
-   the output inverter's devices, gates at the inverted output). Proper
-   hysteresis, but with `x` at a rail the feedback device fights the input
-   device directly; at `VDD` near threshold the wrong output state exists and
-   the circuit sat on the separatrix (the solver stopped at `z`).
-2. **Schmitt trigger with series feedback** (the feedback devices at the rail
-   side). No hysteresis: the rail-side devices sit in triode and cannot move
-   the trip point. It behaved as a plain inverter and locked at `z = x`.
-3. **"Cut and keep" Schmitt** (the input inverter's sources switched by the
-   output, a weak device keeping a path). The output droops gradually near the
-   trip, so with R from output to input the circuit finds a stable balance at
-   `z = x` below the output inverter's threshold; the same in the other state,
-   and a two-inverter version has a stable balance in the dead zone between the
-   thresholds.
-4. **Classic six-transistor Schmitt** (feedback devices from the chain midpoints
-   to the output). Feedback devices at half the input strength gave no
-   hysteresis; at equal strength the transfer curve was still single-valued,
-   because at the trip the input device sits at its threshold where its
-   transconductance is small. Every one of these stalls because R ties `x` to
-   `z` at DC and any non-regenerative intermediate level is a stable balance.
-
-The lesson for a second cut: the timing element's output must snap through a
-regeneration that does not depend on a second threshold, or the RC must not be
-closed through the output (for example a comparator with a current-source
-ramp, which needs a bias and therefore a start-up path).
+- Schematic level only: no mismatch and no layout parasitics. The corner,
+  temperature and supply spread is in the grid record above; the step was not
+  halved off `tt`, and the rest-state analysis is at `tt`, 27 C only.
+- The latches hold on 30 fF with no keeper, and a keeper is regenerative, so
+  it was left out on purpose. At 125 C with `ff` or `bcs` that hold leaks away
+  within one chop half and the generator fails on the grid (see the overlap
+  record, above).
+- The 100 ms supply ramp has not completed at any point, at either step or
+  with any of the solver variants above. It is a failure, not a measurement.
+- `chop` changes at `osc` falling edges and the phases at `chop` rising
+  edges, a few ns after the crossing; the core's ideal clocks change all four
+  at one instant.

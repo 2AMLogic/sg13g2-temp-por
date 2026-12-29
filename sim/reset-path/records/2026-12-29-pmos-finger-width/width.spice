@@ -1,0 +1,105 @@
+* por_reset output PMOS width probe
+.lib $PDK_ROOT/ihp-sg13g2/libs.tech/ngspice/models/cornerMOSlv.lib mos_ss
+.lib $PDK_ROOT/ihp-sg13g2/libs.tech/ngspice/models/cornerHBT.lib hbt_wcs
+.lib $PDK_ROOT/ihp-sg13g2/libs.tech/ngspice/models/cornerRES.lib res_wcs
+.lib $PDK_ROOT/ihp-sg13g2/libs.tech/ngspice/models/cornerCAP.lib cap_wcs
+.temp -40
+Vdd vdd 0 0.4
+Vd0 d0 0 0.2
+XP0 d0 0 vdd vdd sg13_lv_pmos w=3u l=0.5u ng=1 m=1
+Vd1 d1 0 0.2
+XP1 d1 0 vdd vdd sg13_lv_pmos w=6u l=0.5u ng=1 m=1
+Vd2 d2 0 0.2
+XP2 d2 0 vdd vdd sg13_lv_pmos w=10u l=0.5u ng=1 m=1
+Vd3 d3 0 0.2
+XP3 d3 0 vdd vdd sg13_lv_pmos w=12u l=0.5u ng=1 m=1
+Vd4 d4 0 0.2
+XP4 d4 0 vdd vdd sg13_lv_pmos w=16u l=0.5u ng=1 m=1
+Vd5 d5 0 0.2
+XP5 d5 0 vdd vdd sg13_lv_pmos w=20u l=0.5u ng=1 m=1
+Vd6 d6 0 0.2
+XP6 d6 0 vdd vdd sg13_lv_pmos w=36u l=0.5u ng=1 m=1
+Vd7 d7 0 0.2
+XP7 d7 0 vdd vdd sg13_lv_pmos w=20u l=0.5u ng=2 m=1
+Vd8 d8 0 0.2
+XP8 d8 0 vdd vdd sg13_lv_pmos w=36u l=0.5u ng=6 m=1
+Vd9 d9 0 0.2
+XP9 d9 0 vdd vdd sg13_lv_pmos w=12u l=0.5u ng=1 m=3
+Vd10 d10 0 0.2
+XP10 d10 0 vdd vdd sg13_lv_pmos w=12u l=0.5u ng=1 m=12
+.control
+pre_osdi $PDK_ROOT/ihp-sg13g2/libs.tech/ngspice/osdi/psp103.osdi
+pre_osdi $PDK_ROOT/ihp-sg13g2/libs.tech/ngspice/osdi/psp103_nqs.osdi
+pre_osdi $PDK_ROOT/ihp-sg13g2/libs.tech/ngspice/osdi/r3_cmc.osdi
+alter Vdd = 0.4
+alter Vd0 = 0.2
+alter Vd1 = 0.2
+alter Vd2 = 0.2
+alter Vd3 = 0.2
+alter Vd4 = 0.2
+alter Vd5 = 0.2
+alter Vd6 = 0.2
+alter Vd7 = 0.2
+alter Vd8 = 0.2
+alter Vd9 = 0.2
+alter Vd10 = 0.2
+op
+let i0_0 = i(Vd0)
+let i0_1 = i(Vd1)
+let i0_2 = i(Vd2)
+let i0_3 = i(Vd3)
+let i0_4 = i(Vd4)
+let i0_5 = i(Vd5)
+let i0_6 = i(Vd6)
+let i0_7 = i(Vd7)
+let i0_8 = i(Vd8)
+let i0_9 = i(Vd9)
+let i0_10 = i(Vd10)
+print i0_0
+print i0_1
+print i0_2
+print i0_3
+print i0_4
+print i0_5
+print i0_6
+print i0_7
+print i0_8
+print i0_9
+print i0_10
+alter Vdd = 1.2
+alter Vd0 = 0.6
+alter Vd1 = 0.6
+alter Vd2 = 0.6
+alter Vd3 = 0.6
+alter Vd4 = 0.6
+alter Vd5 = 0.6
+alter Vd6 = 0.6
+alter Vd7 = 0.6
+alter Vd8 = 0.6
+alter Vd9 = 0.6
+alter Vd10 = 0.6
+op
+let i1_0 = i(Vd0)
+let i1_1 = i(Vd1)
+let i1_2 = i(Vd2)
+let i1_3 = i(Vd3)
+let i1_4 = i(Vd4)
+let i1_5 = i(Vd5)
+let i1_6 = i(Vd6)
+let i1_7 = i(Vd7)
+let i1_8 = i(Vd8)
+let i1_9 = i(Vd9)
+let i1_10 = i(Vd10)
+print i1_0
+print i1_1
+print i1_2
+print i1_3
+print i1_4
+print i1_5
+print i1_6
+print i1_7
+print i1_8
+print i1_9
+print i1_10
+.endc
+.end

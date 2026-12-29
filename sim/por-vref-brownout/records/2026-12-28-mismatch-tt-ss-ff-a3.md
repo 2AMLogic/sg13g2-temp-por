@@ -1,0 +1,2401 @@
+# Record 2026-12-28-mismatch-tt-ss-ff-a3: por_vref under device mismatch
+
+Characterization against **proposed** spec rows; no pass/fail verdict, no spec row or bound is claimed or changed, and the section 4 coverage ladder is not claimed. Schematic level, no layout parasitics.
+
+- DUT netlist: `design/por_vref.spice`, sha256 `f756967f414dd3ff11153474bec13559542d84c383f3a89ca04534b98f13fd62`.
+- Corners: `tt_mm`, `ss_mm`, `ff_mm` (the three MOS corners with every passive and junction family at its `_mismatch` twin), -40, 27, 125 C, 1.2 V; 200 draws per point and ramp; controls at 10 draws.
+- Ramps: `slow100ms` (0 V to 1.2 V in 100 ms, held to 200 ms) and `fast10us` (10 us, held to 300 us), both from `uic` with every node at 0 V.
+- Seed: `.options seed=<k>`, k = 1..200, written on line 2 of the deck after the title (ngspice treats line 1 as the title). The same k is the same die at every point.
+- Simulator: ngspice, `klt sim` deck-list requests, backend `batch`, one deck per unit, scalar output only.
+- Initial transient solver setting: `.options cshunt=1e-14`.
+- Fleet: 1 job(s) on `c6i.4xlarge` (spot), worker pool 8, state done.
+- Fleet: 2 job(s) on `c6i.4xlarge` (spot), worker pool 8, state failed.
+- Fleet: 3 job(s) on `c7i.4xlarge` (spot), worker pool 8, state done.
+- Fleet: 6 job(s) on `c7i.4xlarge` (spot), worker pool 8, state failed.
+- Fleet: 10 job(s) on `m6i.4xlarge` (spot), worker pool 8, state done.
+- Fleet: 15 job(s) on `m6i.4xlarge` (spot), worker pool 8, state failed.
+- Simulator threads per deck worker (`options.ngspice_init`): `set num_threads=1`, 74 job(s).
+- Why these corners and points: `ss` is the slowest corner to activate in the deterministic start-up record (57.2 ms on the 100 ms ramp against 53.3 ms for `ff`) and the slow MOS pair has the lowest amplifier transconductance, so a given input offset moves `vref` most there; `ff` activates earliest and overshoots most; `tt` is the nominal. The two worst-case points followed from the second December 28 record and its correction: `ff` / 125 C had the largest settled-voltage sigma on both ramps (25.89 mV `slow100ms`, 23.82 mV `fast10us`) with 103 of 200 `slow100ms` draws unfinished, and `ff` / -40 C had the most unfinished `slow100ms` draws (141 of 200), so those two spreads were the least supported. `tt` is run at all three temperatures and this campaign runs every corner at every temperature; the per-point spreads below are what the draws gave, and the worst points are named from them, not from the corners' reputations. A point counts toward a draw count only with its endpoint measured; the tables say how many of the 200 seeds each point classified.
+
+## Criteria
+
+- **Started**: Q1 collector current >= 0.2 uA at the end of the hold. No `vref` band applies to a mismatch draw: its spread is the measurement.
+- **Not started**: Q1 current below threshold with a measured endpoint. Incomplete endpoint measurements leave the draw undetermined.
+- **Settled voltage**: `v(vref)` at the end of the hold.
+- **Model range**: the npn13G2 forward-active VBE range starts at 0.65 V (`design/por_vref-sizing.md`). A result labelled *model extrapolation* keeps its electrical state verdict, but Q1 or Q2 sits below that range at the end of the hold.
+
+
+## Mismatch: 200 draws at tt, ss and ff, -40 / 27 / 125 C
+
+Each deck carries `.options seed=<k>` after the title line, the PDK `*_mismatch` sections and `mm_ok` at its default of 1 on every instance, so the same die `k` is drawn at every point. Means and sample sigmas use started draws with the indicated measurement. The end-voltage range includes both started and failed starts. Unfinished or incomplete draws lack the measurements to classify their state. `vref` is the end of the hold (200 ms after a 100 ms ramp, 300 us after a 10 us ramp).
+
+**ff_mm, -40 C, `fast10us`**: 200 draws attempted, seeds 1 to 200; 200 classified, 0 unfinished or incomplete; started 200, **not started 0**; `vref` mean 0.4902 V, sigma 18.26 mV, min 0.4464 max 0.5344; plain-section value 0.4890 V; `vref` peak mean 0.909 V sigma 32.2 mV; supply at activation mean 0.726 V sigma 1.8 mV.
+
+**ff_mm, -40 C, `slow100ms`**: 200 draws attempted, seeds 1 to 200; 151 classified, 49 unfinished or incomplete; started 151, **not started 0**; `vref` mean 0.4886 V, sigma 18.32 mV, min 0.4464 max 0.5296; plain-section value 0.4890 V; `vref` peak mean 0.814 V sigma 56.5 mV; supply at activation mean 0.745 V sigma 11.9 mV.
+
+**ff_mm, 27 C, `fast10us`**: 200 draws attempted, seeds 1 to 200; 200 classified, 0 unfinished or incomplete; started 200, **not started 0**; `vref` mean 0.5002 V, sigma 20.35 mV, min 0.4465 max 0.5461; plain-section value 0.4988 V; `vref` peak mean 0.827 V sigma 32.2 mV; supply at activation mean 0.628 V sigma 3.2 mV. Model extrapolation (Q1 or Q2 VBE below 0.65 V) in 200 started draws.
+
+**ff_mm, 27 C, `slow100ms`**: 200 draws attempted, seeds 1 to 200; 177 classified, 23 unfinished or incomplete; started 177, **not started 0**; `vref` mean 0.5006 V, sigma 20.75 mV, min 0.4465 max 0.5461; plain-section value 0.4988 V; `vref` peak mean 0.742 V sigma 50.2 mV; supply at activation mean 0.645 V sigma 9.5 mV. Model extrapolation (Q1 or Q2 VBE below 0.65 V) in 177 started draws.
+
+**ff_mm, 125 C, `fast10us`**: 200 draws attempted, seeds 1 to 200; 200 classified, 0 unfinished or incomplete; started 200, **not started 0**; `vref` mean 0.5332 V, sigma 23.82 mV, min 0.4681 max 0.5896; plain-section value 0.5312 V; `vref` peak mean 0.710 V sigma 27.1 mV; supply at activation mean 0.478 V sigma 3.8 mV. Model extrapolation (Q1 or Q2 VBE below 0.65 V) in 200 started draws.
+
+**ff_mm, 125 C, `slow100ms`**: 200 draws attempted, seeds 1 to 200; 200 classified, 0 unfinished or incomplete; started 200, **not started 0**; `vref` mean 0.5332 V, sigma 23.82 mV, min 0.4681 max 0.5896; plain-section value 0.5312 V; `vref` peak mean 0.650 V sigma 25.3 mV; supply at activation mean 0.482 V sigma 4.5 mV. Model extrapolation (Q1 or Q2 VBE below 0.65 V) in 200 started draws.
+
+**ss_mm, -40 C, `fast10us`**: 200 draws attempted, seeds 1 to 200; 200 classified, 0 unfinished or incomplete; started 200, **not started 0**; `vref` mean 0.4895 V, sigma 18.32 mV, min 0.4448 max 0.5336; plain-section value 0.4883 V; `vref` peak mean 0.834 V sigma 37.5 mV; supply at activation mean 0.727 V sigma 1.8 mV.
+
+**ss_mm, -40 C, `slow100ms`**: 200 draws attempted, seeds 1 to 200; 200 classified, 0 unfinished or incomplete; started 200, **not started 0**; `vref` mean 0.4895 V, sigma 18.32 mV, min 0.4448 max 0.5336; plain-section value 0.4883 V; `vref` peak mean 0.718 V sigma 51.2 mV; supply at activation mean 0.783 V sigma 23.5 mV.
+
+**ss_mm, 27 C, `fast10us`**: 200 draws attempted, seeds 1 to 200; 200 classified, 0 unfinished or incomplete; started 200, **not started 0**; `vref` mean 0.4990 V, sigma 20.34 mV, min 0.4450 max 0.5448; plain-section value 0.4976 V; `vref` peak mean 0.732 V sigma 43.5 mV; supply at activation mean 0.630 V sigma 3.6 mV. Model extrapolation (Q1 or Q2 VBE below 0.65 V) in 200 started draws.
+
+**ss_mm, 27 C, `slow100ms`**: 200 draws attempted, seeds 1 to 200; 200 classified, 0 unfinished or incomplete; started 200, **not started 0**; `vref` mean 0.4990 V, sigma 20.34 mV, min 0.4450 max 0.5448; plain-section value 0.4976 V; `vref` peak mean 0.602 V sigma 67.3 mV; supply at activation mean 0.686 V sigma 19.9 mV. Model extrapolation (Q1 or Q2 VBE below 0.65 V) in 200 started draws.
+
+**ss_mm, 125 C, `fast10us`**: 200 draws attempted, seeds 1 to 200; 200 classified, 0 unfinished or incomplete; started 200, **not started 0**; `vref` mean 0.5163 V, sigma 24.44 mV, min 0.4489 max 0.5730; plain-section value 0.5145 V; `vref` peak mean 0.588 V sigma 39.7 mV; supply at activation mean 0.490 V sigma 4.7 mV. Model extrapolation (Q1 or Q2 VBE below 0.65 V) in 200 started draws.
+
+**ss_mm, 125 C, `slow100ms`**: 200 draws attempted, seeds 1 to 200; 200 classified, 0 unfinished or incomplete; started 200, **not started 0**; `vref` mean 0.5163 V, sigma 24.44 mV, min 0.4489 max 0.5730; plain-section value 0.5145 V; `vref` peak mean 0.559 V sigma 33.7 mV; supply at activation mean 0.522 V sigma 14.1 mV. Model extrapolation (Q1 or Q2 VBE below 0.65 V) in 200 started draws.
+
+**tt_mm, -40 C, `fast10us`**: 200 draws attempted, seeds 1 to 200; 200 classified, 0 unfinished or incomplete; started 200, **not started 0**; `vref` mean 0.4899 V, sigma 18.33 mV, min 0.4453 max 0.5340; plain-section value 0.4887 V; `vref` peak mean 0.877 V sigma 34.7 mV; supply at activation mean 0.727 V sigma 1.7 mV.
+
+**tt_mm, -40 C, `slow100ms`**: 200 draws attempted, seeds 1 to 200; 186 classified, 14 unfinished or incomplete; started 186, **not started 0**; `vref` mean 0.4903 V, sigma 18.64 mV, min 0.4453 max 0.5340; plain-section value 0.4887 V; `vref` peak mean 0.771 V sigma 63.6 mV; supply at activation mean 0.760 V sigma 19.1 mV.
+
+**tt_mm, 27 C, `fast10us`**: 200 draws attempted, seeds 1 to 200; 200 classified, 0 unfinished or incomplete; started 200, **not started 0**; `vref` mean 0.4996 V, sigma 20.35 mV, min 0.4457 max 0.5454; plain-section value 0.4982 V; `vref` peak mean 0.790 V sigma 36.7 mV; supply at activation mean 0.629 V sigma 3.4 mV. Model extrapolation (Q1 or Q2 VBE below 0.65 V) in 200 started draws.
+
+**tt_mm, 27 C, `slow100ms`**: 200 draws attempted, seeds 1 to 200; 199 classified, 1 unfinished or incomplete; started 199, **not started 0**; `vref` mean 0.4995 V, sigma 20.37 mV, min 0.4457 max 0.5454; plain-section value 0.4982 V; `vref` peak mean 0.689 V sigma 74.4 mV; supply at activation mean 0.660 V sigma 16.4 mV. Model extrapolation (Q1 or Q2 VBE below 0.65 V) in 199 started draws.
+
+**tt_mm, 125 C, `fast10us`**: 200 draws attempted, seeds 1 to 200; 200 classified, 0 unfinished or incomplete; started 200, **not started 0**; `vref` mean 0.5208 V, sigma 24.26 mV, min 0.4542 max 0.5774; plain-section value 0.5190 V; `vref` peak mean 0.658 V sigma 32.1 mV; supply at activation mean 0.483 V sigma 4.1 mV. Model extrapolation (Q1 or Q2 VBE below 0.65 V) in 200 started draws.
+
+**tt_mm, 125 C, `slow100ms`**: 200 draws attempted, seeds 1 to 200; 200 classified, 0 unfinished or incomplete; started 200, **not started 0**; `vref` mean 0.5208 V, sigma 24.26 mV, min 0.4542 max 0.5774; plain-section value 0.5190 V; `vref` peak mean 0.607 V sigma 31.2 mV; supply at activation mean 0.496 V sigma 8.8 mV. Model extrapolation (Q1 or Q2 VBE below 0.65 V) in 200 started draws.
+
+Largest `vref` spread among the draws that finished: **ss_mm / 125 C / `fast10us`** at 24.44 mV (1 sigma).
+
+Most draws that did not start: **ff_mm / -40 C / `fast10us`** with 0 of 200 classified draws.
+
+
+### Mismatch-off control and the resistor deviation
+
+`mm_off` is the mismatch deck with `mm_ok=0` on every instance, run at seeds 1 to 10; `plain` is the same transient under the plain sections. A spread of exactly 0 across the seeds is the control passing.
+
+| corner | T (C) | ramp | mm_off draws | mm_off vref spread (V) | mm_off mean vref (V) | plain vref (V) | mm_off - plain (mV) | mismatch mean (V) |
+|---|---|---|---|---|---|---|---|---|
+| ff | -40 | `fast10us` | 10 | 0.000000 | 0.4890 | 0.4890 | -0.0 | 0.4902 |
+| ff | -40 | `slow100ms` | 10 | 0.000000 | 0.4890 | 0.4890 | -0.0 | 0.4886 |
+| ff | 27 | `fast10us` | 10 | 0.000000 | 0.4988 | 0.4988 | -0.0 | 0.5002 |
+| ff | 27 | `slow100ms` | 10 | 0.000000 | 0.4988 | 0.4988 | -0.0 | 0.5006 |
+| ff | 125 | `fast10us` | 10 | 0.000000 | 0.5311 | 0.5312 | -0.0 | 0.5332 |
+| ff | 125 | `slow100ms` | 10 | 0.000000 | 0.5311 | 0.5312 | -0.0 | 0.5332 |
+| ss | -40 | `fast10us` | 10 | 0.000000 | 0.4883 | 0.4883 | -0.0 | 0.4895 |
+| ss | -40 | `slow100ms` | 10 | 0.000000 | 0.4883 | 0.4883 | -0.0 | 0.4895 |
+| ss | 27 | `fast10us` | 10 | 0.000000 | 0.4976 | 0.4976 | -0.0 | 0.4990 |
+| ss | 27 | `slow100ms` | 10 | 0.000000 | 0.4976 | 0.4976 | -0.0 | 0.4990 |
+| ss | 125 | `fast10us` | 10 | 0.000000 | 0.5145 | 0.5145 | -0.0 | 0.5163 |
+| ss | 125 | `slow100ms` | 10 | 0.000000 | 0.5145 | 0.5145 | -0.0 | 0.5163 |
+| tt | -40 | `fast10us` | 10 | 0.000000 | 0.4887 | 0.4887 | -0.0 | 0.4899 |
+| tt | -40 | `slow100ms` | 10 | 0.000000 | 0.4887 | 0.4887 | -0.0 | 0.4903 |
+| tt | 27 | `fast10us` | 10 | 0.000000 | 0.4981 | 0.4982 | -0.0 | 0.4996 |
+| tt | 27 | `slow100ms` | 10 | 0.000000 | 0.4981 | 0.4982 | -0.0 | 0.4995 |
+| tt | 125 | `fast10us` | 10 | 0.000000 | 0.5190 | 0.5190 | -0.0 | 0.5208 |
+| tt | 125 | `slow100ms` | 10 | 0.000000 | 0.5190 | 0.5190 | -0.0 | 0.5208 |
+
+**Model limitations carried by every number above** (spec section 5):
+
+- `npn13G2` mismatch is one term, `agauss(1, 0.1, s)` on the VBIC area: a 10 % 1-sigma spread of every current that does not scale with emitter count (not a Pelgrom model). Q1 (`Nx=1`) and Q2 (`Nx=8`) therefore draw the same absolute spread, and no matched-device data says whether that over- or understates silicon. Every spread in this section depends on it.
+- `rppd` mismatch is `gauss(1, 1, s)` on the sheet-resistance, width and length sigma counts: its mean is 1, not 0, so a `_mismatch` section raises every resistor slightly even with the spread off. The `mm_off - plain` column measures that shift; the plain sections are unaffected.
+- `cap_cmim` mismatch is `agauss(1, 0.01, s)` scaled by 1/sqrt(area in um^2).
+- The MOS mismatch is the PDK's Pelgrom model (per instance, 1/sqrt(m L W)).
+- A draw is judged started on its Q1 current alone; no `vref` band applies to a mismatch draw, whose spread is the measurement.
+
+
+## Wrong states and repairs
+
+Node voltages at the end of the hold (V). The repair for a `nostartup` unit is the startup circuit itself: the `full` unit of the same waveform, corner and temperature is the rerun. For a mismatch draw that did not start, the paired draw on the other ramp is tried, then the same seed under the `full` circuit's plain sections is not available (a plain section has no draw).
+
+No wrong state was established from the available measurements.
+
+
+## Solver attempts
+
+A unit that did not finish, or lacked a recovery measurement, was rerun at a later setting. It is read whole from the first schematic-model attempt with complete measurements, else from the first classifiable one:
+
+- Attempt 1: `.options cshunt=1e-14 maxord=1`
+- Attempt 2: `.options cshunt=1e-14 maxord=1`, every largest step cut to 0.2 of the deck's own
+- Attempt 3: `.options cshunt=1e-14 maxord=1`, every largest step cut to 0.05 of the deck's own
+
+531 of the 618 rerun units finished at a later attempt, so they ran with a different setting from the rest of the grid: `full_slow100ms_ff_mm_125_s003` (attempt 3), `full_slow100ms_ff_mm_125_s005` (attempt 3), `full_slow100ms_ff_mm_125_s006` (attempt 2), `full_slow100ms_ff_mm_125_s007` (attempt 2), `full_slow100ms_ff_mm_125_s008` (attempt 3), `full_slow100ms_ff_mm_125_s010` (attempt 2), `full_slow100ms_ff_mm_125_s011` (attempt 2), `full_slow100ms_ff_mm_125_s013` (attempt 3), `full_slow100ms_ff_mm_125_s014` (attempt 3), `full_slow100ms_ff_mm_125_s018` (attempt 2), `full_slow100ms_ff_mm_125_s019` (attempt 3), `full_slow100ms_ff_mm_125_s020` (attempt 2), `full_slow100ms_ff_mm_125_s021` (attempt 3), `full_slow100ms_ff_mm_125_s022` (attempt 3), `full_slow100ms_ff_mm_125_s023` (attempt 3), `full_slow100ms_ff_mm_125_s025` (attempt 2), `full_slow100ms_ff_mm_125_s027` (attempt 2), `full_slow100ms_ff_mm_125_s028` (attempt 2), `full_slow100ms_ff_mm_125_s030` (attempt 2), `full_slow100ms_ff_mm_125_s031` (attempt 3), `full_slow100ms_ff_mm_125_s032` (attempt 3), `full_slow100ms_ff_mm_125_s033` (attempt 2), `full_slow100ms_ff_mm_125_s036` (attempt 3), `full_slow100ms_ff_mm_125_s037` (attempt 2), `full_slow100ms_ff_mm_125_s038` (attempt 3), `full_slow100ms_ff_mm_125_s039` (attempt 2), `full_slow100ms_ff_mm_125_s041` (attempt 2), `full_slow100ms_ff_mm_125_s043` (attempt 2), `full_slow100ms_ff_mm_125_s045` (attempt 3), `full_slow100ms_ff_mm_125_s046` (attempt 3), `full_slow100ms_ff_mm_125_s051` (attempt 3), `full_slow100ms_ff_mm_125_s052` (attempt 3), `full_slow100ms_ff_mm_125_s053` (attempt 2), `full_slow100ms_ff_mm_125_s054` (attempt 3), `full_slow100ms_ff_mm_125_s057` (attempt 3), `full_slow100ms_ff_mm_125_s058` (attempt 3), `full_slow100ms_ff_mm_125_s059` (attempt 3), `full_slow100ms_ff_mm_125_s064` (attempt 2), `full_slow100ms_ff_mm_125_s066` (attempt 2), `full_slow100ms_ff_mm_125_s068` (attempt 3), `full_slow100ms_ff_mm_125_s072` (attempt 3), `full_slow100ms_ff_mm_125_s073` (attempt 2), `full_slow100ms_ff_mm_125_s074` (attempt 2), `full_slow100ms_ff_mm_125_s075` (attempt 3), `full_slow100ms_ff_mm_125_s078` (attempt 2), `full_slow100ms_ff_mm_125_s080` (attempt 2), `full_slow100ms_ff_mm_125_s082` (attempt 3), `full_slow100ms_ff_mm_125_s085` (attempt 2), `full_slow100ms_ff_mm_125_s087` (attempt 3), `full_slow100ms_ff_mm_125_s088` (attempt 2), `full_slow100ms_ff_mm_125_s089` (attempt 3), `full_slow100ms_ff_mm_125_s093` (attempt 3), `full_slow100ms_ff_mm_125_s094` (attempt 2), `full_slow100ms_ff_mm_125_s098` (attempt 1), `full_slow100ms_ff_mm_125_s100` (attempt 3), `full_slow100ms_ff_mm_125_s104` (attempt 3), `full_slow100ms_ff_mm_125_s107` (attempt 3), `full_slow100ms_ff_mm_125_s109` (attempt 3), `full_slow100ms_ff_mm_125_s110` (attempt 3), `full_slow100ms_ff_mm_125_s112` (attempt 2), `full_slow100ms_ff_mm_125_s113` (attempt 3), `full_slow100ms_ff_mm_125_s114` (attempt 3), `full_slow100ms_ff_mm_125_s115` (attempt 3), `full_slow100ms_ff_mm_125_s117` (attempt 2), `full_slow100ms_ff_mm_125_s118` (attempt 3), `full_slow100ms_ff_mm_125_s120` (attempt 3), `full_slow100ms_ff_mm_125_s121` (attempt 2), `full_slow100ms_ff_mm_125_s123` (attempt 3), `full_slow100ms_ff_mm_125_s125` (attempt 3), `full_slow100ms_ff_mm_125_s127` (attempt 3), `full_slow100ms_ff_mm_125_s128` (attempt 2), `full_slow100ms_ff_mm_125_s129` (attempt 2), `full_slow100ms_ff_mm_125_s130` (attempt 3), `full_slow100ms_ff_mm_125_s131` (attempt 2), `full_slow100ms_ff_mm_125_s134` (attempt 3), `full_slow100ms_ff_mm_125_s135` (attempt 3), `full_slow100ms_ff_mm_125_s136` (attempt 2), `full_slow100ms_ff_mm_125_s138` (attempt 3), `full_slow100ms_ff_mm_125_s139` (attempt 1), `full_slow100ms_ff_mm_125_s141` (attempt 2), `full_slow100ms_ff_mm_125_s144` (attempt 3), `full_slow100ms_ff_mm_125_s145` (attempt 3), `full_slow100ms_ff_mm_125_s146` (attempt 3), `full_slow100ms_ff_mm_125_s151` (attempt 3), `full_slow100ms_ff_mm_125_s152` (attempt 1), `full_slow100ms_ff_mm_125_s155` (attempt 1), `full_slow100ms_ff_mm_125_s156` (attempt 3), `full_slow100ms_ff_mm_125_s157` (attempt 3), `full_slow100ms_ff_mm_125_s167` (attempt 2), `full_slow100ms_ff_mm_125_s169` (attempt 1), `full_slow100ms_ff_mm_125_s172` (attempt 3), `full_slow100ms_ff_mm_125_s173` (attempt 3), `full_slow100ms_ff_mm_125_s175` (attempt 3), `full_slow100ms_ff_mm_125_s177` (attempt 2), `full_slow100ms_ff_mm_125_s179` (attempt 3), `full_slow100ms_ff_mm_125_s180` (attempt 3), `full_slow100ms_ff_mm_125_s181` (attempt 2), `full_slow100ms_ff_mm_125_s183` (attempt 3), `full_slow100ms_ff_mm_125_s185` (attempt 3), `full_slow100ms_ff_mm_125_s186` (attempt 3), `full_slow100ms_ff_mm_125_s187` (attempt 3), `full_slow100ms_ff_mm_125_s190` (attempt 3), `full_slow100ms_ff_mm_125_s191` (attempt 3), `full_slow100ms_ff_mm_125_s194` (attempt 3), `full_slow100ms_ff_mm_125_s195` (attempt 3), `full_slow100ms_ff_mm_125_s197` (attempt 3), `full_slow100ms_ff_mm_125_s198` (attempt 2), `full_slow100ms_ff_mm_125_s200` (attempt 3), `full_slow100ms_ff_mm_27_s006` (attempt 3), `full_slow100ms_ff_mm_27_s008` (attempt 3), `full_slow100ms_ff_mm_27_s010` (attempt 2), `full_slow100ms_ff_mm_27_s011` (attempt 2), `full_slow100ms_ff_mm_27_s012` (attempt 3), `full_slow100ms_ff_mm_27_s013` (attempt 3), `full_slow100ms_ff_mm_27_s014` (attempt 3), `full_slow100ms_ff_mm_27_s018` (attempt 3), `full_slow100ms_ff_mm_27_s019` (attempt 3), `full_slow100ms_ff_mm_27_s020` (attempt 3), `full_slow100ms_ff_mm_27_s021` (attempt 1), `full_slow100ms_ff_mm_27_s022` (attempt 2), `full_slow100ms_ff_mm_27_s025` (attempt 3), `full_slow100ms_ff_mm_27_s026` (attempt 3), `full_slow100ms_ff_mm_27_s027` (attempt 3), `full_slow100ms_ff_mm_27_s028` (attempt 3), `full_slow100ms_ff_mm_27_s030` (attempt 3), `full_slow100ms_ff_mm_27_s031` (attempt 3), `full_slow100ms_ff_mm_27_s032` (attempt 3), `full_slow100ms_ff_mm_27_s033` (attempt 3), `full_slow100ms_ff_mm_27_s034` (attempt 2), `full_slow100ms_ff_mm_27_s035` (attempt 2), `full_slow100ms_ff_mm_27_s036` (attempt 3), `full_slow100ms_ff_mm_27_s037` (attempt 3), `full_slow100ms_ff_mm_27_s039` (attempt 3), `full_slow100ms_ff_mm_27_s040` (attempt 2), `full_slow100ms_ff_mm_27_s041` (attempt 3), `full_slow100ms_ff_mm_27_s043` (attempt 3), `full_slow100ms_ff_mm_27_s045` (attempt 3), `full_slow100ms_ff_mm_27_s047` (attempt 2), `full_slow100ms_ff_mm_27_s048` (attempt 2), `full_slow100ms_ff_mm_27_s049` (attempt 1), `full_slow100ms_ff_mm_27_s050` (attempt 1), `full_slow100ms_ff_mm_27_s052` (attempt 1), `full_slow100ms_ff_mm_27_s053` (attempt 3), `full_slow100ms_ff_mm_27_s058` (attempt 3), `full_slow100ms_ff_mm_27_s059` (attempt 3), `full_slow100ms_ff_mm_27_s061` (attempt 3), `full_slow100ms_ff_mm_27_s064` (attempt 3), `full_slow100ms_ff_mm_27_s066` (attempt 2), `full_slow100ms_ff_mm_27_s068` (attempt 3), `full_slow100ms_ff_mm_27_s072` (attempt 3), `full_slow100ms_ff_mm_27_s073` (attempt 3), `full_slow100ms_ff_mm_27_s074` (attempt 3), `full_slow100ms_ff_mm_27_s075` (attempt 3), `full_slow100ms_ff_mm_27_s077` (attempt 2), `full_slow100ms_ff_mm_27_s078` (attempt 3), `full_slow100ms_ff_mm_27_s080` (attempt 3), `full_slow100ms_ff_mm_27_s081` (attempt 2), `full_slow100ms_ff_mm_27_s082` (attempt 3), `full_slow100ms_ff_mm_27_s085` (attempt 3), `full_slow100ms_ff_mm_27_s087` (attempt 3), `full_slow100ms_ff_mm_27_s088` (attempt 2), `full_slow100ms_ff_mm_27_s089` (attempt 3), `full_slow100ms_ff_mm_27_s093` (attempt 3), `full_slow100ms_ff_mm_27_s094` (attempt 3), `full_slow100ms_ff_mm_27_s095` (attempt 2), `full_slow100ms_ff_mm_27_s096` (attempt 2), `full_slow100ms_ff_mm_27_s098` (attempt 3), `full_slow100ms_ff_mm_27_s106` (attempt 2), `full_slow100ms_ff_mm_27_s111` (attempt 1), `full_slow100ms_ff_mm_27_s112` (attempt 2), `full_slow100ms_ff_mm_27_s113` (attempt 3), `full_slow100ms_ff_mm_27_s114` (attempt 3), `full_slow100ms_ff_mm_27_s115` (attempt 3), `full_slow100ms_ff_mm_27_s117` (attempt 3), `full_slow100ms_ff_mm_27_s118` (attempt 3), `full_slow100ms_ff_mm_27_s120` (attempt 3), `full_slow100ms_ff_mm_27_s121` (attempt 2), `full_slow100ms_ff_mm_27_s123` (attempt 3), `full_slow100ms_ff_mm_27_s125` (attempt 3), `full_slow100ms_ff_mm_27_s126` (attempt 3), `full_slow100ms_ff_mm_27_s127` (attempt 3), `full_slow100ms_ff_mm_27_s128` (attempt 1), `full_slow100ms_ff_mm_27_s129` (attempt 3), `full_slow100ms_ff_mm_27_s130` (attempt 3), `full_slow100ms_ff_mm_27_s131` (attempt 3), `full_slow100ms_ff_mm_27_s134` (attempt 3), `full_slow100ms_ff_mm_27_s135` (attempt 3), `full_slow100ms_ff_mm_27_s136` (attempt 3), `full_slow100ms_ff_mm_27_s137` (attempt 2), `full_slow100ms_ff_mm_27_s138` (attempt 3), `full_slow100ms_ff_mm_27_s139` (attempt 2), `full_slow100ms_ff_mm_27_s141` (attempt 3), `full_slow100ms_ff_mm_27_s143` (attempt 2), `full_slow100ms_ff_mm_27_s144` (attempt 3), `full_slow100ms_ff_mm_27_s145` (attempt 3), `full_slow100ms_ff_mm_27_s148` (attempt 2), `full_slow100ms_ff_mm_27_s150` (attempt 3), `full_slow100ms_ff_mm_27_s152` (attempt 2), `full_slow100ms_ff_mm_27_s154` (attempt 2), `full_slow100ms_ff_mm_27_s155` (attempt 3), `full_slow100ms_ff_mm_27_s159` (attempt 2), `full_slow100ms_ff_mm_27_s167` (attempt 3), `full_slow100ms_ff_mm_27_s169` (attempt 3), `full_slow100ms_ff_mm_27_s172` (attempt 3), `full_slow100ms_ff_mm_27_s173` (attempt 3), `full_slow100ms_ff_mm_27_s176` (attempt 3), `full_slow100ms_ff_mm_27_s177` (attempt 3), `full_slow100ms_ff_mm_27_s179` (attempt 3), `full_slow100ms_ff_mm_27_s180` (attempt 3), `full_slow100ms_ff_mm_27_s181` (attempt 3), `full_slow100ms_ff_mm_27_s184` (attempt 3), `full_slow100ms_ff_mm_27_s185` (attempt 1), `full_slow100ms_ff_mm_27_s191` (attempt 3), `full_slow100ms_ff_mm_27_s194` (attempt 3), `full_slow100ms_ff_mm_27_s198` (attempt 3), `full_slow100ms_ff_mm_m40_s003` (attempt 2), `full_slow100ms_ff_mm_m40_s006` (attempt 2), `full_slow100ms_ff_mm_m40_s009` (attempt 2), `full_slow100ms_ff_mm_m40_s010` (attempt 2), `full_slow100ms_ff_mm_m40_s012` (attempt 2), `full_slow100ms_ff_mm_m40_s019` (attempt 3), `full_slow100ms_ff_mm_m40_s023` (attempt 1), `full_slow100ms_ff_mm_m40_s025` (attempt 3), `full_slow100ms_ff_mm_m40_s026` (attempt 3), `full_slow100ms_ff_mm_m40_s027` (attempt 3), `full_slow100ms_ff_mm_m40_s034` (attempt 3), `full_slow100ms_ff_mm_m40_s035` (attempt 3), `full_slow100ms_ff_mm_m40_s037` (attempt 3), `full_slow100ms_ff_mm_m40_s040` (attempt 3), `full_slow100ms_ff_mm_m40_s041` (attempt 3), `full_slow100ms_ff_mm_m40_s045` (attempt 3), `full_slow100ms_ff_mm_m40_s047` (attempt 3), `full_slow100ms_ff_mm_m40_s048` (attempt 3), `full_slow100ms_ff_mm_m40_s049` (attempt 3), `full_slow100ms_ff_mm_m40_s050` (attempt 2), `full_slow100ms_ff_mm_m40_s051` (attempt 2), `full_slow100ms_ff_mm_m40_s052` (attempt 3), `full_slow100ms_ff_mm_m40_s053` (attempt 2), `full_slow100ms_ff_mm_m40_s055` (attempt 2), `full_slow100ms_ff_mm_m40_s056` (attempt 2), `full_slow100ms_ff_mm_m40_s058` (attempt 3), `full_slow100ms_ff_mm_m40_s061` (attempt 3), `full_slow100ms_ff_mm_m40_s064` (attempt 3), `full_slow100ms_ff_mm_m40_s065` (attempt 2), `full_slow100ms_ff_mm_m40_s068` (attempt 3), `full_slow100ms_ff_mm_m40_s070` (attempt 2), `full_slow100ms_ff_mm_m40_s073` (attempt 2), `full_slow100ms_ff_mm_m40_s074` (attempt 1), `full_slow100ms_ff_mm_m40_s075` (attempt 2), `full_slow100ms_ff_mm_m40_s077` (attempt 3), `full_slow100ms_ff_mm_m40_s080` (attempt 3), `full_slow100ms_ff_mm_m40_s081` (attempt 3), `full_slow100ms_ff_mm_m40_s082` (attempt 3), `full_slow100ms_ff_mm_m40_s083` (attempt 2), `full_slow100ms_ff_mm_m40_s085` (attempt 3), `full_slow100ms_ff_mm_m40_s088` (attempt 3), `full_slow100ms_ff_mm_m40_s089` (attempt 3), `full_slow100ms_ff_mm_m40_s095` (attempt 3), `full_slow100ms_ff_mm_m40_s096` (attempt 1), `full_slow100ms_ff_mm_m40_s097` (attempt 3), `full_slow100ms_ff_mm_m40_s098` (attempt 3), `full_slow100ms_ff_mm_m40_s103` (attempt 2), `full_slow100ms_ff_mm_m40_s106` (attempt 3), `full_slow100ms_ff_mm_m40_s107` (attempt 3), `full_slow100ms_ff_mm_m40_s110` (attempt 3), `full_slow100ms_ff_mm_m40_s111` (attempt 2), `full_slow100ms_ff_mm_m40_s112` (attempt 3), `full_slow100ms_ff_mm_m40_s113` (attempt 3), `full_slow100ms_ff_mm_m40_s114` (attempt 3), `full_slow100ms_ff_mm_m40_s115` (attempt 3), `full_slow100ms_ff_mm_m40_s117` (attempt 3), `full_slow100ms_ff_mm_m40_s119` (attempt 2), `full_slow100ms_ff_mm_m40_s121` (attempt 3), `full_slow100ms_ff_mm_m40_s122` (attempt 3), `full_slow100ms_ff_mm_m40_s125` (attempt 3), `full_slow100ms_ff_mm_m40_s126` (attempt 3), `full_slow100ms_ff_mm_m40_s127` (attempt 3), `full_slow100ms_ff_mm_m40_s128` (attempt 3), `full_slow100ms_ff_mm_m40_s129` (attempt 1), `full_slow100ms_ff_mm_m40_s131` (attempt 3), `full_slow100ms_ff_mm_m40_s134` (attempt 2), `full_slow100ms_ff_mm_m40_s136` (attempt 3), `full_slow100ms_ff_mm_m40_s137` (attempt 3), `full_slow100ms_ff_mm_m40_s138` (attempt 1), `full_slow100ms_ff_mm_m40_s139` (attempt 3), `full_slow100ms_ff_mm_m40_s140` (attempt 3), `full_slow100ms_ff_mm_m40_s141` (attempt 3), `full_slow100ms_ff_mm_m40_s143` (attempt 2), `full_slow100ms_ff_mm_m40_s144` (attempt 3), `full_slow100ms_ff_mm_m40_s148` (attempt 3), `full_slow100ms_ff_mm_m40_s150` (attempt 3), `full_slow100ms_ff_mm_m40_s151` (attempt 1), `full_slow100ms_ff_mm_m40_s152` (attempt 1), `full_slow100ms_ff_mm_m40_s154` (attempt 3), `full_slow100ms_ff_mm_m40_s155` (attempt 3), `full_slow100ms_ff_mm_m40_s156` (attempt 3), `full_slow100ms_ff_mm_m40_s159` (attempt 1), `full_slow100ms_ff_mm_m40_s161` (attempt 2), `full_slow100ms_ff_mm_m40_s168` (attempt 2), `full_slow100ms_ff_mm_m40_s169` (attempt 3), `full_slow100ms_ff_mm_m40_s170` (attempt 2), `full_slow100ms_ff_mm_m40_s172` (attempt 3), `full_slow100ms_ff_mm_m40_s173` (attempt 3), `full_slow100ms_ff_mm_m40_s174` (attempt 3), `full_slow100ms_ff_mm_m40_s175` (attempt 3), `full_slow100ms_ff_mm_m40_s176` (attempt 3), `full_slow100ms_ff_mm_m40_s177` (attempt 3), `full_slow100ms_ff_mm_m40_s179` (attempt 2), `full_slow100ms_ff_mm_m40_s180` (attempt 3), `full_slow100ms_ff_mm_m40_s184` (attempt 3), `full_slow100ms_ff_mm_m40_s185` (attempt 3), `full_slow100ms_ff_mm_m40_s190` (attempt 3), `full_slow100ms_ff_mm_m40_s196` (attempt 2), `full_slow100ms_ff_mm_m40_s198` (attempt 3), `full_slow100ms_ff_mm_m40_s200` (attempt 3), `full_slow100ms_ss_mm_27_s005` (attempt 3), `full_slow100ms_ss_mm_27_s021` (attempt 2), `full_slow100ms_ss_mm_27_s036` (attempt 2), `full_slow100ms_ss_mm_27_s054` (attempt 2), `full_slow100ms_ss_mm_27_s057` (attempt 1), `full_slow100ms_ss_mm_m40_s003` (attempt 1), `full_slow100ms_ss_mm_m40_s005` (attempt 1), `full_slow100ms_ss_mm_m40_s006` (attempt 1), `full_slow100ms_ss_mm_m40_s011` (attempt 1), `full_slow100ms_ss_mm_m40_s017` (attempt 1), `full_slow100ms_ss_mm_m40_s021` (attempt 3), `full_slow100ms_ss_mm_m40_s028` (attempt 1), `full_slow100ms_ss_mm_m40_s034` (attempt 1), `full_slow100ms_ss_mm_m40_s036` (attempt 3), `full_slow100ms_ss_mm_m40_s039` (attempt 1), `full_slow100ms_ss_mm_m40_s043` (attempt 1), `full_slow100ms_ss_mm_m40_s048` (attempt 1), `full_slow100ms_ss_mm_m40_s054` (attempt 3), `full_slow100ms_ss_mm_m40_s057` (attempt 3), `full_slow100ms_ss_mm_m40_s063` (attempt 1), `full_slow100ms_ss_mm_m40_s064` (attempt 1), `full_slow100ms_ss_mm_m40_s065` (attempt 1), `full_slow100ms_ss_mm_m40_s073` (attempt 1), `full_slow100ms_ss_mm_m40_s075` (attempt 1), `full_slow100ms_ss_mm_m40_s078` (attempt 1), `full_slow100ms_ss_mm_m40_s085` (attempt 1), `full_slow100ms_ss_mm_m40_s087` (attempt 1), `full_slow100ms_ss_mm_m40_s088` (attempt 1), `full_slow100ms_ss_mm_m40_s102` (attempt 1), `full_slow100ms_ss_mm_m40_s113` (attempt 1), `full_slow100ms_ss_mm_m40_s120` (attempt 3), `full_slow100ms_ss_mm_m40_s122` (attempt 1), `full_slow100ms_ss_mm_m40_s126` (attempt 1), `full_slow100ms_ss_mm_m40_s131` (attempt 1), `full_slow100ms_ss_mm_m40_s132` (attempt 1), `full_slow100ms_ss_mm_m40_s134` (attempt 2), `full_slow100ms_ss_mm_m40_s138` (attempt 2), `full_slow100ms_ss_mm_m40_s139` (attempt 1), `full_slow100ms_ss_mm_m40_s142` (attempt 1), `full_slow100ms_ss_mm_m40_s151` (attempt 3), `full_slow100ms_ss_mm_m40_s156` (attempt 2), `full_slow100ms_ss_mm_m40_s166` (attempt 1), `full_slow100ms_ss_mm_m40_s167` (attempt 1), `full_slow100ms_ss_mm_m40_s170` (attempt 1), `full_slow100ms_ss_mm_m40_s171` (attempt 1), `full_slow100ms_ss_mm_m40_s178` (attempt 1), `full_slow100ms_ss_mm_m40_s185` (attempt 1), `full_slow100ms_ss_mm_m40_s186` (attempt 3), `full_slow100ms_ss_mm_m40_s190` (attempt 1), `full_slow100ms_ss_mm_m40_s191` (attempt 3), `full_slow100ms_ss_mm_m40_s196` (attempt 1), `full_slow100ms_ss_mm_m40_s200` (attempt 3), `full_slow100ms_tt_mm_125_s003` (attempt 2), `full_slow100ms_tt_mm_125_s005` (attempt 3), `full_slow100ms_tt_mm_125_s007` (attempt 1), `full_slow100ms_tt_mm_125_s021` (attempt 3), `full_slow100ms_tt_mm_125_s036` (attempt 3), `full_slow100ms_tt_mm_125_s054` (attempt 3), `full_slow100ms_tt_mm_125_s057` (attempt 3), `full_slow100ms_tt_mm_125_s134` (attempt 2), `full_slow100ms_tt_mm_125_s151` (attempt 3), `full_slow100ms_tt_mm_125_s186` (attempt 3), `full_slow100ms_tt_mm_125_s190` (attempt 3), `full_slow100ms_tt_mm_125_s191` (attempt 2), `full_slow100ms_tt_mm_125_s200` (attempt 2), `full_slow100ms_tt_mm_27_s003` (attempt 3), `full_slow100ms_tt_mm_27_s005` (attempt 3), `full_slow100ms_tt_mm_27_s007` (attempt 2), `full_slow100ms_tt_mm_27_s008` (attempt 2), `full_slow100ms_tt_mm_27_s013` (attempt 2), `full_slow100ms_tt_mm_27_s021` (attempt 2), `full_slow100ms_tt_mm_27_s023` (attempt 3), `full_slow100ms_tt_mm_27_s030` (attempt 1), `full_slow100ms_tt_mm_27_s038` (attempt 3), `full_slow100ms_tt_mm_27_s046` (attempt 2), `full_slow100ms_tt_mm_27_s054` (attempt 3), `full_slow100ms_tt_mm_27_s057` (attempt 3), `full_slow100ms_tt_mm_27_s058` (attempt 2), `full_slow100ms_tt_mm_27_s075` (attempt 3), `full_slow100ms_tt_mm_27_s087` (attempt 2), `full_slow100ms_tt_mm_27_s093` (attempt 1), `full_slow100ms_tt_mm_27_s104` (attempt 3), `full_slow100ms_tt_mm_27_s107` (attempt 3), `full_slow100ms_tt_mm_27_s109` (attempt 1), `full_slow100ms_tt_mm_27_s110` (attempt 3), `full_slow100ms_tt_mm_27_s114` (attempt 2), `full_slow100ms_tt_mm_27_s118` (attempt 3), `full_slow100ms_tt_mm_27_s120` (attempt 3), `full_slow100ms_tt_mm_27_s130` (attempt 2), `full_slow100ms_tt_mm_27_s134` (attempt 3), `full_slow100ms_tt_mm_27_s135` (attempt 3), `full_slow100ms_tt_mm_27_s138` (attempt 3), `full_slow100ms_tt_mm_27_s145` (attempt 1), `full_slow100ms_tt_mm_27_s146` (attempt 3), `full_slow100ms_tt_mm_27_s151` (attempt 3), `full_slow100ms_tt_mm_27_s156` (attempt 3), `full_slow100ms_tt_mm_27_s157` (attempt 3), `full_slow100ms_tt_mm_27_s175` (attempt 3), `full_slow100ms_tt_mm_27_s179` (attempt 2), `full_slow100ms_tt_mm_27_s183` (attempt 2), `full_slow100ms_tt_mm_27_s186` (attempt 3), `full_slow100ms_tt_mm_27_s187` (attempt 3), `full_slow100ms_tt_mm_27_s190` (attempt 3), `full_slow100ms_tt_mm_27_s191` (attempt 3), `full_slow100ms_tt_mm_27_s195` (attempt 3), `full_slow100ms_tt_mm_27_s197` (attempt 3), `full_slow100ms_tt_mm_27_s200` (attempt 3), `full_slow100ms_tt_mm_m40_s002` (attempt 1), `full_slow100ms_tt_mm_m40_s005` (attempt 3), `full_slow100ms_tt_mm_m40_s006` (attempt 1), `full_slow100ms_tt_mm_m40_s007` (attempt 3), `full_slow100ms_tt_mm_m40_s008` (attempt 2), `full_slow100ms_tt_mm_m40_s011` (attempt 1), `full_slow100ms_tt_mm_m40_s013` (attempt 3), `full_slow100ms_tt_mm_m40_s014` (attempt 3), `full_slow100ms_tt_mm_m40_s018` (attempt 2), `full_slow100ms_tt_mm_m40_s019` (attempt 2), `full_slow100ms_tt_mm_m40_s020` (attempt 1), `full_slow100ms_tt_mm_m40_s022` (attempt 2), `full_slow100ms_tt_mm_m40_s027` (attempt 2), `full_slow100ms_tt_mm_m40_s030` (attempt 3), `full_slow100ms_tt_mm_m40_s031` (attempt 2), `full_slow100ms_tt_mm_m40_s032` (attempt 3), `full_slow100ms_tt_mm_m40_s033` (attempt 3), `full_slow100ms_tt_mm_m40_s036` (attempt 1), `full_slow100ms_tt_mm_m40_s037` (attempt 1), `full_slow100ms_tt_mm_m40_s038` (attempt 1), `full_slow100ms_tt_mm_m40_s039` (attempt 3), `full_slow100ms_tt_mm_m40_s041` (attempt 1), `full_slow100ms_tt_mm_m40_s042` (attempt 1), `full_slow100ms_tt_mm_m40_s043` (attempt 2), `full_slow100ms_tt_mm_m40_s045` (attempt 3), `full_slow100ms_tt_mm_m40_s051` (attempt 3), `full_slow100ms_tt_mm_m40_s054` (attempt 3), `full_slow100ms_tt_mm_m40_s058` (attempt 2), `full_slow100ms_tt_mm_m40_s059` (attempt 2), `full_slow100ms_tt_mm_m40_s063` (attempt 1), `full_slow100ms_tt_mm_m40_s064` (attempt 3), `full_slow100ms_tt_mm_m40_s068` (attempt 3), `full_slow100ms_tt_mm_m40_s072` (attempt 3), `full_slow100ms_tt_mm_m40_s075` (attempt 3), `full_slow100ms_tt_mm_m40_s077` (attempt 1), `full_slow100ms_tt_mm_m40_s079` (attempt 1), `full_slow100ms_tt_mm_m40_s082` (attempt 3), `full_slow100ms_tt_mm_m40_s087` (attempt 3), `full_slow100ms_tt_mm_m40_s088` (attempt 1), `full_slow100ms_tt_mm_m40_s089` (attempt 2), `full_slow100ms_tt_mm_m40_s090` (attempt 1), `full_slow100ms_tt_mm_m40_s093` (attempt 3), `full_slow100ms_tt_mm_m40_s100` (attempt 2), `full_slow100ms_tt_mm_m40_s104` (attempt 3), `full_slow100ms_tt_mm_m40_s109` (attempt 3), `full_slow100ms_tt_mm_m40_s112` (attempt 3), `full_slow100ms_tt_mm_m40_s113` (attempt 1), `full_slow100ms_tt_mm_m40_s114` (attempt 3), `full_slow100ms_tt_mm_m40_s115` (attempt 2), `full_slow100ms_tt_mm_m40_s118` (attempt 2), `full_slow100ms_tt_mm_m40_s124` (attempt 1), `full_slow100ms_tt_mm_m40_s125` (attempt 2), `full_slow100ms_tt_mm_m40_s127` (attempt 3), `full_slow100ms_tt_mm_m40_s128` (attempt 1), `full_slow100ms_tt_mm_m40_s130` (attempt 3), `full_slow100ms_tt_mm_m40_s131` (attempt 1), `full_slow100ms_tt_mm_m40_s134` (attempt 3), `full_slow100ms_tt_mm_m40_s138` (attempt 3), `full_slow100ms_tt_mm_m40_s139` (attempt 1), `full_slow100ms_tt_mm_m40_s140` (attempt 1), `full_slow100ms_tt_mm_m40_s144` (attempt 2), `full_slow100ms_tt_mm_m40_s145` (attempt 3), `full_slow100ms_tt_mm_m40_s146` (attempt 3), `full_slow100ms_tt_mm_m40_s149` (attempt 1), `full_slow100ms_tt_mm_m40_s151` (attempt 3), `full_slow100ms_tt_mm_m40_s153` (attempt 1), `full_slow100ms_tt_mm_m40_s157` (attempt 3), `full_slow100ms_tt_mm_m40_s172` (attempt 2), `full_slow100ms_tt_mm_m40_s175` (attempt 3), `full_slow100ms_tt_mm_m40_s179` (attempt 3), `full_slow100ms_tt_mm_m40_s180` (attempt 2), `full_slow100ms_tt_mm_m40_s181` (attempt 3), `full_slow100ms_tt_mm_m40_s183` (attempt 3), `full_slow100ms_tt_mm_m40_s191` (attempt 3), `full_slow100ms_tt_mm_m40_s194` (attempt 3), `full_slow100ms_tt_mm_m40_s197` (attempt 3), `mm_off_slow100ms_ff_mm_125_s001` (attempt 2), `mm_off_slow100ms_ff_mm_125_s002` (attempt 2), `mm_off_slow100ms_ff_mm_125_s003` (attempt 2), `mm_off_slow100ms_ff_mm_125_s004` (attempt 2), `mm_off_slow100ms_ff_mm_125_s005` (attempt 2), `mm_off_slow100ms_ff_mm_125_s006` (attempt 2), `mm_off_slow100ms_ff_mm_125_s007` (attempt 2), `mm_off_slow100ms_ff_mm_125_s008` (attempt 2), `mm_off_slow100ms_ff_mm_125_s009` (attempt 2), `mm_off_slow100ms_ff_mm_125_s010` (attempt 2), `mm_off_slow100ms_ff_mm_27_s001` (attempt 3), `mm_off_slow100ms_ff_mm_27_s002` (attempt 3), `mm_off_slow100ms_ff_mm_27_s003` (attempt 3), `mm_off_slow100ms_ff_mm_27_s004` (attempt 3), `mm_off_slow100ms_ff_mm_27_s005` (attempt 3), `mm_off_slow100ms_ff_mm_27_s006` (attempt 3), `mm_off_slow100ms_ff_mm_27_s007` (attempt 3), `mm_off_slow100ms_ff_mm_27_s008` (attempt 3), `mm_off_slow100ms_ff_mm_27_s009` (attempt 3), `mm_off_slow100ms_ff_mm_27_s010` (attempt 3), `mm_off_slow100ms_ff_mm_m40_s001` (attempt 3), `mm_off_slow100ms_ff_mm_m40_s002` (attempt 3), `mm_off_slow100ms_ff_mm_m40_s003` (attempt 3), `mm_off_slow100ms_ff_mm_m40_s004` (attempt 3), `mm_off_slow100ms_ff_mm_m40_s005` (attempt 3), `mm_off_slow100ms_ff_mm_m40_s006` (attempt 3), `mm_off_slow100ms_ff_mm_m40_s007` (attempt 3), `mm_off_slow100ms_ff_mm_m40_s008` (attempt 3), `mm_off_slow100ms_ff_mm_m40_s009` (attempt 3), `mm_off_slow100ms_ff_mm_m40_s010` (attempt 3), `plain_slow100ms_ff_125` (attempt 2), `plain_slow100ms_ff_27` (attempt 3), `plain_slow100ms_ff_m40` (attempt 3). 87 have no classifiable result.
+
+
+## Ran without finishing
+
+These units have no passing schematic-model attempt. Their partial output is kept in the bundle and is **not** read as a result anywhere above. Each attempt is followed by the engine line that says why.
+
+- Units with error (engine_exit, engine_output_tail), exit 1 (87)
+  - `full_slow100ms_ff_mm_27_s003`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0684792, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.068474, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0684753, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 3, schematic Q3 model: Timestep too small; time = 0.0684806, timestep = 1.25e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+  - `full_slow100ms_ff_mm_27_s005`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0707367, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0707267, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0707466, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 3, schematic Q3 model: Timestep too small; time = 0.0707478, timestep = 1.25e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+  - `full_slow100ms_ff_mm_27_s007`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0689367, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0689354, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0689418, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 3, schematic Q3 model: Timestep too small; time = 0.0689471, timestep = 1.25e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+  - `full_slow100ms_ff_mm_27_s023`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0686567, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0686467, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0686633, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 3, schematic Q3 model: Timestep too small; time = 0.0686697, timestep = 1.25e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+  - `full_slow100ms_ff_mm_27_s038`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0684467, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0684367, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0684513, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 3, schematic Q3 model: Timestep too small; time = 0.068456, timestep = 1.25e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+  - `full_slow100ms_ff_mm_27_s046`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0687667, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0687567, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0687673, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 3, schematic Q3 model: Timestep too small; time = 0.068773, timestep = 1.25e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+  - `full_slow100ms_ff_mm_27_s051`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0683592, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0683625, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0683638, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 3, schematic Q3 model: Timestep too small; time = 0.0683738, timestep = 1.25e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+  - `full_slow100ms_ff_mm_27_s054`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0715567, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0715611, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0715598, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 3, schematic Q3 model: Timestep too small; time = 0.071567, timestep = 1.25e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+  - `full_slow100ms_ff_mm_27_s057`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0701167, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0701236, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0701233, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 3, schematic Q3 model: Timestep too small; time = 0.0701297, timestep = 1.25e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+  - `full_slow100ms_ff_mm_27_s107`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0689154, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0688992, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0689118, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 3, schematic Q3 model: Timestep too small; time = 0.0689198, timestep = 1.25e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+  - `full_slow100ms_ff_mm_27_s109`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0682792, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0682867, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0683033, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 3, schematic Q3 model: Timestep too small; time = 0.06831, timestep = 1.25e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+  - `full_slow100ms_ff_mm_27_s110`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0687467, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0687392, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0687558, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 3, schematic Q3 model: Timestep too small; time = 0.0687627, timestep = 1.25e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+  - `full_slow100ms_ff_mm_27_s146`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0694083, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0693792, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0694038, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 3, schematic Q3 model: Timestep too small; time = 0.069412, timestep = 1.25e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+  - `full_slow100ms_ff_mm_27_s156`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0695036, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0694989, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0694958, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 3, schematic Q3 model: Timestep too small; time = 0.069503, timestep = 1.25e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+  - `full_slow100ms_ff_mm_27_s157`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0680192, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0680242, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0680278, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 3, schematic Q3 model: Timestep too small; time = 0.068037, timestep = 1.25e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+  - `full_slow100ms_ff_mm_27_s175`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0681792, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0681767, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0681838, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 3, schematic Q3 model: Timestep too small; time = 0.0681935, timestep = 1.25e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+  - `full_slow100ms_ff_mm_27_s183`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0683992, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0684067, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0684153, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 3, schematic Q3 model: Timestep too small; time = 0.0684207, timestep = 1.25e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+  - `full_slow100ms_ff_mm_27_s186`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0701755, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0701667, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0701768, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 3, schematic Q3 model: Timestep too small; time = 0.0701825, timestep = 1.25e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+  - `full_slow100ms_ff_mm_27_s187`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0695392, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0695471, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0695473, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 3, schematic Q3 model: Timestep too small; time = 0.0695548, timestep = 1.25e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+  - `full_slow100ms_ff_mm_27_s190`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0698992, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0698792, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0699038, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 3, schematic Q3 model: Timestep too small; time = 0.069911, timestep = 1.25e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+  - `full_slow100ms_ff_mm_27_s195`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0688667, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0688392, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0688638, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 3, schematic Q3 model: Timestep too small; time = 0.068873, timestep = 1.25e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+  - `full_slow100ms_ff_mm_27_s197`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0680792, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.068084, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0680862, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 3, schematic Q3 model: Timestep too small; time = 0.0680951, timestep = 1.25e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+  - `full_slow100ms_ff_mm_27_s200`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0704105, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0703967, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0704078, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 3, schematic Q3 model: Timestep too small; time = 0.0704158, timestep = 1.25e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+  - `full_slow100ms_ff_mm_m40_s005`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0778505, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0778445, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Warning: singular matrix: check node q.xdut.xq3.qnpn13g2#collCI; the VBIC temperature limiter received NaN first
+    - attempt 3, schematic Q3 model: Timestep too small; time = 0.077854, timestep = 1.25e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+  - `full_slow100ms_ff_mm_m40_s007`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0757505, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.075741, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0757438, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 3, schematic Q3 model: Timestep too small; time = 0.075752, timestep = 1.25e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+  - `full_slow100ms_ff_mm_m40_s008`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0749392, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0749324, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0749558, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 3, schematic Q3 model: Timestep too small; time = 0.0749646, timestep = 1.25e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+  - `full_slow100ms_ff_mm_m40_s011`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0735392, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0735473, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0735518, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 3, schematic Q3 model: Timestep too small; time = 0.0735615, timestep = 1.25e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+  - `full_slow100ms_ff_mm_m40_s013`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.075208, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0751909, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0752067, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 3, schematic Q3 model: Timestep too small; time = 0.0752117, timestep = 1.25e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+  - `full_slow100ms_ff_mm_m40_s014`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0740392, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0740553, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0740553, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 3, schematic Q3 model: Timestep too small; time = 0.0740618, timestep = 1.25e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+  - `full_slow100ms_ff_mm_m40_s018`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0735667, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0735787, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0735786, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 3, schematic Q3 model: Timestep too small; time = 0.073581, timestep = 1.25e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+  - `full_slow100ms_ff_mm_m40_s020`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0733192, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.073319, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0733318, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 3, schematic Q3 model: Timestep too small; time = 0.0733391, timestep = 1.25e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+  - `full_slow100ms_ff_mm_m40_s021`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0778467, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0778358, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0778438, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 3, schematic Q3 model: Timestep too small; time = 0.0778528, timestep = 1.25e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+  - `full_slow100ms_ff_mm_m40_s022`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0727367, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0727365, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0727398, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 3, schematic Q3 model: Timestep too small; time = 0.072748, timestep = 1.25e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+  - `full_slow100ms_ff_mm_m40_s028`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0735392, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0735324, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0735478, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 3, schematic Q3 model: Timestep too small; time = 0.0735548, timestep = 1.25e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+  - `full_slow100ms_ff_mm_m40_s030`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0746192, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0746116, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0746273, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 3, schematic Q3 model: Timestep too small; time = 0.0746327, timestep = 1.25e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+  - `full_slow100ms_ff_mm_m40_s031`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0738192, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0738285, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0738358, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 3, schematic Q3 model: Timestep too small; time = 0.073844, timestep = 1.25e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+  - `full_slow100ms_ff_mm_m40_s032`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0750992, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0750886, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0751073, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 3, schematic Q3 model: Timestep too small; time = 0.0751138, timestep = 1.25e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+  - `full_slow100ms_ff_mm_m40_s033`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0738392, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0738274, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0738318, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 3, schematic Q3 model: Timestep too small; time = 0.07384, timestep = 1.25e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+  - `full_slow100ms_ff_mm_m40_s036`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0784148, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0783836, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0784078, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 3, schematic Q3 model: Timestep too small; time = 0.078415, timestep = 1.25e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+  - `full_slow100ms_ff_mm_m40_s038`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0753505, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0753532, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0753562, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 3, schematic Q3 model: Timestep too small; time = 0.0753566, timestep = 1.25e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+  - `full_slow100ms_ff_mm_m40_s039`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0734392, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.073449, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0734568, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 3, schematic Q3 model: Timestep too small; time = 0.0734618, timestep = 1.25e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+  - `full_slow100ms_ff_mm_m40_s043`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0738592, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0738782, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0738793, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 3, schematic Q3 model: Timestep too small; time = 0.073885, timestep = 1.25e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+  - `full_slow100ms_ff_mm_m40_s046`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0757467, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0757317, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0757515, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 3, schematic Q3 model: Timestep too small; time = 0.075752, timestep = 1.25e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+  - `full_slow100ms_ff_mm_m40_s054`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0784392, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0784278, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0784478, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 3, schematic Q3 model: Timestep too small; time = 0.0784535, timestep = 1.25e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+  - `full_slow100ms_ff_mm_m40_s057`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0771755, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0771554, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0771753, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 3, schematic Q3 model: Timestep too small; time = 0.077179, timestep = 1.25e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+  - `full_slow100ms_ff_mm_m40_s059`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0752555, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.075229, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0752518, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 3, schematic Q3 model: Timestep too small; time = 0.0752597, timestep = 1.25e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+  - `full_slow100ms_ff_mm_m40_s066`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0724792, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0724897, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0725048, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 3, schematic Q3 model: Timestep too small; time = 0.072509, timestep = 1.25e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+  - `full_slow100ms_ff_mm_m40_s072`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0741992, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0741894, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0742208, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 3, schematic Q3 model: Timestep too small; time = 0.0742245, timestep = 1.25e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+  - `full_slow100ms_ff_mm_m40_s078`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0726467, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0726359, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0726473, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 3, schematic Q3 model: Timestep too small; time = 0.0726538, timestep = 1.25e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+  - `full_slow100ms_ff_mm_m40_s087`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0751067, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.075108, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0751086, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 3, schematic Q3 model: Timestep too small; time = 0.0751116, timestep = 1.25e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+  - `full_slow100ms_ff_mm_m40_s093`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0747592, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0747584, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0747638, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 3, schematic Q3 model: Timestep too small; time = 0.07477, timestep = 1.25e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+  - `full_slow100ms_ff_mm_m40_s094`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0739367, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0739272, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0739454, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 3, schematic Q3 model: Timestep too small; time = 0.073948, timestep = 1.25e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+  - `full_slow100ms_ff_mm_m40_s100`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.074048, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0740366, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0740471, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 3, schematic Q3 model: Timestep too small; time = 0.0740508, timestep = 1.25e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+  - `full_slow100ms_ff_mm_m40_s104`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0758392, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.07586, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0758646, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 3, schematic Q3 model: Timestep too small; time = 0.0758681, timestep = 1.25e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+  - `full_slow100ms_ff_mm_m40_s109`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0751436, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0751307, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0751393, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 3, schematic Q3 model: Timestep too small; time = 0.0751446, timestep = 1.25e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+  - `full_slow100ms_ff_mm_m40_s118`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0757192, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.075736, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0757417, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 3, schematic Q3 model: Timestep too small; time = 0.075741, timestep = 1.25e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+  - `full_slow100ms_ff_mm_m40_s120`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0770567, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0770304, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0770558, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 3, schematic Q3 model: Timestep too small; time = 0.077064, timestep = 1.25e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+  - `full_slow100ms_ff_mm_m40_s123`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0729567, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0729597, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0729598, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 3, schematic Q3 model: Timestep too small; time = 0.0729687, timestep = 1.25e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+  - `full_slow100ms_ff_mm_m40_s130`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0746592, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0746699, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0746638, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 3, schematic Q3 model: Timestep too small; time = 0.074672, timestep = 1.25e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+  - `full_slow100ms_ff_mm_m40_s135`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0757078, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0757031, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0757033, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 3, schematic Q3 model: Timestep too small; time = 0.0757098, timestep = 1.25e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+  - `full_slow100ms_ff_mm_m40_s145`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0748442, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0748372, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0748433, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 3, schematic Q3 model: Timestep too small; time = 0.0748478, timestep = 1.25e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+  - `full_slow100ms_ff_mm_m40_s146`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0763167, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0763049, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0763198, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 3, schematic Q3 model: Timestep too small; time = 0.076329, timestep = 1.25e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+  - `full_slow100ms_ff_mm_m40_s157`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0748567, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0748575, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0748598, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 3, schematic Q3 model: Timestep too small; time = 0.074866, timestep = 1.25e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+  - `full_slow100ms_ff_mm_m40_s167`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0736467, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0736298, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0736478, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 3, schematic Q3 model: Timestep too small; time = 0.0736555, timestep = 1.25e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+  - `full_slow100ms_ff_mm_m40_s181`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0737992, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0738034, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0738158, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 3, schematic Q3 model: Timestep too small; time = 0.073822, timestep = 1.25e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+  - `full_slow100ms_ff_mm_m40_s183`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0750192, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.07501, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0750318, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 3, schematic Q3 model: Timestep too small; time = 0.075038, timestep = 1.25e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+  - `full_slow100ms_ff_mm_m40_s186`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0771592, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0771505, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0771613, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 3, schematic Q3 model: Timestep too small; time = 0.0771668, timestep = 1.25e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+  - `full_slow100ms_ff_mm_m40_s187`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0763867, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0763702, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0763968, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 3, schematic Q3 model: Timestep too small; time = 0.076401, timestep = 1.25e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+  - `full_slow100ms_ff_mm_m40_s191`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0772792, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0772762, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0772786, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 3, schematic Q3 model: Timestep too small; time = 0.0772812, timestep = 1.25e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+  - `full_slow100ms_ff_mm_m40_s194`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0732592, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0732688, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0732793, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 3, schematic Q3 model: Timestep too small; time = 0.0732835, timestep = 1.25e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+  - `full_slow100ms_ff_mm_m40_s195`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0756592, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0756778, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0756846, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 3, schematic Q3 model: Timestep too small; time = 0.075686, timestep = 1.25e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+  - `full_slow100ms_ff_mm_m40_s197`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0748433, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0748385, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0748428, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 3, schematic Q3 model: Timestep too small; time = 0.074843, timestep = 1.25e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+  - `full_slow100ms_tt_mm_27_s036`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0696992, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0696992, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0697182, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 3, schematic Q3 model: Timestep too small; time = 0.0697229, timestep = 1.25e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+  - `full_slow100ms_tt_mm_m40_s003`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0736392, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0736483, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0736598, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 3, schematic Q3 model: Timestep too small; time = 0.0736679, timestep = 1.25e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+  - `full_slow100ms_tt_mm_m40_s021`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0761192, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0761159, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0761238, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 3, schematic Q3 model: Timestep too small; time = 0.0761328, timestep = 1.25e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+  - `full_slow100ms_tt_mm_m40_s023`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0737592, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0737843, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0737798, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 3, schematic Q3 model: Timestep too small; time = 0.073789, timestep = 1.25e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+  - `full_slow100ms_tt_mm_m40_s046`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0738555, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0738514, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0738558, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 3, schematic Q3 model: Timestep too small; time = 0.0738625, timestep = 1.25e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+  - `full_slow100ms_tt_mm_m40_s057`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0755192, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0755214, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0755275, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 3, schematic Q3 model: Timestep too small; time = 0.07553, timestep = 1.25e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+  - `full_slow100ms_tt_mm_m40_s107`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0739792, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0739956, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Warning: singular matrix: check node q.xdut.xq1.qnpn13g2#baseBI; the VBIC temperature limiter received NaN first
+    - attempt 3, schematic Q3 model: Timestep too small; time = 0.0740051, timestep = 1.25e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+  - `full_slow100ms_tt_mm_m40_s110`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0735889, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0735906, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0735986, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 3, schematic Q3 model: Timestep too small; time = 0.0736007, timestep = 1.25e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+  - `full_slow100ms_tt_mm_m40_s120`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0753705, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0753474, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0753678, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 3, schematic Q3 model: Timestep too small; time = 0.075376, timestep = 1.25e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+  - `full_slow100ms_tt_mm_m40_s135`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0738592, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0738755, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0738758, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 3, schematic Q3 model: Timestep too small; time = 0.0738848, timestep = 1.25e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+  - `full_slow100ms_tt_mm_m40_s156`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0746667, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0746491, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0746753, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 3, schematic Q3 model: Timestep too small; time = 0.07468, timestep = 1.25e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+  - `full_slow100ms_tt_mm_m40_s186`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0754467, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.075443, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0754438, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 3, schematic Q3 model: Timestep too small; time = 0.075452, timestep = 1.25e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+  - `full_slow100ms_tt_mm_m40_s190`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0751592, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0751682, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0751831, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 3, schematic Q3 model: Timestep too small; time = 0.0751866, timestep = 1.25e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+  - `full_slow100ms_tt_mm_m40_s195`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0738042, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0737923, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0738038, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 3, schematic Q3 model: Timestep too small; time = 0.0738106, timestep = 1.25e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+  - `full_slow100ms_tt_mm_m40_s200`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0757192, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0757309, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0757433, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 3, schematic Q3 model: Timestep too small; time = 0.075748, timestep = 1.25e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+
+### Failed attempts of units that also have a passing attempt
+
+- `full_slow100ms_ff_mm_125_s003`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0582392, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0582392, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0582598, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_125_s005`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0600792, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0600767, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0600878, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_125_s006`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0576842, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0576592, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_125_s007`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0588392, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0588192, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_125_s008`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0587592, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0587392, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0587673, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_125_s010`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0575592, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0575567, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_125_s011`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0580792, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0580592, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_125_s013`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0587967, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0587792, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0587958, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_125_s014`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0575392, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0575192, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0575468, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_125_s018`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0574792, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0574792, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_125_s019`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0577592, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0577592, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0577798, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_125_s020`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0576592, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0576392, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_125_s021`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0602992, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0603154, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0603189, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_125_s022`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0566392, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.056643, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0566518, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_125_s023`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0585392, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0585392, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0585518, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_125_s025`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0575792, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0575792, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_125_s027`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0575392, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0575392, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_125_s028`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0574392, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0574392, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_125_s030`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0580992, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0580992, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_125_s031`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0579392, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0579392, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0579553, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_125_s032`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0590967, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0590918, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0591038, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_125_s033`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0573792, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0573592, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_125_s036`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0606392, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0606367, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0606518, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_125_s037`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0571192, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0570992, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_125_s038`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0583792, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0583767, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0583913, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_125_s039`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0571792, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0571592, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_125_s041`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0577592, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0577592, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_125_s043`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0577592, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0577592, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_125_s045`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0580592, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0580392, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0580718, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_125_s046`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0586967, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0586792, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0587027, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_125_s051`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0586992, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0586992, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0587158, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_125_s052`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0572367, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0572192, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0572358, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_125_s053`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0571592, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0571392, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_125_s054`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0611392, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0611367, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0611542, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_125_s057`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0594167, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0593992, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0594238, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_125_s058`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0582967, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0582867, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0582993, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_125_s059`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0590067, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0590025, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0590078, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_125_s064`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0571792, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0571792, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_125_s066`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0568392, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0568392, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_125_s068`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0583792, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0583592, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0583912, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_125_s072`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0579392, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0579392, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0579618, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_125_s073`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0567192, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0566992, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_125_s074`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0568992, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0568792, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_125_s075`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0588392, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0588392, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0588593, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_125_s078`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0574792, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0574767, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_125_s080`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0573392, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0573392, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_125_s082`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0575192, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0575192, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0575436, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_125_s085`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0570992, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0570792, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_125_s087`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0586792, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.058677, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0586918, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_125_s088`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0562192, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0561992, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_125_s089`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0579992, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0579792, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0580038, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_125_s093`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0579992, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0579992, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0580118, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_125_s094`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0580192, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0579992, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_125_s098`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0566792, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_125_s100`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0582592, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0582392, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0582767, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_125_s104`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0589192, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0589192, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0589393, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_125_s107`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0588192, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0588167, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0588278, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_125_s109`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0583992, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0583792, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0584078, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_125_s110`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0589792, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0589792, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.058995, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_125_s112`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0570792, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.057074, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_125_s113`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0571167, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0571154, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0571221, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_125_s114`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0585592, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0585392, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0585678, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_125_s115`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0581767, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0581748, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0581758, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_125_s117`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0565192, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0565192, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_125_s118`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0590792, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0590792, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0590958, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_125_s120`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0599567, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0599467, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0599598, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_125_s121`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0576992, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0576792, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_125_s123`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0571592, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0571392, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0571793, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_125_s125`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0589167, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0588992, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0589151, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_125_s127`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0573792, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0573792, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0573986, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_125_s128`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0569709, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0569367, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_125_s129`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0571992, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0571992, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_125_s130`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0582767, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0582592, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0582798, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_125_s131`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0572992, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0572792, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_125_s134`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0591992, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0591992, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0592193, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_125_s135`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0584992, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0584992, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0585158, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_125_s136`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0570192, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0570192, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_125_s138`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0586192, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0586266, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0586353, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_125_s139`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0557792, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_125_s141`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0568592, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0568592, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_125_s144`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0578267, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0578267, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0578278, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_125_s145`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0583592, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0583592, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0583791, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_125_s146`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0590392, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0590392, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0590553, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_125_s151`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0599192, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0598992, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0599238, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_125_s152`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0559792, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_125_s155`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0568792, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_125_s156`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0591992, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0592154, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0592198, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_125_s157`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0580192, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0579992, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0580278, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_125_s167`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0572592, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0572592, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_125_s169`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0578592, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_125_s172`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0569192, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0569348, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0569387, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_125_s173`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0573792, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0573592, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0573936, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_125_s175`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0581792, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0581592, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0581878, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_125_s177`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0565992, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0565592, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_125_s179`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0575992, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0575992, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0576187, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_125_s180`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0576392, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0576192, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0576513, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_125_s181`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0575392, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0575192, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_125_s183`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0586992, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0586992, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0587118, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_125_s185`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0581792, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0581592, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0582018, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_125_s186`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0596592, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0596567, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0596718, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_125_s187`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0594792, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0594767, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0594897, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_125_s190`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0593992, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0593992, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0594118, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_125_s191`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0599367, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0599267, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0599393, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_125_s194`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0572192, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0571992, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0572311, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_125_s195`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0589192, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0589192, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0589318, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_125_s197`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0582592, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0582592, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0582793, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_125_s198`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0574992, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0574792, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_125_s200`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0597592, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0597567, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0597638, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_27_s006`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0670842, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0670836, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0670833, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_27_s008`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0683192, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0683264, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0683341, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_27_s010`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0668792, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0668767, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_27_s011`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0671267, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0670992, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_27_s012`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0658792, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0658767, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.065887, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_27_s013`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0684992, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0684992, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0685236, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_27_s014`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0672792, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0672792, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.067307, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_27_s018`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0668967, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0669033, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0669038, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_27_s019`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0669592, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0669592, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0669819, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_27_s020`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0668367, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0668304, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0668358, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_27_s021`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0708592, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_27_s022`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0660392, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0660367, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_27_s025`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0669192, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0668992, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0669278, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_27_s026`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0660642, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0660524, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0660638, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_27_s027`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0668792, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0668946, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0668958, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_27_s028`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0669704, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0669392, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0669678, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_27_s030`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0678704, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0678392, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0678678, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_27_s031`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0672367, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0672334, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0672438, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_27_s032`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0685792, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0685592, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0685838, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_27_s033`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0670392, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0670467, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0670587, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_27_s034`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0660392, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0660192, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_27_s035`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0651967, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0651767, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_27_s036`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0713392, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0713367, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0713523, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_27_s037`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0667754, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0667567, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0667678, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_27_s039`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0666792, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0666923, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0666918, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_27_s040`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0652592, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0652392, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_27_s041`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0669592, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0669392, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.06697, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_27_s043`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0671867, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0671592, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0671873, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_27_s045`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0675192, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0675167, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0675278, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_27_s047`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0655192, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0654992, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_27_s048`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0648392, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0648192, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_27_s049`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0651192, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_27_s050`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0648392, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_27_s052`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0664367, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_27_s053`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0662167, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0661992, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0662198, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_27_s058`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0679767, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0679667, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0679758, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_27_s059`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0685392, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0685367, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0685478, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_27_s061`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0656192, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0655992, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0656278, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_27_s064`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0668792, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0668954, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0669033, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_27_s066`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0659867, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0659767, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_27_s068`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0676992, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0676992, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0677198, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_27_s072`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0674992, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0674992, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0675118, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_27_s073`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0660192, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0660118, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0660118, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_27_s074`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0659367, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0659344, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0659407, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_27_s075`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0688567, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0688633, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0688638, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_27_s077`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0657992, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0657992, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_27_s078`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0661792, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0661842, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0661918, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_27_s080`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0666792, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0666767, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0666878, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_27_s081`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0656167, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0655762, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_27_s082`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0671792, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0671867, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0672033, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_27_s085`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0662067, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0662042, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0662118, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_27_s087`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0683992, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0684222, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0684198, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_27_s088`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0650792, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0650767, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_27_s089`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0673792, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0673792, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0673958, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_27_s093`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0679279, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0679216, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0679238, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_27_s094`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0673767, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0673592, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0673793, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_27_s095`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0655954, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0655767, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_27_s096`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0663792, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0663792, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_27_s098`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0659592, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0659567, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0659699, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_27_s106`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0655867, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0655839, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_27_s111`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0647792, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_27_s112`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0665154, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0664792, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_27_s113`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0663992, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0663967, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0664127, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_27_s114`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0682392, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0682192, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0682538, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_27_s115`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0678792, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0678992, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0678998, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_27_s117`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0654792, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.065483, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0654838, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_27_s118`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0689792, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0689948, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0689918, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_27_s120`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0701867, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0701592, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0701873, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_27_s121`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0668167, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0667992, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_27_s123`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0663392, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0663392, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0663558, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_27_s125`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0684067, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0683792, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0684073, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_27_s126`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0662392, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.066254, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0662593, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_27_s127`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0669567, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0669467, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0669598, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_27_s128`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0661592, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_27_s129`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0662367, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0662192, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0662358, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_27_s130`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0679689, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0679392, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0679678, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_27_s131`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0663192, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0663167, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0663278, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_27_s134`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0693992, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0693992, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0694158, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_27_s135`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0687392, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0687392, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0687518, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_27_s136`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0662567, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0662392, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0662598, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_27_s137`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0661192, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0661234, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_27_s138`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0690192, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0690261, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0690313, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_27_s139`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0648392, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0648192, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_27_s141`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0663192, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0663389, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0663438, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_27_s143`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0650592, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0650392, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_27_s144`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0673992, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0673792, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0674038, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_27_s145`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0680992, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0680967, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0681038, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_27_s148`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0646592, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0646311, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_27_s150`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0655192, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0655192, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0655353, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_27_s152`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0645792, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0645792, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_27_s154`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0642992, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0642792, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_27_s155`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0656992, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0656967, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0657118, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_27_s159`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0654592, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0654567, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_27_s167`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0668667, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0668732, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0668718, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_27_s169`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0665992, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0665792, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0666038, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_27_s172`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0665167, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0665154, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0665188, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_27_s173`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0660992, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0660967, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0661078, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_27_s176`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0658992, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0658992, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0659138, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_27_s177`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0652792, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0652867, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0652958, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_27_s179`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0673792, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0673767, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0673911, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_27_s180`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0666592, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0666592, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0666826, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_27_s181`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0671392, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0671392, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0671518, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_27_s184`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0664192, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0664267, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0664416, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_27_s185`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0673367, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_27_s191`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0702809, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0702667, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0702718, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_27_s194`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0665767, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0665592, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0665758, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_27_s198`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0666992, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0666967, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0667078, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_m40_s003`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0754667, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0754533, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_m40_s006`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.073629, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0736108, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_m40_s009`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0708992, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0708935, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_m40_s010`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0734955, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0734777, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_m40_s012`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0723167, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0723156, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_m40_s019`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0734867, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0734699, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0734838, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_m40_s023`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0755508, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_m40_s025`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0735392, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.073556, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0735613, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_m40_s026`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0724192, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.072411, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0724306, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_m40_s027`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0734167, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0734119, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0734271, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_m40_s034`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0723592, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0723519, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0723758, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_m40_s035`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0714792, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0714698, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0714878, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_m40_s037`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0734592, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0734602, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0734673, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_m40_s040`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0716467, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0716332, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0716465, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_m40_s041`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0735882, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0735761, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0735824, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_m40_s045`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0740992, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0741058, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0741118, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_m40_s047`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0717967, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.071773, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0717958, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_m40_s048`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0712867, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0712762, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0712873, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_m40_s049`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0712992, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0712968, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0713118, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_m40_s050`
+    - attempt 0, schematic Q3 model: Warning: singular matrix: check node q.xdut.xq3.qnpn13g2#baseBI; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0712204, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_m40_s051`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0750667, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0750579, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_m40_s052`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0730767, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0730754, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.073088, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_m40_s053`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0726467, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0726386, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_m40_s055`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0705392, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0705319, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_m40_s056`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0703792, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0703322, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_m40_s058`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0746992, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0746899, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0746998, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_m40_s061`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0720467, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0720179, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0720489, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_m40_s064`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0736596, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0736306, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0736513, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_m40_s065`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0707167, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0707091, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_m40_s068`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0742592, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0742495, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0742766, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_m40_s070`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0714792, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0714713, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_m40_s073`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.072566, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0725489, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_m40_s074`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0724392, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_m40_s075`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0756792, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.075672, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_m40_s077`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0720967, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0720733, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0720998, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_m40_s080`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0732792, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0732972, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0732998, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_m40_s081`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0717592, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0717591, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0717741, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_m40_s082`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0739467, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0739386, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.073955, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_m40_s083`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0709192, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0709112, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_m40_s085`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0726967, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0727012, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0727058, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_m40_s088`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0715567, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0715465, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0715622, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_m40_s089`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0738592, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0738605, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0738753, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_m40_s095`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0719392, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0719557, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0719558, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_m40_s096`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0725905, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_m40_s097`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0718192, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0718094, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0718278, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_m40_s098`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0725836, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0725503, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0725845, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_m40_s103`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0708592, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0708548, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_m40_s106`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0722167, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0722177, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0722158, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_m40_s107`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0757592, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0757509, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0757673, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_m40_s110`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0754305, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.075428, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0754338, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_m40_s111`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0709167, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0708998, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_m40_s112`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0732367, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0732284, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0732358, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_m40_s113`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0730422, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0730109, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0730382, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_m40_s114`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0749767, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0749786, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0749798, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_m40_s115`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0745955, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0745956, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0745948, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_m40_s117`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0720592, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0720531, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0720718, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_m40_s119`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0713392, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.07133, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_m40_s121`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0731392, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0731384, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0731463, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_m40_s122`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0714767, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0714683, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0714798, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_m40_s125`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0750167, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0750175, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0750268, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_m40_s126`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0727592, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0727494, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0727678, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_m40_s127`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0736392, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.073637, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0736633, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_m40_s128`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0727792, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0727677, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0727993, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_m40_s129`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0727067, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_m40_s131`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0727442, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0727293, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0727433, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_m40_s134`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0762967, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0762898, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_m40_s136`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0727392, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0727124, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0727393, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_m40_s137`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0726467, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0726323, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0726518, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_m40_s138`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0760492, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_m40_s139`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0714667, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0714499, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0714718, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_m40_s140`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0711355, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0711239, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0711278, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_m40_s141`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0730526, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0730382, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0730438, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_m40_s143`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0712592, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0712634, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_m40_s144`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0740992, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0740988, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0741073, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_m40_s148`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0707792, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0707779, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0707867, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_m40_s150`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0721192, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0721142, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0721278, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_m40_s151`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0773792, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_m40_s152`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0709992, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_m40_s154`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0706867, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0706718, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0706913, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_m40_s155`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0720167, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0720109, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0720261, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_m40_s156`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0764376, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0764053, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0764278, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_m40_s159`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0718355, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_m40_s161`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0706592, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0706536, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_m40_s168`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0709992, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.070989, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_m40_s169`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0728767, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0728699, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0728798, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_m40_s170`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0713567, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0713493, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_m40_s172`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0732792, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0732778, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0732838, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_m40_s173`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0723755, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0723586, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0723753, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_m40_s174`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0710392, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0710298, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0710588, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_m40_s175`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0749567, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0749559, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0749558, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_m40_s176`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0725305, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0725163, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0725278, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_m40_s177`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0716767, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0716708, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0716838, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_m40_s179`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0742167, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0741934, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_m40_s180`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0731792, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0731731, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0732027, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_m40_s184`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0727392, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0727401, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0727531, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_m40_s185`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0737555, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0737545, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0737566, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_m40_s190`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0769355, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0769274, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0769358, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_m40_s196`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0708267, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0708094, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_m40_s198`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0731392, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0731423, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0731473, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ff_mm_m40_s200`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0774392, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0774314, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0774564, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ss_mm_27_s005`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0668192, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0667992, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0668271, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ss_mm_27_s021`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0669992, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0669792, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ss_mm_27_s036`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0674967, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0674867, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ss_mm_27_s054`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0677192, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0677192, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ss_mm_27_s057`
+    - attempt 0, schematic Q3 model: Warning: singular matrix: check node q.xdut.xq3.qnpn13g2#baseBI; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ss_mm_m40_s003`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0712467, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ss_mm_m40_s005`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0738967, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ss_mm_m40_s006`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0624992, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ss_mm_m40_s011`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0630192, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ss_mm_m40_s017`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0648992, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ss_mm_m40_s021`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0738767, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.073871, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0738798, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ss_mm_m40_s028`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0622792, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ss_mm_m40_s034`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0638392, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ss_mm_m40_s036`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0744792, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0744601, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0744882, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ss_mm_m40_s039`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0626992, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ss_mm_m40_s043`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0622592, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ss_mm_m40_s048`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0645392, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ss_mm_m40_s054`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0745555, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0745412, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0745525, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ss_mm_m40_s057`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0733392, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0733433, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0733475, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ss_mm_m40_s063`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0647192, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ss_mm_m40_s064`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0620992, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ss_mm_m40_s065`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0643792, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ss_mm_m40_s073`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0633992, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ss_mm_m40_s075`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0717392, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ss_mm_m40_s078`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0632392, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ss_mm_m40_s085`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0634792, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ss_mm_m40_s087`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0611792, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ss_mm_m40_s088`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0643592, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ss_mm_m40_s102`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0657192, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ss_mm_m40_s113`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0630992, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ss_mm_m40_s120`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0731367, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0731362, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.073144, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ss_mm_m40_s122`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0642992, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ss_mm_m40_s126`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0631992, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ss_mm_m40_s131`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0628192, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ss_mm_m40_s132`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0646792, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ss_mm_m40_s134`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0721992, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0722059, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ss_mm_m40_s138`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0718767, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0718732, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ss_mm_m40_s139`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0639992, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ss_mm_m40_s142`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0656192, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ss_mm_m40_s151`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0734067, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0733841, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0734043, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ss_mm_m40_s156`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0598992, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0723392, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ss_mm_m40_s166`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0649192, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ss_mm_m40_s167`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0620992, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ss_mm_m40_s170`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0639392, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ss_mm_m40_s171`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0656192, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ss_mm_m40_s178`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0650592, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ss_mm_m40_s185`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0630792, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ss_mm_m40_s186`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0731867, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0731654, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0731851, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ss_mm_m40_s190`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0728592, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ss_mm_m40_s191`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0731792, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0731776, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0731892, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ss_mm_m40_s196`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0645792, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_ss_mm_m40_s200`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0734792, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.073467, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0734919, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_tt_mm_125_s003`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0563192, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0562992, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_tt_mm_125_s005`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0581992, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0581792, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0582038, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_tt_mm_125_s007`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0570592, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_tt_mm_125_s021`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0585367, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0585192, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0585345, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_tt_mm_125_s036`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0588592, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0588567, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0588704, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_tt_mm_125_s054`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0593392, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0593392, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0593593, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_tt_mm_125_s057`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0576792, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0576592, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0576918, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_tt_mm_125_s134`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0573392, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0573392, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_tt_mm_125_s151`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0580392, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0580192, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.058046, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_tt_mm_125_s186`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0578567, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0578554, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0578624, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_tt_mm_125_s190`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0575592, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0575392, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.057578, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_tt_mm_125_s191`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0580392, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0580192, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_tt_mm_125_s200`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0580592, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0580592, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_tt_mm_27_s003`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0666992, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0666967, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0667078, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_tt_mm_27_s005`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0690792, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0690767, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0690838, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_tt_mm_27_s007`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0671667, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0671392, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_tt_mm_27_s008`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0665792, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0665792, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_tt_mm_27_s013`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0668592, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0668392, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_tt_mm_27_s021`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0691992, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0692096, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_tt_mm_27_s023`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0669392, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0669392, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0669592, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_tt_mm_27_s030`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0662192, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_tt_mm_27_s038`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0666767, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0666711, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0666838, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_tt_mm_27_s046`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0669392, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0669467, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_tt_mm_27_s054`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0699367, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0699267, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0699398, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_tt_mm_27_s057`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0684992, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0684992, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0685225, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_tt_mm_27_s058`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0662667, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0662392, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_tt_mm_27_s075`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0672167, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0672067, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0672158, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_tt_mm_27_s087`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0665992, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0665792, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_tt_mm_27_s093`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0662192, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_tt_mm_27_s104`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0672792, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0672767, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0672878, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_tt_mm_27_s107`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0671992, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0671992, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0672154, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_tt_mm_27_s109`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0664867, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_tt_mm_27_s110`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0670067, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0669792, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0670038, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_tt_mm_27_s114`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0665592, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0665592, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_tt_mm_27_s118`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0673167, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0672992, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0673198, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_tt_mm_27_s120`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0685748, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0685567, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0685678, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_tt_mm_27_s130`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0662192, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0662192, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_tt_mm_27_s134`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0676992, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0677077, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0677078, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_tt_mm_27_s135`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0669967, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0669792, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.067003, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_tt_mm_27_s138`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0672792, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0672792, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0672958, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_tt_mm_27_s145`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0663592, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_tt_mm_27_s146`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0676567, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0676583, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0676558, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_tt_mm_27_s151`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0687167, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0686992, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0687233, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_tt_mm_27_s156`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0677992, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0677992, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0678118, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_tt_mm_27_s157`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0663192, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0662967, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0663118, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_tt_mm_27_s175`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0663792, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0663592, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0663878, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_tt_mm_27_s179`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0655592, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0655559, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_tt_mm_27_s183`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0666867, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0666592, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_tt_mm_27_s186`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0685211, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0685148, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0685158, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_tt_mm_27_s187`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0678689, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0678392, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0678713, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_tt_mm_27_s190`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0681992, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0681792, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.068206, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_tt_mm_27_s191`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0685792, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0685704, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0685758, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_tt_mm_27_s195`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0670592, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0670667, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0670753, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_tt_mm_27_s197`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0663367, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0663267, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0663358, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_tt_mm_27_s200`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0687667, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0687592, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0687718, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_tt_mm_m40_s002`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0633792, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_tt_mm_m40_s005`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0761192, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0761228, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0761386, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_tt_mm_m40_s006`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0717392, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_tt_mm_m40_s007`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0738967, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0739021, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0739034, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_tt_mm_m40_s008`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0731067, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0731061, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_tt_mm_m40_s011`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0716392, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_tt_mm_m40_s013`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0733992, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0734168, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0734158, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_tt_mm_m40_s014`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0721592, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0721457, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.072167, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_tt_mm_m40_s018`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0716367, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0716121, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_tt_mm_m40_s019`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0714792, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0714703, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_tt_mm_m40_s020`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0713992, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_tt_mm_m40_s022`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0707192, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0706811, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_tt_mm_m40_s027`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0713792, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0713812, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_tt_mm_m40_s030`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0727392, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0727282, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0727553, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_tt_mm_m40_s031`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0718792, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0718677, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_tt_mm_m40_s032`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0731592, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0731556, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0731678, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_tt_mm_m40_s033`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0718467, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0718259, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0718537, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_tt_mm_m40_s036`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0766792, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_tt_mm_m40_s037`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0714392, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_tt_mm_m40_s038`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0734992, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_tt_mm_m40_s039`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0714067, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.071393, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0714177, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_tt_mm_m40_s041`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0716792, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_tt_mm_m40_s042`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0637392, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_tt_mm_m40_s043`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0719192, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0719299, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_tt_mm_m40_s045`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0722392, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0722293, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0722598, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_tt_mm_m40_s051`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0731842, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0731525, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0731833, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_tt_mm_m40_s054`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0767654, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0767348, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0767573, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_tt_mm_m40_s058`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0729192, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0729101, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_tt_mm_m40_s059`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0733955, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0733826, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_tt_mm_m40_s063`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0627392, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_tt_mm_m40_s064`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0717392, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0717415, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0717473, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_tt_mm_m40_s068`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0723392, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0723386, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0723478, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_tt_mm_m40_s072`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0722992, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0722905, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0723158, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_tt_mm_m40_s075`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0739592, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.073971, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0739758, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_tt_mm_m40_s077`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0618992, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_tt_mm_m40_s079`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0630792, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_tt_mm_m40_s082`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0719792, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0719805, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0719918, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_tt_mm_m40_s087`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0731767, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0731719, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0731798, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_tt_mm_m40_s088`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0618392, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_tt_mm_m40_s089`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0719967, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.071984, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_tt_mm_m40_s090`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0641792, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_tt_mm_m40_s093`
+    - attempt 0, schematic Q3 model: Warning: singular matrix: check node q.xdut.xq3.qnpn13g2#collCI; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0729157, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0729224, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_tt_mm_m40_s100`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0721167, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0721044, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_tt_mm_m40_s104`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0740192, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0740184, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0740393, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_tt_mm_m40_s109`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0732155, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0732136, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0732118, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_tt_mm_m40_s112`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0713792, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0713816, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0713998, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_tt_mm_m40_s113`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0709592, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_tt_mm_m40_s114`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0731792, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0731873, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0732018, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_tt_mm_m40_s115`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0727667, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0727743, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_tt_mm_m40_s118`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0739955, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0739785, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_tt_mm_m40_s124`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0629392, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_tt_mm_m40_s125`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0731592, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0731771, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_tt_mm_m40_s127`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0718167, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0718018, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0718198, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_tt_mm_m40_s128`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0708992, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_tt_mm_m40_s130`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0727667, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0727476, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0727713, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_tt_mm_m40_s131`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0605792, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_tt_mm_m40_s134`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0745367, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0745371, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0745471, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_tt_mm_m40_s138`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0742613, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0742405, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0742601, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_tt_mm_m40_s139`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0614192, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_tt_mm_m40_s140`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0619592, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_tt_mm_m40_s144`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0721592, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0721596, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_tt_mm_m40_s145`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0729467, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0729202, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0729438, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_tt_mm_m40_s146`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0744926, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0744898, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0744918, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_tt_mm_m40_s149`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0633992, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_tt_mm_m40_s151`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0756592, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.075652, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0756711, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_tt_mm_m40_s153`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0625592, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_tt_mm_m40_s157`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0730867, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0730845, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0730873, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_tt_mm_m40_s172`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0712392, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0712399, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_tt_mm_m40_s175`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0730755, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0730662, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0730718, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_tt_mm_m40_s179`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0722792, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0722708, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0722838, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_tt_mm_m40_s180`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0712992, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0712862, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_tt_mm_m40_s181`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0718767, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0718793, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0718793, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_tt_mm_m40_s183`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0731592, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0731678, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0731798, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_tt_mm_m40_s191`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0755148, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0755002, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0755133, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_tt_mm_m40_s194`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0714192, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0714171, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0714278, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `full_slow100ms_tt_mm_m40_s197`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0729792, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0729682, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0729918, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `mm_off_slow100ms_ff_mm_125_s001`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0569792, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0569754, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `mm_off_slow100ms_ff_mm_125_s002`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0569792, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0569754, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `mm_off_slow100ms_ff_mm_125_s003`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0569792, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0569754, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `mm_off_slow100ms_ff_mm_125_s004`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0569792, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0569754, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `mm_off_slow100ms_ff_mm_125_s005`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0569792, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0569754, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `mm_off_slow100ms_ff_mm_125_s006`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0569792, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0569754, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `mm_off_slow100ms_ff_mm_125_s007`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0569792, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0569754, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `mm_off_slow100ms_ff_mm_125_s008`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0569792, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0569754, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `mm_off_slow100ms_ff_mm_125_s009`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0569792, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0569754, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `mm_off_slow100ms_ff_mm_125_s010`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0569792, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0569754, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `mm_off_slow100ms_ff_mm_27_s001`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0660689, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0660392, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0660678, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `mm_off_slow100ms_ff_mm_27_s002`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0660689, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0660392, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0660678, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `mm_off_slow100ms_ff_mm_27_s003`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0660689, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0660392, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0660678, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `mm_off_slow100ms_ff_mm_27_s004`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0660689, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0660392, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0660678, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `mm_off_slow100ms_ff_mm_27_s005`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0660689, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0660392, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0660678, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `mm_off_slow100ms_ff_mm_27_s006`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0660689, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0660392, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0660678, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `mm_off_slow100ms_ff_mm_27_s007`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0660689, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0660392, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0660678, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `mm_off_slow100ms_ff_mm_27_s008`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0660689, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0660392, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0660678, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `mm_off_slow100ms_ff_mm_27_s009`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0660689, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0660392, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0660678, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `mm_off_slow100ms_ff_mm_27_s010`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0660689, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0660392, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0660678, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `mm_off_slow100ms_ff_mm_m40_s001`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0725592, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0725756, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0725793, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `mm_off_slow100ms_ff_mm_m40_s002`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0725592, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0725756, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0725793, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `mm_off_slow100ms_ff_mm_m40_s003`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0725592, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0725756, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0725793, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `mm_off_slow100ms_ff_mm_m40_s004`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0725592, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0725756, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0725793, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `mm_off_slow100ms_ff_mm_m40_s005`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0725592, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0725756, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0725793, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `mm_off_slow100ms_ff_mm_m40_s006`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0725592, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0725756, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0725793, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `mm_off_slow100ms_ff_mm_m40_s007`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0725592, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0725756, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0725793, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `mm_off_slow100ms_ff_mm_m40_s008`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0725592, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0725756, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0725793, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `mm_off_slow100ms_ff_mm_m40_s009`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0725592, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0725756, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0725793, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `mm_off_slow100ms_ff_mm_m40_s010`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0725592, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0725756, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0725793, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `plain_slow100ms_ff_125`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0569792, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0569592, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `plain_slow100ms_ff_27`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0660689, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0660567, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0660713, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+- `plain_slow100ms_ff_m40`
+    - attempt 0, schematic Q3 model: Timestep too small; time = 0.0725767, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 1, schematic Q3 model: Timestep too small; time = 0.0725709, timestep = 2.5e-17: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+    - attempt 2, schematic Q3 model: Timestep too small; time = 0.0725793, timestep = 5e-18: trouble with xdut.xq3:npn13g2_nx_vbic-instance q.xdut.xq3.qnpn13g2; the VBIC temperature limiter received NaN first
+
+## Coverage
+
+| group | units | with a schematic-model result |
+|---|---|---|
+| mm-ctl | 198 | 198 |
+| mm-ff | 1200 | 1128 |
+| mm-ss | 1200 | 1200 |
+| mm-tt | 1200 | 1185 |
+| **all** | 3798 | 3711 |
+Raw per-unit ngspice output is in `2026-12-28-mismatch-tt-ss-ff-a3/stdout.json.gz`, stderr in `2026-12-28-mismatch-tt-ss-ff-a3/stderr.json.gz`, the stderr of failed attempts in `2026-12-28-mismatch-tt-ss-ff-a3/stderr-failed.json.gz`, and the `klt sim` reports (deck hashes, job ids) in `reports.json.gz`. Decks are regenerated from `run.py`. Output of other classifiable attempts, when there are any, is in `stdout-other-attempts.json.gz`.

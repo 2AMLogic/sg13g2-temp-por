@@ -1,0 +1,39 @@
+
+Note: No compatibility mode selected!
+
+
+Circuit: * por_reset output pmos width probe
+
+Doing analysis at TEMP = -40.000000 and TNOM = 27.000000
+
+Using SPARSE 1.3 as Direct Linear Solver
+ Reference value :  0.00000e+00
+No. of Data Rows : 1
+i0_0 = 9.828801e-08
+i0_1 = 1.897889e-07
+i0_2 = 3.098310e-07
+i0_3 = 3.692842e-07
+i0_4 = 4.175685e-07
+i0_5 = 1.921464e-07
+i0_6 = 2.892269e-09
+i0_7 = 6.196619e-07
+i0_8 = 1.138734e-06
+i0_9 = 1.107853e-06
+i0_10 = 4.431410e-06
+Doing analysis at TEMP = -40.000000 and TNOM = 27.000000
+
+Using SPARSE 1.3 as Direct Linear Solver
+ Reference value :  0.00000e+00
+No. of Data Rows : 1
+i1_0 = 1.528495e-04
+i1_1 = 2.971615e-04
+i1_2 = 4.884044e-04
+i1_3 = 5.837787e-04
+i1_4 = 7.624764e-04
+i1_5 = 8.613595e-04
+i1_6 = 9.181618e-04
+i1_7 = 9.768087e-04
+i1_8 = 1.782969e-03
+i1_9 = 1.751336e-03
+i1_10 = 7.005344e-03
+Note: Simulation executed from .control section 

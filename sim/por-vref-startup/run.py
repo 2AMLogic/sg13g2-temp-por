@@ -26,7 +26,8 @@ record reads each unit from the first attempt that passed and reports any
 Q3 self-heating overrides separately. ``--dry-run`` writes to OUT/preview and
 uses no attempt. A retry that launched no job (NOT_LAUNCHED) is removed, so
 the same setting runs next time. ``resume`` writes an archived record's own
-reports back as run directories, so ``retry`` continues that campaign. With
+reports back as run directories if their deck hashes match this generator.
+Both ``resume`` and ``retry`` require the generator used for the earlier runs. With
 ``PREVIOUS`` (an earlier record ID), the record compares measurements at
 matching points.
 Characterization against proposed spec rows: no pass/fail limit is applied.
@@ -48,6 +49,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 sys.path.insert(0, str(ROOT / "sim"))
 from harness.corners import FAMILIES, resolve_corners  # noqa: E402
+from harness.por_vref import export_lines, split_startup  # noqa: E402
 
 if TYPE_CHECKING:
     from record import Campaign
@@ -63,10 +65,6 @@ ACTIVE_IC_A = 0.2e-6      # Q1 collector current that counts as "active"
 TOLERANCE = 0.02          # fraction of the nominal reference voltage
 VBE_FLOOR_V = 0.65        # npn13G2 model card validity floor
 DC_TOP, DC_BOTTOM, DC_STEP = 1.32, 0.60, 0.005
-
-#: Instances that make up the startup circuit (removed in the negative control).
-STARTUP = ("XQ3", "XMSP1", "XMSP2", "XMSPD1", "XMSPD2", "XMSPD3", "XMSPD4",
-           "XMSPD5", "XMSPD6", "XMSIP", "XMSIN", "XMSUSW")
 
 VARIANTS = ("full", "nostartup", "disabled")
 #: name -> (ramp time s, tran args, end time s)
@@ -88,21 +86,18 @@ FAMILY_LIBS = {"mos_lv": "cornerMOSlv.lib", "hbt": "cornerHBT.lib",
                "res": "cornerRES.lib", "cap": "cornerCAP.lib"}
 #: `klt sim` error codes that mean no job was launched.
 NOT_LAUNCHED = ("batch_no_capacity", "batch_concurrency_cap", "batch_capacity_invalid")
+#: One simulator thread per deck worker. In the request, not in a deck, so
+#: deck hashes do not depend on it (the brown-out bench pins the same line).
+NGSPICE_INIT = ["set num_threads=1"]
 Q1 = "@q.xdut.xq1.qnpn13g2[ic]"
 Q2 = "@q.xdut.xq2.qnpn13g2[ic]"
 
 
 def variant_netlist(variant: str, text: str, cold_q3: bool = False) -> str:
     """The DUT netlist of one variant, derived from the exported netlist."""
-    lines = [ln for ln in text.splitlines() if not ln.startswith(("**", "*."))]
-    if cold_q3:
-        lines = [f"{ln} selft=0" if ln.split()[:1] == ["XQ3"] else ln for ln in lines]
+    lines = export_lines(text, cold_q3)
     if variant == "nostartup":
-        names = [ln.split()[0] for ln in lines if ln.strip()]
-        missing = [n for n in STARTUP if n not in names]
-        if missing:
-            raise SystemExit(f"startup instance(s) not in netlist: {missing}")
-        lines = [ln for ln in lines if not (ln.strip() and ln.split()[0] in STARTUP)]
+        lines, _ = split_startup(lines)
     elif variant == "disabled":
         end = lines.index(".ends")
         lines.insert(end, "RDIS vg vdd 1")
@@ -120,7 +115,8 @@ def body(variant: str, kind: str, cold_q3: bool = False, netlist: str | None = N
     else:
         tramp = RAMPS[kind][0]
         source = f".param vddf=1.2\nVdd vdd 0 PWL(0 0 {tramp:g} {{vddf}})"
-    return (head + source + "\nXdut vdd 0 vref por_vref\n"
+    # `nbias` (issue #85) is the reference's bias output; this bench leaves it open.
+    return (head + source + "\nXdut vdd 0 vref nbias por_vref\n"
             + variant_netlist(variant, NETLIST.read_text() if netlist is None else netlist,
                               cold_q3))
 
@@ -237,16 +233,18 @@ def generated() -> dict[str, str]:
 
 
 def write_campaign(out: Path, capacity: str = "spot", attempt: int = 0,
-                   only: set[str] | None = None) -> Path:
+                   only: set[str] | None = None, netlist: str | None = None) -> Path:
     """Write the unit decks and the one deck-list request into ``out``.
 
     Every deck is rendered from one read of the exported netlist, so a request
     holds one revision of the design. ``capacity`` is the purchase model the
     fleet is asked for. The default writes no ``batch`` key, which the fleet
-    reads as Spot. ``only`` limits the request to those unit ids.
+    reads as Spot. ``only`` limits the request to those unit ids. The request
+    pins one simulator thread per deck worker (``options.ngspice_init``).
     """
     (out / "decks").mkdir(parents=True, exist_ok=True)
-    netlist = NETLIST.read_text()
+    if netlist is None:
+        netlist = NETLIST.read_text()
     entries = []
     for uid, variant, kind, corner, temp, vdd in units():
         if only is not None and uid not in only:
@@ -254,7 +252,8 @@ def write_campaign(out: Path, capacity: str = "spot", attempt: int = 0,
         (out / "decks" / f"{uid}.spice").write_text(
             deck(variant, kind, corner, temp, vdd, attempt, netlist))
         entries.append({"id": uid, "deck": f"decks/{uid}.spice", "timeout_s": 300})
-    spec = {"models": {"pdk": "ihp-sg13g2"}, "decks": entries}
+    spec = {"models": {"pdk": "ihp-sg13g2"}, "decks": entries,
+            "options": {"ngspice_init": NGSPICE_INIT}}
     if capacity != "spot":
         spec["batch"] = {"capacity": capacity}
     request = out / "request.json"
@@ -285,12 +284,12 @@ def klt_sim(request: Path, args: list[str]) -> int:
 
 
 def submit(out: Path, extra: list[str], capacity: str = "spot", attempt: int = 0,
-           only: set[str] | None = None) -> int:
+           only: set[str] | None = None, netlist: str | None = None) -> int:
     """Launch one attempt and wait for it. The job id is printed at launch.
     A dry run goes to ``out``/preview, outside the executed attempts."""
     if is_dry_run(extra):
         out = out / "preview"
-    request = write_campaign(out, capacity, attempt, only)
+    request = write_campaign(out, capacity, attempt, only, netlist)
     wait = os.environ.get("KLT_BATCH_CAPACITY_WAIT_S", "600")
     return klt_sim(request, ["--wait-for-capacity", wait, *extra])
 
@@ -363,6 +362,8 @@ def retry(out: Path, extra: list[str], capacity: str = "spot", compare: set[str]
     no schematic-model result, and the units of ``compare``, which have one."""
     from record import Campaign
     campaign = Campaign.of_run(out)
+    netlist = NETLIST.read_text()
+    campaign.verify_decks(netlist)
     pending = pending_ids(campaign)
     if not pending and not compare:
         print("All units passed. Nothing to compare. No retry needed.")
@@ -372,10 +373,10 @@ def retry(out: Path, extra: list[str], capacity: str = "spot", compare: set[str]
     if attempt >= len(SOLVERS):
         raise SystemExit(f"solver ladder exhausted after {len(SOLVERS)} attempts")
     if is_dry_run(extra):
-        return submit(out, extra, capacity, attempt, only)
+        return submit(out, extra, capacity, attempt, only, netlist)
     directory = out / f"retry{attempt}"
     directory.mkdir()  # Reserve the attempt before writing its request.
-    status = submit(directory, extra, capacity, attempt, only)
+    status = submit(directory, extra, capacity, attempt, only, netlist)
     if launched_nothing(directory):
         print((directory / "stdout.json").read_text(), file=sys.stderr)
         shutil.rmtree(directory)
@@ -402,9 +403,10 @@ def resume(record_id: str, out: Path) -> None:
     from record import Campaign
     if out.exists() and any(out.iterdir()):
         raise SystemExit(f"{out} is not empty; resume needs a fresh directory")
+    archived = Campaign.of_record(record_id)
+    archived.verify_decks(NETLIST.read_text())
     (out / "resumed-from").parent.mkdir(parents=True, exist_ok=True)
     (out / "resumed-from").write_text(record_id + "\n")
-    archived = Campaign.of_record(record_id)
     for attempt, raw in sorted(archived.report_bytes.items()):
         directory = out if attempt == 0 else out / f"retry{attempt}"
         (directory / "decks").mkdir(parents=True)

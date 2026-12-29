@@ -14,6 +14,7 @@ sys.path[:0] = [str(SIM), str(SIM / "por-vref-startup")]
 
 import record  # noqa: E402
 import run  # noqa: E402
+from harness import por_vref  # noqa: E402
 
 
 def unit_entry(uid, status, attempt=0, **fields):
@@ -78,6 +79,15 @@ class BenchTests(unittest.TestCase):
         self.assertEqual(len(decks[0]), 513)
         self.assertEqual(decks[0], [deck.replace(device.decode(), "") for deck in decks[1]])
         self.assertTrue(all(device.decode() in deck for deck in decks[1]))
+
+    def test_request_pins_one_simulator_thread_without_touching_a_deck(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for capacity in ("spot", "on-demand"):
+                request = run.write_campaign(Path(tmp) / capacity, capacity)
+                spec = json.loads(request.read_text())
+                self.assertEqual(spec["options"], {"ngspice_init": ["set num_threads=1"]})
+                self.assertNotIn("num_threads", "".join(
+                    (request.parent / d["deck"]).read_text() for d in spec["decks"]))
 
     def test_record_prints_the_hash_of_the_export_it_verified_the_decks_against(self):
         uid = "full_slow100ms_tt_m40_108"
@@ -159,7 +169,24 @@ class BenchTests(unittest.TestCase):
         text = run.NETLIST.read_text()
         full = run.variant_netlist("full", text).splitlines()
         cut = run.variant_netlist("nostartup", text).splitlines()
-        self.assertEqual({ln.split()[0] for ln in set(full) - set(cut)}, set(run.STARTUP))
+        self.assertEqual({ln.split()[0] for ln in set(full) - set(cut)}, set(por_vref.STARTUP))
+
+    def test_the_control_is_the_shared_split_of_the_export_and_refuses_a_lost_device_alike(self):
+        text = run.NETLIST.read_text()
+        for cold in (False, True):
+            rest, _ = por_vref.split_startup(por_vref.export_lines(text, cold))
+            self.assertEqual(run.variant_netlist("nostartup", text, cold), "\n".join(rest) + "\n")
+        lost = "\n".join(ln for ln in text.splitlines()
+                         if ln.split()[:1] not in (["XQ3"], ["XMSUSW"])) + "\n"
+
+        def refusal(render):
+            with self.assertRaises(SystemExit) as refused:
+                render()
+            return str(refused.exception)
+
+        self.assertEqual(refusal(lambda: run.variant_netlist("nostartup", lost)),
+                         refusal(lambda: por_vref.split_startup(por_vref.export_lines(lost))))
+        self.assertIn("['XQ3', 'XMSUSW']", refusal(lambda: run.variant_netlist("nostartup", lost)))
 
     def test_started_needs_current_and_tolerance(self):
         self.assertTrue(record.has_started({"ic1_end": 4e-7, "vref_end": 0.5}, 0.5))
@@ -226,8 +253,8 @@ class BenchTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp)
             (out / "report.json").write_text(json.dumps({"units": [
-                {"id": "full_slow100ms_tt_m40_108", "status": "pass"},
-                {"id": "full_slow100ms_ff_m40_120", "status": "error"}]}))
+                unit_entry("full_slow100ms_tt_m40_108", "pass"),
+                unit_entry("full_slow100ms_ff_m40_120", "error")]}))
             with mock.patch.object(run.subprocess, "run", return_value=mock.Mock(returncode=0)) as run_:
                 self.assertEqual(run.retry(out, []), 0)
             request = Path(run_.call_args.args[0][2])
@@ -246,7 +273,7 @@ class BenchTests(unittest.TestCase):
                 directory = out if attempt == 0 else out / f"retry{attempt}"
                 directory.mkdir(exist_ok=True)
                 (directory / "report.json").write_text(json.dumps({"units": [
-                    {"id": "full_slow100ms_ff_m40_120", "status": "error"}]}))
+                    unit_entry("full_slow100ms_ff_m40_120", "error", attempt)]}))
             with mock.patch.object(run, "klt_sim") as submit:
                 with self.assertRaisesRegex(SystemExit, "solver ladder exhausted"):
                     run.main(["retry", str(out)])
@@ -258,7 +285,7 @@ class BenchTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp)
             (out / "report.json").write_text(json.dumps({"units": [
-                {"id": uid, "status": "error"}]}))
+                unit_entry(uid, "error")]}))
             attempt = out / "retry1"
             with mock.patch.object(run.subprocess, "run", side_effect=KeyboardInterrupt):
                 with self.assertRaises(KeyboardInterrupt):
@@ -656,24 +683,58 @@ class BenchTests(unittest.TestCase):
         self.assertEqual(replayed.results, campaign.results)
 
     def test_resume_writes_an_archived_campaign_back_as_run_directories(self):
-        archived_id = "2026-12-26-pvt-spec-cshunt"
-        archived = record.Campaign.of_record(archived_id)
+        archived_id = "compatible"
+        uid = "full_slow100ms_tt_m40_108"
         with tempfile.TemporaryDirectory() as tmp:
-            out = Path(tmp) / "campaign"
-            self.assertEqual(run.main(["resume", archived_id, str(out)]), 0)
-            self.assertEqual(run.campaign_runs(out), [out, out / "retry1", out / "retry2"])
-            with self.assertRaisesRegex(SystemExit, "not empty"):
-                run.main(["resume", archived_id, str(out)])
+            original, out = Path(tmp) / "original", Path(tmp) / "campaign"
+            for attempt, status in enumerate(("error", "error", "pass")):
+                directory = original if attempt == 0 else original / f"retry{attempt}"
+                artifact = directory / "artifacts" / uid
+                artifact.mkdir(parents=True)
+                (directory / "report.json").write_text(json.dumps({"units": [
+                    unit_entry(uid, status, attempt)]}))
+                if status == "pass":
+                    (artifact / "stdout.bin").write_text("ic1_end = 4.33e-07\n")
+            with mock.patch.object(record, "HERE", Path(tmp)):
+                self.assertEqual(run.main(["record", str(original), archived_id]), 0)
+                archived = record.Campaign.of_record(archived_id)
+                self.assertEqual(run.main(["resume", archived_id, str(out)]), 0)
+                self.assertEqual(run.campaign_runs(out), [out, out / "retry1", out / "retry2"])
+                with self.assertRaisesRegex(SystemExit, "not empty"):
+                    run.main(["resume", archived_id, str(out)])
             resumed = record.Campaign.of_run(out)
             self.assertEqual(run.pending_ids(resumed), set(archived.unfinished) | archived.model_variants)
             self.assertEqual((out / "resumed-from").read_text(), archived_id + "\n")
         for name in ("results", "attempts", "measured", "unfinished", "failures", "streams", "errors"):
             self.assertEqual(getattr(resumed, name), getattr(archived, name), name)
-        md = record.markdown(resumed, "continued", (archived_id, archived))
-        self.assertIn(f"- Continued from record `{archived_id}`: its reports are this campaign's "
+        earlier = fake_campaign({key: {} for key in run.plan()})
+        resumed_from = fake_campaign({key: {} for key in run.plan()})
+        resumed_from.resumed_from = "old"
+        md = record.markdown(resumed_from, "continued", ("old", earlier))
+        self.assertIn("- Continued from record `old`: its reports are this campaign's "
                       "earlier attempts (`run.py resume`)", md)
         self.assertIn("Both records share one set of runs at the units they both measured, "
                       "so the tables below show no difference there.", md)
+
+    def test_resume_and_retry_refuse_pre_port_campaign_before_writing_or_submitting(self):
+        archived_id = "2026-12-26-pvt-spec-cshunt"
+        archived = record.Campaign.of_record(archived_id)
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(run, "klt_sim") as submit:
+            out = Path(tmp) / "campaign"
+            with self.assertRaisesRegex(SystemExit, "incompatible campaign: deck hash"):
+                run.main(["resume", archived_id, str(out)])
+            self.assertFalse(out.exists())
+            # The same reports may already be on disk from an earlier resume.
+            for attempt, raw in archived.report_bytes.items():
+                directory = out if attempt == 0 else out / f"retry{attempt}"
+                directory.mkdir(parents=True)
+                (directory / "report.json").write_bytes(raw)
+            for extra in ([], ["--dry-run"]):
+                with self.assertRaisesRegex(SystemExit, "at attempt 0 does not match this generator"):
+                    run.main(["retry", str(out), *extra])
+            self.assertFalse((out / "preview").exists())
+            self.assertFalse((out / "retry3").exists())
+            submit.assert_not_called()
 
     def test_record_lists_the_points_an_earlier_record_left_open(self):
         closed, variant_only = "full_slow100ms_ff_27_120", "full_slow100ms_ff_m40_108"
