@@ -6,6 +6,7 @@ import contextlib
 import importlib.util
 import io
 import json
+import math
 import sys
 import tempfile
 import unittest
@@ -31,6 +32,7 @@ def _load(name: str, filename: str):
 
 run = _load("clock_gen_run", "run.py")
 record = _load("clock_gen_record", "record.py")
+stuck = _load("clock_gen_stuck", "stuck.py")
 
 F_OSC = 397.9e3
 PERIOD = 1 / F_OSC
@@ -1331,6 +1333,24 @@ class RecordTests(unittest.TestCase):
         self.assertIn("| `fast10us_max` | 1.109 | over by 109 nA (miss) |", text)
         self.assertIn("| not assessed |", text)
 
+    def test_record_names_the_waveforms_present_and_what_stands_for_the_rest(self):
+        good, _, _, _ = self._results()
+        brown = {**good, "uid": "brownout_max", "wave": "brownout", "variant": "full", "step": "max",
+                 "completed": True, "pass": True, "timing": {"predip": good["timing"]["steady"],
+                                                             "recovered": good["timing"]["steady"]},
+                 "dip": None, "recovery": None}
+        text = record.markdown({"fast10us_max": good, "brownout_max": brown}, "two-waves")
+        self.assertIn("# Clock generator at tt on 2 supply waveforms (`fast10us`, `brownout`), two-waves", text)
+        self.assertIn("- **`slow100ms` was not run in this campaign.** Its recorded result stands: "
+                      "`2026-12-28-tt-three-waveforms` aborted at 42.49 ms", text)
+        self.assertIn("It is a failure, not a measurement.", text)
+        full = {**good, "uid": "slow100ms_max", "wave": "slow100ms", "step": "max", "pass": False,
+                "completed": False, "problems": ["did not reach the stop time"], "timing": {},
+                "startup": None, "first_valid": None, "dip": None}
+        text = record.markdown({"fast10us_max": good, "brownout_max": brown, "slow100ms_max": full}, "three")
+        self.assertIn("# Clock generator at tt on 3 supply waveforms (`fast10us`, `slow100ms`, `brownout`), three", text)
+        self.assertNotIn("was not run in this campaign", text)
+
     def test_render_failure_does_not_reserve_the_record_id(self):
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp)
@@ -1351,6 +1371,152 @@ class RecordTests(unittest.TestCase):
                 self.assertIn("did not pass", (out / "records" / "test-id.md").read_text())
                 with self.assertRaisesRegex(SystemExit, "already exists"):
                     record.write_record(out, "test-id")
+
+
+class StuckStateTests(unittest.TestCase):
+    def test_stage_decks_drive_the_next_gate_from_the_netlists_own_lines(self):
+        asym = stuck.stage_deck("asym", 1.2)
+        for line in ("XR1P out in vdd vdd sg13_lv_pmos w=0.30u l=12u ng=1 m=1",
+                     "XR1N out in vss vss sg13_lv_nmos w=0.18u l=12u ng=1 m=1",
+                     "XR2P dum out vdd vdd sg13_lv_pmos w=0.30u l=12u ng=1 m=1",
+                     "XR2N dum out vss vss sg13_lv_nmos w=0.15u l=12u ng=1 m=1",
+                     "Vdd vdd 0 1.2", "Vss vss 0 0", "dc Vin 0 1.2 2e-05", f".options {run.SOLVER}"):
+            self.assertIn(line, asym)
+        sym = stuck.stage_deck("sym", 0.3)
+        for line in ("XR5P out in vdd vdd sg13_lv_pmos w=0.30u l=12u ng=1 m=1",
+                     "XR5N out in vss vss sg13_lv_nmos w=0.15u l=12u ng=1 m=1",
+                     "XR1N dum out vss vss sg13_lv_nmos w=0.18u l=12u ng=1 m=1",
+                     "XB0P dum out vdd vdd sg13_lv_pmos w=0.3u l=2u ng=1 m=1",
+                     "Vdd vdd 0 0.3"):
+            self.assertIn(line, sym)
+        for deck in (asym, sym):
+            self.assertNotIn("cap_cmim", deck)
+            for card in (".ic ", "nodeset", "tran "):
+                self.assertNotIn(card, deck)
+
+    def test_loop_deck_closes_the_ring_at_dc_through_the_source_only(self):
+        for variant, nmos in (("full", "w=0.18u"), ("nostartup", "w=0.15u")):
+            deck = stuck.loop_deck(variant, 1.2)
+            for line in ("Vbrk brkout brkin DC 0 AC 1", "XR1P ro2 brkin vdd vdd sg13_lv_pmos w=0.30u l=12u",
+                         f"XR1N ro2 brkin vss vss sg13_lv_nmos {nmos} l=12u ng=1 m=1",
+                         "XR5P brkout ro5 vdd vdd", "XR5N brkout ro5 vss vss", "XRC5 brkout vss cap_cmim",
+                         "XB0P ob0 brkout vdd vdd", "XB0N ob0 brkout vss vss", "Vss vss 0 0",
+                         f"XDXR1N dum brkout vss vss sg13_lv_nmos {nmos} l=12u ng=1 m=1",
+                         "XDXR1P dum brkout vdd vdd sg13_lv_pmos w=0.30u l=12u ng=1 m=1",
+                         "ac dec 200 1 1e+09", "let H = v(brkout) / v(brkin)", "wrdata loop.txt re(H) im(H)"):
+                self.assertIn(line, deck, variant)
+            self.assertNotIn(" ro1 ", deck)
+            self.assertEqual(deck.count(" brkin "), 3)
+            self.assertEqual(deck.count(" brkout "), 8)
+            for divider in ("XTM", "XNR", "XP1", "chop"):
+                self.assertNotIn(divider, deck)
+            self.assertNotIn(".tran", deck)
+
+    def test_curve_numbers_locate_the_band(self):
+        vin = [k * 2e-5 for k in range(60001)]
+        vout = [1.2 / (1 + math.exp((v - 0.5) / 0.01)) for v in vin]
+        n = stuck.curve_numbers(vin, vout)
+        x = 2 * math.acosh(math.sqrt(30))
+        self.assertAlmostEqual(n["gain_max"], 30, delta=0.2)
+        self.assertAlmostEqual(n["v_m"], 0.50325, delta=2e-4)
+        self.assertAlmostEqual(n["v_il"], 0.5 - 0.01 * x, delta=2e-4)
+        self.assertAlmostEqual(n["v_ih"], 0.5 + 0.01 * x, delta=2e-4)
+        self.assertAlmostEqual(n["v_oh"], 1.2 / (1 + math.exp(-x)), delta=2e-4)
+        self.assertAlmostEqual(n["v_ol"], 1.2 / (1 + math.exp(x)), delta=2e-4)
+        flat = stuck.curve_numbers(vin, [0.6 - 0.5 * (v - 0.6) for v in vin])
+        self.assertAlmostEqual(flat["gain_max"], 0.5)
+        self.assertIsNone(flat["v_il"])
+        self.assertIsNone(flat["v_ih"])
+        self.assertAlmostEqual(flat["v_m"], 0.6, delta=1e-4)
+
+    def test_noise_margins_pair_each_driver_with_its_receiver(self):
+        curves = {"asym": {"v_oh": 1.12, "v_ol": 0.09, "v_il": 0.38, "v_ih": 0.53},
+                  "sym": {"v_oh": 1.11, "v_ol": 0.09, "v_il": 0.39, "v_ih": 0.55}}
+        m = stuck.noise_margins(curves)
+        self.assertEqual(set(m), {"sym->asym", "asym->sym", "sym->sym"})
+        self.assertAlmostEqual(m["sym->asym"]["high_v"], 1.11 - 0.53)
+        self.assertAlmostEqual(m["sym->asym"]["low_v"], 0.38 - 0.09)
+        self.assertAlmostEqual(m["asym->sym"]["high_v"], 1.12 - 0.55)
+        self.assertAlmostEqual(m["sym->sym"]["low_v"], 0.39 - 0.09)
+        self.assertIsNone(stuck.noise_margins({"asym": curves["asym"]})["sym->asym"]["high_v"])
+        self.assertIsNone(stuck.noise_margins({"asym": {"v_oh": 1.1}, "sym": curves["sym"]})["sym->asym"]["high_v"])
+
+    def test_nyquist_counts_the_unstable_poles_of_a_ring_of_identical_stages(self):
+        a = 1e3
+        f = [10 ** (k / 200) for k in range(9 * 200 + 1)]
+
+        def loop(g):
+            return [-g ** 5 / (1 + 1j * 2 * math.pi * x / a) ** 5 for x in f]
+
+        crossing = a * math.tan(math.pi / 5) / (2 * math.pi)
+        unstable = stuck.nyquist(f, loop(2.0))
+        self.assertEqual(unstable["encirclements"], 2)
+        self.assertTrue(unstable["resolved"])
+        self.assertAlmostEqual(unstable["abs_h_dc"], 32, delta=0.02)
+        self.assertAlmostEqual(unstable["first_positive_crossing"]["f_hz"], crossing, delta=0.01 * crossing)
+        self.assertAlmostEqual(unstable["first_positive_crossing"]["abs_h"], 32 * math.cos(math.pi / 5) ** 5, delta=0.05)
+        stable = stuck.nyquist(f, loop(1.1))
+        self.assertEqual(stable["encirclements"], 0)
+        self.assertTrue(stable["resolved"])
+        self.assertIsNone(stable["first_positive_crossing"])
+        self.assertAlmostEqual(stable["abs_h_dc"], 1.1 ** 5, delta=0.001)
+
+    def test_op_voltages_and_wrdata(self):
+        self.assertEqual(stuck.op_voltages("v(brkin) = 4.66e-01\nv(ro2) =  4.79e-01\nn = 3\n"),
+                         {"brkin": 0.466, "ro2": 0.479})
+        self.assertEqual(stuck.parse_wrdata("1.0 2.0 3.0\n1e3 4.0 5.0\n\n"), [[1.0, 2.0, 3.0], [1e3, 4.0, 5.0]])
+
+    def test_control_grade_counts_what_the_waveform_shows_before_its_last_sample(self):
+        stop = 200e-6
+        t, y = synth(0.0, stop, dt=20e-9, bad_first=2, supply=run.CONTROL.supply)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "nostartup_fast10us_max.raw"
+            RawTests._write_raw(path, t, y)
+            g = stuck.control_grade({"points": len(t), "tlast": stop, "completed": False,
+                                     "solver_message": "Timestep too small"}, path)
+            self.assertTrue(g["first_valid"]["pass"])
+            self.assertAlmostEqual(g["first_valid"]["startup_s"], FIRST_RISE + 3 * CHOP)
+            self.assertTrue(g["counted"]["pass"], g["counted"]["problems"])
+            self.assertEqual(g["counted"]["phase_sequence"][:4], [0, 1, 2, 0])
+            self.assertAlmostEqual(g["counted"]["f_osc_hz"], F_OSC, delta=1e3)
+            short = dict(y)
+            for name in short:
+                short[name] = short[name][:len(t) // 2]
+            RawTests._write_raw(path, t, short)
+            self.assertTrue(stuck.control_grade({"tlast": stop}, path)["problems"][0].startswith("unreadable waveform"))
+        self.assertIsNone(stuck.control_grade({"tlast": stop}, Path("no-such.raw"))["first_valid"])
+
+    def test_record_renders_tables_and_the_control(self):
+        data = {"ngspice_version": "47", "pdk_version": "0.3.0", "solver": run.SOLVER, "sweep_step_v": 2e-5,
+                "curves": {"asym@1.2": {"variant": "asym", "vdd": 1.2, "exit": 0, "v_oh": 1.1992, "v_il": 0.3765,
+                                        "v_m": 0.4662, "v_ih": 0.5294, "v_ol": 0.0002, "gain_max": 133.6,
+                                        "gain_at_vm": 130.0},
+                           "sym@1.2": {"variant": "sym", "vdd": 1.2, "exit": 1, "solver_message": "fatal"}},
+                "loops": {"full@1.2": {"variant": "full", "vdd": 1.2, "exit": 0,
+                                       "op_v": {"brkin": 0.466, "ro2": 0.479, "ro3": 0.479, "ro4": 0.479, "ro5": 0.479},
+                                       "nyquist": {"encirclements": 2, "winding": 2.0, "resolved": True, "abs_h_dc": 3.6e10,
+                                                   "first_positive_crossing": {"f_hz": 6125.5, "abs_h": 1.06e10}}},
+                          "nostartup@0.3": {"variant": "nostartup", "vdd": 0.3, "exit": 1, "solver_message": "aborted"}},
+                "control": {"result": {"solver_message": "Timestep too small", "tlast": 1.859611e-4, "points": 27869.0},
+                            "grade": {"first_valid": {"pass": True, "startup_s": 12.071e-6, "vdd_at_valid_v": 1.2},
+                                      "counted": {"pass": True, "n_problems": 0, "periods": 33, "f_osc_hz": 377e3,
+                                                  "f_chop_hz": 188.5e3, "phase_sequence": [0, 1, 2, 0, 1, 2, 0, 1, 2, 0]}}},
+                "archived_control": {"points": 27869.0, "tlast": 0.0001859611}}
+        text = stuck.markdown(data, "rest-test")
+        self.assertIn("> **The ring has no stable rest point: from 1.2 V up, its rest point carries an unstable pole pair", text)
+        self.assertEqual(stuck.unstable_from(data["loops"]), ("from 1.2 V up", 1.2))
+        self.assertEqual(stuck.unstable_from({}), ("at no supply measured", None))
+        self.assertIn("| `asym` | 1.2 | 1.1992 | 0.3765 | 0.4662 | 0.5294 | 0.0002 | 133.6 | 130.0 |", text)
+        self.assertIn("| 1.2 | `sym->asym` | - | - |", text)
+        self.assertIn("| `full` | 1.2 | 0.4660 | 0.4790 | 0.4790 | 0.4790 | 0.4790 | 36 G | 6.13 kHz | 10.6 G | 2 |", text)
+        self.assertIn("| `nostartup` | 0.3 | did not run: aborted | | | | | | | | |", text)
+        self.assertIn("the archived fleet run of 2026-12-28 stopped at the same place: 27869 points, "
+                      "t_last 0.0001859611 s", text)
+        self.assertIn("t_last = 0.0001859611 s, 27869 points", text)
+        self.assertIn("- First counting chop rise from 0 s: 12.071 us (VDD 1.20 V).", text)
+        self.assertIn("- From there to t_last: counts (0 problems over 33 chop periods); f_osc 377 kHz, "
+                      "f_chop 188 kHz; phase order [0, 1, 2, 0, 1, 2, 0, 1, 2]...", text)
+        self.assertIn("**Mismatch was not sampled**", text)
 
 
 if __name__ == "__main__":
