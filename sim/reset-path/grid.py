@@ -17,7 +17,6 @@ from __future__ import annotations
 
 import argparse
 import hashlib
-import re
 import sys
 from pathlib import Path
 
@@ -120,10 +119,10 @@ def main(argv: list[str]) -> int:
           f"{len(units)} of 99 `full` units have a verified result."
           + (f" Missing: {', '.join(f'`{m}`' for m in missing)}." if missing else ""))
     print()
-    return report(a, units, missing, names, latest, source)
+    return report(units, missing, source)
 
 
-def report(a, units, missing, names, latest, source) -> int:
+def report(units, missing, source) -> int:
     print("## Counts against the proposed targets\n")
     print("| Proposed target | Within | Outside | Unscored | No verified run |")
     print("|---|---:|---:|---:|---:|")

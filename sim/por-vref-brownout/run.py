@@ -402,7 +402,7 @@ DC_SWEEP = f"dc Vdd {DC_TOP} {DC_BOTTOM} -{DC_STEP}"
 DC_REFERENCE = f"meas dc vref_120 FIND v(vref) AT={VC}"
 
 
-def dc_control(u: Unit) -> list[str]:
+def dc_control() -> list[str]:
     nom = round((DC_TOP - VC) / DC_STEP)
     return [DC_SWEEP, DC_REFERENCE,
             f"meas dc ic1_120 FIND {Q1} AT={VC}",
@@ -435,7 +435,7 @@ def control_commands(u: Unit, attempt: int = 0, *, legacy: bool = False) -> list
     if u.kind == "wave":
         return wave_control(u, attempt, legacy=legacy)
     if u.kind == "dc":
-        return dc_control(u)
+        return dc_control()
     return mm_control(u, attempt)
 
 

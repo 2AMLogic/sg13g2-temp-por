@@ -978,7 +978,7 @@ def sweep_markdown(out_dir: Path, values: dict, record_id: str) -> str:
     attempts = {(u.chop_s, u.temp): v.get("attempt") for u, v in values.items()}
     notes = []
 
-    def shifts(pt, e, ct, t):
+    def shifts(e, ct, t):
         """The E and CTAT shift cells. A frequency whose unit ran on another
         solver setting than the nominal-clock one is compared with the matched
         control, or not at all."""
@@ -1026,7 +1026,7 @@ def sweep_markdown(out_dir: Path, values: dict, record_id: str) -> str:
         pt = [column(c, t, "ptat") for c in chops]
         ct = [column(c, t, "ctat") for c in chops]
         e = [error_k(x, trim, t) for x in pt]
-        e_shift, ct_shift = shifts(pt, e, ct, t)
+        e_shift, ct_shift = shifts(e, ct, t)
         out.append(f"| {t} | {cells(pt, t, 'ptat', 4)} | {cells(e, t, 'ptat', 2)} "
                    f"| {e_shift} | {cells(ct, t, 'ctat', 4)} | {ct_shift} "
                    f"| {'/'.join(model(by.get((c, t), {})) for c in chops)} |")

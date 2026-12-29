@@ -848,10 +848,10 @@ class A2CorrectionTests(unittest.TestCase):
 class LabelTests(unittest.TestCase):
     def test_active_states_below_the_model_vbe_range_are_labelled(self):
         v = {"ic1_end": 7e-7, "vref_end": 0.519, "v_na_end": 0.5117, "v_ne_end": 0.4375}
-        row = record.wave_row(run.WAVES["W-1ms"], v, 0.519, "full")
+        row = record.wave_row(run.WAVES["W-1ms"], v, 0.519)
         self.assertIn("correct (model extrapolation: VBE Q1/Q2 0.5117/0.4375 V)", row)
         inside = {**v, "v_na_end": 0.7398, "v_ne_end": 0.6976}
-        self.assertNotIn("extrapolation", record.wave_row(run.WAVES["W-1ms"], inside, 0.519, "full"))
+        self.assertNotIn("extrapolation", record.wave_row(run.WAVES["W-1ms"], inside, 0.519))
         self.assertEqual(record.extrapolation({**v, "ic1_end": 1e-12}), "")
 
     def test_start_up_evidence_is_inherited_only_for_the_same_netlist(self):

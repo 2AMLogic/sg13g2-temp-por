@@ -549,7 +549,7 @@ def dc_lines(dc: dict) -> list[str]:
     return out
 
 
-def wave_row(w, v: dict, dc_ref: float | None, variant: str) -> str:
+def wave_row(w, v: dict, dc_ref: float | None) -> str:
     """One table row: end state, settling, over- and undershoot, with the
     pre-dip state for the control."""
     if not v:
@@ -594,7 +594,7 @@ def wave_tables(campaign: Campaign, dc: dict, variant: str) -> list[str]:
                     "|---|---|---|---|---|---|---|---|---|"]
             dc_ref = dc_reference(dc, corner, temp)
             for wid, v in rows:
-                out.append(f"| `{wid}` | " + wave_row(run.WAVES[wid], v, dc_ref, variant))
+                out.append(f"| `{wid}` | " + wave_row(run.WAVES[wid], v, dc_ref))
             missing = [wid for wid, v in rows if v is None]
             if missing:
                 out += ["", f"No result for {len(missing)}: " + ", ".join(f"`{m}`" for m in missing)]
