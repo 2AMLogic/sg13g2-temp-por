@@ -7,6 +7,9 @@ The variants probe how changes to the circuit affect the 1.08 V error:
   bias copy and startup, the cascodes and the core amplifier's PMOS side.
   It changes cascode headroom and the amplifier operating point together.
   The historical unit ID identifies this combined experiment.
+- ``hr``: an ideal source between the drain of XMC3 (the cascode above
+  ``pt``) and ``pt`` puts that drain 0.24 V below ``pt``. It adds headroom to
+  that one cascode and changes nothing else.
 - ``gain``: an ideal source in series between the amplifier output and ``vg``
   adds 10 V/V to its transfer. The compensation capacitor and startup stay on
   ``vg`` and load the amplifier through the source, so at zero boost the
@@ -30,9 +33,10 @@ SHA256 = "0f9621e996aa9d3c383f77f1b9fae0cc4c117ac9607192eec49f00206f76d59c"
 DIAG_POINTS = ((125, 1.08), (125, 1.2))
 #: first-cut variant -> (corners it runs at, points)
 FIRST_CUT_CORNERS = ("ss", "ff")
-VARIANTS = ("fc", "fc_cascode", "fc_gain", "fc_buffer", "fc_switch")
+VARIANTS = ("fc", "fc_cascode", "fc_hr", "fc_gain", "fc_buffer", "fc_switch")
 
 LIFT_V = 1.32 - 1.08          # extra supply for the cascode variant
+HEADROOM_V = 0.24             # added across the pt cascode alone
 GAIN_BOOST = 10               # ideal gain added in series with the amplifier
 
 
@@ -65,6 +69,12 @@ def netlist(variant: str, text: str | None = None,
         for name in lifted:
             _edit(lines, name, "vdd", "vddm")
         add(f"Vlift vddm vdd {LIFT_V:g}")
+        return lines
+    if variant == "fc_hr":
+        # XMC3's drain sits HEADROOM_V below pt; its current still enters pt.
+        # Rail, cascode gate, bias, startup and amplifier are untouched.
+        _edit(lines, "XMC3", "pt", "pt_hr")
+        add(f"Vhr pt pt_hr {HEADROOM_V:g}")
         return lines
     if variant == "fc_gain":
         for name in ("XMNAO1", "XMPAO1", "XMNAO2", "XMPAO2"):

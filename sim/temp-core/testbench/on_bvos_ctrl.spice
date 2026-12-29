@@ -110,10 +110,10 @@ XMPAO1 Ad1 chop vg vdd sg13_lv_pmos w=4u l=0.3u ng=1 m=1
 XMNAO2 Ad2 chop vg vss sg13_lv_nmos w=2u l=0.3u ng=1 m=1
 XMPAO2 Ad2 chopb vg vdd sg13_lv_pmos w=4u l=0.3u ng=1 m=1
 XCC vdd vg cap_cmim w=58e-6 l=58e-6 m=1
-XBMP1 Bd1 Blg vdd vdd sg13_lv_pmos w=5u l=2u ng=1 m=1
-XBMP2 Bd2 Blg vdd vdd sg13_lv_pmos w=5u l=2u ng=1 m=1
-XBMN1 Bd1 Bg1_os Btail vss sg13_lv_nmos w=16u l=1u ng=1 m=1
-XBMN2 Bd2 Bg2 Btail vss sg13_lv_nmos w=16u l=1u ng=1 m=1
+XBMP1 Bd1 Blg vdd vdd sg13_lv_pmos w=2.5u l=2u ng=1 m=1
+XBMP2 Bd2 Blg vdd vdd sg13_lv_pmos w=2.5u l=2u ng=1 m=1
+XBMN1 Bd1 Bg1_os Btail vss sg13_lv_nmos w=4u l=1u ng=1 m=1
+XBMN2 Bd2 Bg2 Btail vss sg13_lv_nmos w=4u l=1u ng=1 m=1
 XBMT Btail nbias vss vss sg13_lv_nmos w=1u l=2u ng=1 m=1
 XMNBI1 pt chopb Bg1 vss sg13_lv_nmos w=2u l=0.3u ng=1 m=1
 XMPBI1 pt chop Bg1 vdd sg13_lv_pmos w=4u l=0.3u ng=1 m=1
@@ -131,7 +131,7 @@ XMNBO1 Bd1 chopb bo vss sg13_lv_nmos w=2u l=0.3u ng=1 m=1
 XMPBO1 Bd1 chop bo vdd sg13_lv_pmos w=4u l=0.3u ng=1 m=1
 XMNBO2 Bd2 chop bo vss sg13_lv_nmos w=2u l=0.3u ng=1 m=1
 XMPBO2 Bd2 chopb bo vdd sg13_lv_pmos w=4u l=0.3u ng=1 m=1
-XBMPO ptat bo vdd vdd sg13_lv_pmos w=10u l=2u ng=1 m=1
+XBMPO ptat bo vdd vdd sg13_lv_pmos w=20u l=2u ng=1 m=1
 XBMNO ptat nbias vss vss sg13_lv_nmos w=2u l=2u ng=1 m=1
 XBRZ bo bz vss rppd w=0.5e-6 l=100u m=1 b=0
 XBCM bz ptat cap_cmim w=58e-6 l=58e-6 m=1

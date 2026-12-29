@@ -689,7 +689,7 @@ C {devices/lab_pin.sym} 1000 730 0 0 {name=l236 lab=vg}
 T {PTAT buffer: chopped first stage, PMOS output stage, Miller RZ-CM} 0 1300 0 0 0.4 0.4 {}
 C {sg13g2_pr/sg13_lv_pmos.sym} 0 1380 0 0 {name=BMP1
 model=sg13_lv_pmos
-w=5u
+w=2.5u
 l=2u
 ng=1
 m=1
@@ -700,7 +700,7 @@ C {devices/lab_pin.sym} 20 1350 0 0 {name=l239 lab=vdd}
 C {devices/lab_pin.sym} 20 1380 0 0 {name=l240 lab=vdd}
 C {sg13g2_pr/sg13_lv_pmos.sym} 160 1380 0 0 {name=BMP2
 model=sg13_lv_pmos
-w=5u
+w=2.5u
 l=2u
 ng=1
 m=1
@@ -711,7 +711,7 @@ C {devices/lab_pin.sym} 180 1350 0 0 {name=l243 lab=vdd}
 C {devices/lab_pin.sym} 180 1380 0 0 {name=l244 lab=vdd}
 C {sg13g2_pr/sg13_lv_nmos.sym} 320 1380 0 0 {name=BMN1
 model=sg13_lv_nmos
-w=16u
+w=4u
 l=1u
 ng=1
 m=1
@@ -722,7 +722,7 @@ C {devices/lab_pin.sym} 340 1410 0 0 {name=l247 lab=Btail}
 C {devices/lab_pin.sym} 340 1380 0 0 {name=l248 lab=vss}
 C {sg13g2_pr/sg13_lv_nmos.sym} 480 1380 0 0 {name=BMN2
 model=sg13_lv_nmos
-w=16u
+w=4u
 l=1u
 ng=1
 m=1
@@ -920,7 +920,7 @@ C {devices/lab_pin.sym} 1140 1770 0 0 {name=l319 lab=bo}
 C {devices/lab_pin.sym} 1140 1800 0 0 {name=l320 lab=vdd}
 C {sg13g2_pr/sg13_lv_pmos.sym} 900 1380 0 0 {name=BMPO
 model=sg13_lv_pmos
-w=10u
+w=20u
 l=2u
 ng=1
 m=1
