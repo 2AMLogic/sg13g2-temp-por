@@ -582,7 +582,8 @@ def count(t, y, window: tuple[float, float], max_step_s: float) -> dict:
 def startup(t, y, t_from: float, t_until: float) -> dict:
     """Startup time: from `t_from` to the first chop rising crossing after which
     every full chop period up to `t_until` counts, in phase order and with no
-    stray phase edge or idle clock interval."""
+    stray phase edge or idle clock interval. That run of periods must hold at
+    least one full phase cycle, else there is no startup."""
     clocks = clock_transitions(t, y)
     grades = period_grades(t, y, clocks, t_from, t_until)
     verdict = {"from_s": t_from, "until_s": t_until, "periods": len(grades),
@@ -601,10 +602,12 @@ def startup(t, y, t_from: float, t_until: float) -> dict:
         _, stray = phase_edges(t, y, clocks["chop"][1])
         if any(grades[-1]["end"] <= edge < t_until for _, edge in stray):
             first_good = len(grades)
-    if len(grades) == first_good:
+    # a wrong step ends the run one period in, so a short run shows no phase order
+    if len(grades) - first_good < len(PHASE_ORDER):
         verdict["problems"] = [idle_problem(name, start, end) for name, start, end in idle if end == t_until]
         if not verdict["problems"]:
-            verdict["problems"] = [f"no full chop period counts between {t_from:.6g} and {t_until:.6g} s"]
+            verdict["problems"] = [f"no run of {len(PHASE_ORDER)} counting chop periods in phase order "
+                                   f"reaches {t_until:.6g} s from {t_from:.6g} s"]
         return verdict
     t_valid = grades[first_good]["rise"]
     k = bisect_left(t, t_valid)
