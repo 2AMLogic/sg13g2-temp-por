@@ -408,6 +408,43 @@ class BenchTests(unittest.TestCase):
         text = step_probe.deck("tt_27_120", run.NETLIST.read_text())
         self.assertIn(f"TO={run._f(windows['dip'][1])}", text)
 
+    def test_rf_c2_sizing_matches_the_probe_and_export_campaign(self):
+        grid, step_probe = self._probe()
+        records = SIM / "reset-path" / "records"
+        probe_id = "2026-12-29-step-filter-window"
+        with gzip.open(records / probe_id / "stdout.json.gz", "rt") as archive:
+            streams = json.load(archive)
+        sizing = (SIM.parent / "design" / "por_reset-sizing.md").read_text()
+        section = sizing.split(f"{probe_id}.md", 1)[1].split("\n## ", 1)[0]
+        section = " ".join(section.split())
+
+        minima = [step_probe.value(stream, "m_fault_pin_min") for stream in streams.values()]
+        self.assertNotIn(None, minima)
+        highest_minimum = max(minima)
+        self.assertLessEqual(highest_minimum, run.VALID_LOW_V)
+        self.assertIn(f"reached 0.20 V or below in all {len(minima)} decks", section)
+        self.assertIn(f"highest recorded pin minimum was {highest_minimum * 1e3:.3f} mV", section)
+        self.assertIn("assertion by the 3 µs deadline and continuous low from first assertion "
+                      "until recovery begins remain unverified", section)
+        pair_points = sum(uid.endswith("_k_rf700_c2_42") for uid in streams)
+        self.assertIn(f"The 700 µm `RF` / 42 µm `C2` pair was measured at all {pair_points} points", section)
+
+        sha = record.dut_sha(records / "2026-12-28-switched-coupling.md")
+        latest, _ = grid.merged(sha)
+        full = [(u, latest[u.uid]) for u in run.units() if u.variant == "full"]
+        controls = [latest[u.uid] for u in run.units() if u.variant == "nocap"]
+        for unit, values in full:
+            self.assertIs(record.immunity_score(values), True, unit.uid)
+            for fault in ("4b60", "4bod"):
+                self.assertIs(record.fault_score(values, unit.vdd, fault), True, unit.uid)
+        self.assertTrue(all(record.immunity_score(values) is False for values in controls))
+        step_passes = sum(record.step_score(values) is True for _, values in full)
+        self.assertIn(f"All {len(full)} `full` units on `{sha[:8]}…` have verified results", section)
+        self.assertIn(f"All {len(full)} pass the dip and both 3 µs faults, "
+                      f"and {step_passes} pass the 0.40 V step", section)
+        self.assertIn(f"All {len(controls)} `nocap` controls started released and falsely asserted", section)
+        self.assertIn("The ten candidates still need the 99-unit grid and `nocap` controls", section)
+
     def test_step_probe_records_only_the_submitted_decks_and_their_transcripts(self):
         _, step_probe = self._probe()
         netlist = run.NETLIST.read_text()
