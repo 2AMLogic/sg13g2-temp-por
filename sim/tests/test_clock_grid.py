@@ -589,6 +589,32 @@ class SlowRampTests(unittest.TestCase):
             with self.assertRaisesRegex(SystemExit, "core_netlist_sha256"):
                 slowramp.write_long_record(Path(tmp), "not-a-committed-record")
 
+    def test_long_record_prints_the_saved_settings_not_the_checkouts(self):
+        r = {"wave": "slow100ms", "step": "max", "exit": 124, "solver": "reltol=1e-4", "tmax_s": 1e-7}
+        with patch.dict(slowramp.run.SOLVER_VARIANTS, {"tight": "reltol=5e-5"}):
+            md = slowramp.long_markdown({slowramp.LONG_SLOW: r}, [], 0.05, 12, "t")
+        self.assertIn("`.options reltol=1e-4`, maximum step 100", md)
+        self.assertNotIn("reltol=5e-5", md)
+
+    def test_long_record_refuses_another_solver_or_unknown_versions(self):
+        same = {**dict.fromkeys(slowramp.LONG_IDENTITY, "a"), "solver": "s"}
+        for key, changed, every, message in (
+                ("solver", "t", False, "solver options"),
+                ("solver", None, True, "solver options"),
+                ("pdk_version", "unknown", True, "pdk_version"),
+                ("ngspice_version", "unknown", True, "ngspice_version")):
+            found = {uid: (Path("."), dict(same))
+                     for uid in (slowramp.LONG_SLOW, *slowramp.LONG_CONTROLS)}
+            for uid, (_, r) in found.items():
+                if every or uid == slowramp.LONG_CONTROLS[1]:
+                    r[key] = changed
+            with self.subTest(key=key, changed=changed), tempfile.TemporaryDirectory() as tmp, \
+                    patch.object(slowramp.run, "completed_attempts", return_value=found), \
+                    patch.object(slowramp.Path, "read_text", return_value='{"budget_s": 1}'), \
+                    patch.object(slowramp.Path, "is_file", return_value=False):
+                with self.assertRaisesRegex(SystemExit, message):
+                    slowramp.write_long_record(Path(tmp), "not-a-committed-record")
+
     def test_trim_raw_keeps_a_valid_file_from_lo_on(self):
         with tempfile.TemporaryDirectory() as tmp:
             raw = Path(tmp) / "x.raw"

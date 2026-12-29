@@ -1,5 +1,7 @@
 # Record 2026-12-29-tt-chop-sweep-resized: ptat_ctat_core at half, nominal and twice the chop frequency
 
+> **Correction: the seven fleet values in this record are UNVERIFIED.** Their transcripts came back without a stdout hash, and their titles carry only the unit id, which every netlist revision and solver setting reuses. Nothing in the fleet report ties a transcript to the deck that ran: in a replay, the same-titled 27 C nominal transcript of the first-cut sweep was accepted in place of this one and changed the trim and the 400 kHz shift. No such substitution is known to have happened, but it cannot be ruled out from the evidence. This covers the gain trim, so every value in the error table and every fleet row in the current table. Only the two half-chop retries (-40 C, 125 C) and their two matched controls have runner-reported stdout hashes. Decks now carry their own digest in the title, and the recorder refuses a hashless transcript without it, so these seven are not accepted by the current code. The sweep has not been rerun: the fleet refused the resubmission for capacity (`klt-sim-a996559ecaf8`).
+
 This record repeats `2026-12-28-tt-chop-sweep-pinned`, which used the first-cut
 core netlist `0f9621e9`, on the current core netlist (issue #84). The older
 record stands for its own netlist. Its nine units ran as one fleet job
@@ -11,14 +13,14 @@ on the reference's `npn13G2` (`xref.xq3`), at 7.66 us (-40 C) and 2.41 us
 (125 C). Each was then retried here, one unit at a time, on the settings
 listed below. The averages cover whole cancellation sequences at each clock.
 
-The batch runner reported no stdout hash for 7 of these units (klayout-tools#11902). Each is accepted on its deck hash, a successful runner status and the transcript's circuit title, and `selected.json.gz` marks it `stdout_hash_reported: false` with the hash taken at collection, which is not evidence from the runner: `full_fast10us_tt_125_120`, `full_fast10us_tt_125_120_400k`, `full_fast10us_tt_27_120`, `full_fast10us_tt_27_120_100k`, `full_fast10us_tt_27_120_400k`, `full_fast10us_tt_m40_120`, `full_fast10us_tt_m40_120_400k`.
+The batch runner reported no stdout hash for 7 of these units (klayout-tools#11902). Each was accepted at collection, under the rule then in force (see the correction above), on its deck hash, a successful runner status and the transcript's circuit title, and `selected.json.gz` marks it `stdout_hash_reported: false` with the hash taken at collection, which is not evidence from the runner: `full_fast10us_tt_125_120`, `full_fast10us_tt_125_120_400k`, `full_fast10us_tt_27_120`, `full_fast10us_tt_27_120_100k`, `full_fast10us_tt_27_120_400k`, `full_fast10us_tt_m40_120`, `full_fast10us_tt_m40_120_400k`.
 
 A comparison, not a spec check: no unit is graded and no bound is applied.
 Schematic level, `fast10us` ramp (0.12 V/us, 2 ms hold), `tt`, 1.20 V. **Junction (`pnpMPA`) mismatch is not modelled**, no device mismatch is sampled, and there are no layout parasitics.
 
 - DUT netlist: `design/ptat_ctat_core.spice`, sha256 `e084f255883e063db881d9027736ba1f27969a108e94727394f44edfd23348ba`
 - Bias: `design/por_vref.spice`, sha256 `f756967f414dd3ff11153474bec13559542d84c383f3a89ca04534b98f13fd62`, simulated with the core in every unit
-- Temperatures [-40, 27, 125] C; nominal is rerun in the same job as half and twice, so all three columns describe one run.
+- Temperatures [-40, 27, 125] C; nominal was submitted in the same job as half and twice. The columns are not all of one run: the -40 C and 125 C half-frequency values (and their matched 200 kHz controls) come from local retries on another solver setting; the other seven selected values come from the fleet job.
 - `klt sim` deck-list runs and backend: chopsweep: `batch`; control2/chopsweep: `local-parallel`; control2/resume1/chopsweep: `local-parallel`; retry1/chopsweep: `local-parallel`; retry1/resume1/chopsweep: `local-parallel`; retry2/chopsweep: `local-parallel`; retry2/resume1/chopsweep: `local-parallel`
 - Solver options, tried in order until the transient finishes; units finished per setting: 0: `rshunt=1e12 cshunt=1e-15 itl4=100 method=gear`, coarse step, 7; 1: `rshunt=1e12 cshunt=1e-15 itl4=100 method=gear`, coarse step + selft=0, 0; 2: `rshunt=1e12 cshunt=1e-14 itl4=100`, fine step, 2; 3: `rshunt=1e12 cshunt=1e-14 itl4=100 method=gear`, fine step, 0; 4: `rshunt=1e11 cshunt=2e-15 itl4=100 method=gear`, coarse step, 0. The step cap below is the coarse one; a fine-step attempt uses a tenth of it.
 

@@ -22,6 +22,7 @@ sections come from sim/harness/corners.py.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -339,8 +340,7 @@ def deck(u: Unit, attempt: int = 0) -> str:
     pdk = "$PDK_ROOT/ihp-sg13g2/libs.tech/ngspice"
     corner = resolve_corners([u.corner])[0]
     sections = dict(zip(FAMILIES, corner.sections))
-    lines = [f"* ptat_ctat_core {u.uid}"]
-    lines += [f".lib {pdk}/models/{lib} {sections[fam]}" for fam, lib in FAMILY_LIBS.items()]
+    lines = [f".lib {pdk}/models/{lib} {sections[fam]}" for fam, lib in FAMILY_LIBS.items()]
     lines += [f".temp {u.temp}", f".options {SOLVERS[attempt][0]}",
               body(u.variant, u.wave, u.vdd, attempt, u.chop_s).rstrip("\n")]
     lines += [".control", "set numdgt=10", "set measureprec=10"]
@@ -355,7 +355,15 @@ def deck(u: Unit, attempt: int = 0) -> str:
     tmax = slow if u.wave == "slow100ms" else f"{float(fast[:-1]) * u.chop_s / CHOP_S:.7g}n"
     lines.append(f"tran {tmax} {stop_time(u.wave, u.vdd):.9g} 0 {tmax} uic")
     lines += measurements(u) + [".endc", ".end", ""]
-    return "\n".join(lines)
+    rest = "\n".join(lines)
+    return f"{title(u.uid, rest)}\n{rest}"
+
+
+def title(uid: str, rest: str) -> str:
+    """A deck's first line. ngspice prints it in its transcript, so the digest
+    of the rest of the deck ties a transcript to the netlist and the solver
+    setting that produced it; the unit id alone is reused by every revision."""
+    return f"* ptat_ctat_core {uid} deck {hashlib.sha256(rest.encode()).hexdigest()}"
 
 
 def generated() -> dict[str, str]:

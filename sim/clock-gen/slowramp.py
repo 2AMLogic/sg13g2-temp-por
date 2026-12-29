@@ -562,11 +562,10 @@ def long_markdown(results: dict, samples: list[dict], progress: float | None, bu
              "## What is new in this attempt", "",
              f"The deck is `{LONG_SLOW}`: the `tight` solver setting of "
              "`2026-12-29-tt-slow-ramp-solver-variants`, which was still integrating when the fleet's "
-             f"{run.UNIT_TIMEOUT_S:g} s per-deck timeout killed it at 53.29 ms. The solver setting, step and "
-             "generator are the same; the run budget and the host differ: "
+             f"{run.UNIT_TIMEOUT_S:g} s per-deck timeout killed it at 53.29 ms. This attempt has a budget of "
              f"{budget_s:g} s of wall time, one ngspice process with one thread, run as a single corner on a "
              "shared worker (`slowramp.py long`), not on the fleet.", "",
-             f"`.options {run.SOLVER_VARIANTS['tight']}`, maximum step {run.SLOW_STEPS['max'] * 1e9:g} ns, "
+             f"As saved with the attempt: `.options {r.get('solver')}`, maximum step {num(r.get('tmax_s'), 1e9)} ns, "
              f"stop {Unit_supply_stop(r) * 1e3:.1f} ms.", "",
              "## Inputs", "",
              f"- Generator `design/clock_gen.spice` SHA-256 `{r.get('netlist_sha256')}`.",
@@ -622,10 +621,14 @@ def long_markdown(results: dict, samples: list[dict], progress: float | None, bu
     else:
         current = (f"The current is over the {budget} in {len(over)} of the {measured} controls that report it "
                    f"({len(LONG_CONTROLS)} are expected).")
+    saved = "; ".join(
+        f"`{uid}`: `.options {c.get('solver')}`, maximum step {num(c.get('tmax_s'), 1e9)} ns"
+        for uid, c in zip(LONG_CONTROLS, controls) if c is not None)
     lines += ["## `fast10us` control on the same inputs", "",
               f"A changed setting counts only if f_osc stays within {run.FREQ_TOL:.0%}, I_gen within "
               f"{run.CURRENT_TOL:.0%}, and overlap and dead time within {run.TIMING_TOL_S * 1e9:g} ns of the "
               "baseline (`run.py`, `slowramp.moves()`). Both decks were rerun here on the netlists above.", "",
+              f"As saved with each control: {saved}.", "",
               "| deck | counting | f_osc (kHz) | I_gen (uA) | overlap (ns) | dead (ns) | df/f | dI/I | d overlap (ns) "
               "| d dead (ns) | within the tolerances |", "|---|---|---|---|---|---|---|---|---|---|---|"]
     for uid in LONG_CONTROLS:
@@ -673,10 +676,16 @@ def write_long_record(out: Path, record_id: str) -> None:
     samples = ([json.loads(ln) for ln in progress_file.read_text().splitlines()]
                if progress_file.is_file() else [])
     differing = [key for key in LONG_IDENTITY
-                 if len({r.get(key) for r in results.values()}) != 1 or results[LONG_SLOW].get(key) is None]
+                 if len({r.get(key) for r in results.values()}) != 1
+                 or results[LONG_SLOW].get(key) in (None, "", "unknown")]
     if differing:
         raise SystemExit(f"the selected attempts under {out} differ in, or lack, {differing}; "
                          "rerun the controls on the slow unit's inputs")
+    # the `tight` control only speaks for the slow unit if both ran on one setting
+    solvers = {results[uid].get("solver") for uid in (LONG_SLOW, LONG_CONTROLS[1])}
+    if len(solvers) != 1 or not all(solvers):
+        raise SystemExit(f"{LONG_SLOW} and {LONG_CONTROLS[1]} under {out} differ in, or lack, their "
+                         "saved solver options; rerun the control on the slow unit's setting")
     reached = progress_values((directory / "stdout.txt").read_bytes())
     progress = reached[-1] if reached else None
     note = out / "NOTE.md"

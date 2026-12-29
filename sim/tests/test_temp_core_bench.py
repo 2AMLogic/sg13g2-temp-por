@@ -590,7 +590,7 @@ class BenchTests(unittest.TestCase):
                       for t in (-40, 27))
         deck = run.deck(cold, 0)
         row = {"deck_sha256": hashlib.sha256(deck.encode()).hexdigest(), "status": "pass"}
-        own, other = (f"Circuit: * ptat_ctat_core {u.uid}\n".encode() for u in (cold, warm))
+        own, other = (f"Circuit: {run.deck(u, 0).splitlines()[0]}\n".encode() for u in (cold, warm))
         verify = record.verify_allowing_no_stdout_hash
         evidence, reason = verify(deck, own, [row])
         self.assertEqual((evidence["stdout_hash_reported"], reason), (False, None))
@@ -600,13 +600,32 @@ class BenchTests(unittest.TestCase):
         self.assertEqual(verify(deck, own, [{**row, "stdout_sha256": "0" * 64}])[1],
                          "stdout differs from the reported hash")
 
+    def test_a_hashless_transcript_of_another_revision_is_not_accepted(self):
+        # The first cut's sweep transcripts carry the same unit ids as today's.
+        archive = run.HERE / "records" / "2026-12-28-tt-chop-sweep-pinned" / "stdout.json.gz"
+        old = json.loads(gzip.decompress(archive.read_bytes()))
+        u = run.unit(run.SWEEP_GROUP, "full", "fast10us", "tt", 27, 1.2)
+        deck = run.deck(u, 0)
+        row = {"deck_sha256": hashlib.sha256(deck.encode()).hexdigest(), "status": "pass"}
+        self.assertEqual(record.verify_allowing_no_stdout_hash(deck, old[u.uid].encode(), [row])[1],
+                         record.WRONG_TITLE)
+        # a transcript of this deck on another solver setting is no better
+        other = f"Circuit: {run.deck(u, 2).splitlines()[0]}\n".encode()
+        self.assertEqual(record.verify_allowing_no_stdout_hash(deck, other, [row])[1],
+                         record.WRONG_TITLE)
+        # nor can a deck without a digest be tied to any transcript
+        plain = f"* ptat_ctat_core {u.uid}\n" + deck.partition("\n")[2]
+        row["deck_sha256"] = hashlib.sha256(plain.encode()).hexdigest()
+        self.assertEqual(record.verify_allowing_no_stdout_hash(plain, old[u.uid].encode(), [row])[1],
+                         record.UNBOUND)
+
     def test_sweep_retry_selects_as_the_recorder_does_one_unit_at_a_time(self):
         units = run.sweep_units()
         failed = {units[0].uid, units[2].uid}
         submitted = []
 
         def place(directory, u, attempt, ok):
-            data = f"Circuit: * ptat_ctat_core {u.uid}\n".encode()
+            data = f"Circuit: {run.deck(u, attempt).splitlines()[0]}\n".encode()
             data += _stdout(run.stop_time(u.wave, u.vdd)) if ok else b""
             _place(directory, u, data, attempt)
             path = directory / u.group / "artifacts" / u.uid / "unit.json"
@@ -641,7 +660,8 @@ class BenchTests(unittest.TestCase):
             for entry in payload["decks"]:
                 text = (request.parent / entry["deck"]).read_text()
                 self.assertNotIn("num_threads", text, entry["id"])
-                self.assertEqual(text.splitlines()[0], f"* ptat_ctat_core {entry['id']}")
+                first, rest = text.rstrip("\n").split("\n", 1)[0], text.partition("\n")[2]
+                self.assertEqual(first, run.title(entry["id"], rest))
 
     def test_settling_time_scales_with_the_unit_clock(self):
         v = {f"cyc{k}": 0.6 for k in range(run.SETTLE_CYCLES)}
@@ -868,7 +888,8 @@ class BenchTests(unittest.TestCase):
     def test_batch_output_without_a_stdout_hash_is_marked_and_a_differing_one_rejected(self):
         with mock.patch.dict(sys.modules, {"run": run, "record": record}):
             remaining = _load("temp_core_remaining", "remaining.py")
-        deck, data = "* deck", b"Circuit: * deck\nout"
+        deck = f"{run.title('deck', 'body')}\nbody"
+        data = f"Circuit: {deck.splitlines()[0]}\nout".encode()
         row = {"deck_sha256": hashlib.sha256(deck.encode()).hexdigest(), "stdout_sha256": None,
                "status": "pass"}
         evidence, reason = remaining.verify(deck, data, [row])

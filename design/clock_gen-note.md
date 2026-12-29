@@ -339,7 +339,9 @@ same six decks gives the same averages to the microvolt.
   core netlist (`e084f255`) ideal clocks at 100 and 400 kHz move the PTAT error
   by -0.21 to +0.44 K against 200 kHz, `tt`, 1.20 V, -40/27/125 C
   ([record](../sim/temp-core/records/2026-12-29-tt-chop-sweep-resized.md),
-  issue #84). The grid record's note on the #89 sweep predates it.
+  issue #84). These shifts are **unverified**: the fleet values behind them
+  have no evidence tying each transcript to its deck (see the record's
+  correction). The grid record's note on the #89 sweep predates it.
 
 ## The phase overlap at 125 C (issue #90)
 

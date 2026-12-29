@@ -34,6 +34,7 @@ DECK_MISMATCH = "simulated deck differs from the current one"
 NO_DECK_HASH = "no deck hash recorded"
 UNSUCCESSFUL = "no stdout hash, and the runner does not report a successful run"
 WRONG_TITLE = "no stdout hash, and the transcript is of another circuit"
+UNBOUND = "no stdout hash, and the deck's title does not identify its revision"
 
 parse = functools.partial(read_measurements, prefix="m_")
 
@@ -152,15 +153,19 @@ def verify_allowing_no_stdout_hash(deck: str, data: bytes,
                                    rows: list[dict]) -> tuple[dict, str | None]:
     """`verify_output`, but a run whose report gives no stdout hash at all
     (klayout-tools#11902) is accepted and marked so if the runner reports that
-    this deck passed and the transcript names the deck's circuit: the deck hash
-    alone does not tie a transcript to its unit. A reported hash that differs
-    is still refused."""
+    this deck passed and the transcript carries the deck's title, which holds a
+    digest of the deck (`run.title`): the deck hash in the report says which
+    deck ran, not which transcript came back. A reported hash that differs is
+    still refused."""
     evidence, reason = verify_output(deck, data, rows)
     mine = [e for e in rows if e.get("deck_sha256") == evidence["deck_sha256"]]
     if not reason or not mine or any(e.get("stdout_sha256") for e in mine):
         return evidence, reason
-    title = f"Circuit: {deck.splitlines()[0]}".encode()
-    if title not in (line.rstrip() for line in data.splitlines()):
+    first, _, rest = deck.partition("\n")
+    words = first.split()
+    if len(words) < 3 or first != run.title(words[2], rest):
+        return evidence, UNBOUND
+    if f"Circuit: {first}".encode() not in (line.rstrip() for line in data.splitlines()):
         return evidence, WRONG_TITLE
     evidence = {**evidence, "stdout_hash_reported": False}
     if not all(e.get("status") == "pass" for e in mine):
@@ -931,7 +936,7 @@ def sweep_markdown(out_dir: Path, values: dict, record_id: str) -> str:
     if unhashed:
         out += [f"The batch runner reported no stdout hash for {len(unhashed)} of these units "
                 "(klayout-tools#11902). Each is accepted on its deck hash, a successful runner "
-                "status and the transcript's circuit title, and `selected.json.gz` marks it `stdout_hash_reported: false` with the hash taken at collection, which "
+                "status and the transcript's circuit title, which carries a digest of the deck, and `selected.json.gz` marks it `stdout_hash_reported: false` with the hash taken at collection, which "
                 "is not evidence from the runner: " + ", ".join(f"`{x}`" for x in unhashed) + ".", ""]
     sha = hashlib.sha256(run.NETLIST.read_bytes()).hexdigest()
     base = baseline_values()
@@ -942,8 +947,14 @@ def sweep_markdown(out_dir: Path, values: dict, record_id: str) -> str:
         report = json.loads(path.read_text() or "{}")
         jobs.append(f"{path.parent.relative_to(out_dir)}: `{report.get('backend', 'unknown')}`")
     if all(by.get((run.CHOP_S, t), {}).get("ptat") is not None for t in run.TEMPS):
+        later = sorted(u.uid for u, v in values.items() if v.get("attempt"))
         provenance = ("nominal is rerun in the same job as half and twice, so all "
                       "three columns describe one run.")
+        if later:
+            provenance = ("nominal is submitted in the same job as half and twice. The "
+                          "columns are not all of that one run: these values come from "
+                          "later retries on another solver setting: "
+                          + ", ".join(f"`{x}`" for x in later) + ".")
     elif not same:
         provenance = ("nominal is submitted in the same job as half and twice; a missing "
                       f"nominal value is not borrowed, `{BASELINE.name}` being of another "

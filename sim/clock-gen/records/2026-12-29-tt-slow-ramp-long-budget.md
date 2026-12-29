@@ -11,9 +11,9 @@ Schematic level, from a discharged rail (`uic`; no external clock, reset, `.ic`,
 
 ## What is new in this attempt
 
-The deck is `tight_slow100ms_max`: the `tight` solver setting of `2026-12-29-tt-slow-ramp-solver-variants`, which was still integrating when the fleet's 3300 s per-deck timeout killed it at 53.29 ms. The solver setting, step and generator are the same; the run budget and the host differ: 9000 s of wall time, one ngspice process with one thread, run as a single corner on a shared worker (`slowramp.py long`), not on the fleet.
+The deck is `tight_slow100ms_max`: the `tight` solver setting of `2026-12-29-tt-slow-ramp-solver-variants`, which was still integrating when the fleet's 3300 s per-deck timeout killed it at 53.29 ms. This attempt has a budget of 9000 s of wall time, one ngspice process with one thread, run as a single corner on a shared worker (`slowramp.py long`), not on the fleet.
 
-`.options rshunt=1e12 cshunt=1e-14 itl4=100 method=gear maxord=1 reltol=1e-4 vntol=1e-7 abstol=1e-11`, maximum step 100 ns, stop 101.1 ms.
+As saved with the attempt: `.options rshunt=1e12 cshunt=1e-14 itl4=100 method=gear maxord=1 reltol=1e-4 vntol=1e-7 abstol=1e-11`, maximum step 100.00 ns, stop 101.1 ms.
 
 ## Inputs
 
@@ -64,6 +64,8 @@ Why it stopped: the run budget, not the solver; no `Timestep too small` had been
 ## `fast10us` control on the same inputs
 
 A changed setting counts only if f_osc stays within 1%, I_gen within 2%, and overlap and dead time within 0.2 ns of the baseline (`run.py`, `slowramp.moves()`). Both decks were rerun here on the netlists above.
+
+As saved with each control: `baseline_fast10us_max_tt_27_120`: `.options rshunt=1e12 cshunt=1e-14 itl4=100 method=gear maxord=1 abstol=1e-9`, maximum step 20.00 ns; `tight_fast10us_max_tt_27_120`: `.options rshunt=1e12 cshunt=1e-14 itl4=100 method=gear maxord=1 reltol=1e-4 vntol=1e-7 abstol=1e-11`, maximum step 20.00 ns.
 
 | deck | counting | f_osc (kHz) | I_gen (uA) | overlap (ns) | dead (ns) | df/f | dI/I | d overlap (ns) | d dead (ns) | within the tolerances |
 |---|---|---|---|---|---|---|---|---|---|---|

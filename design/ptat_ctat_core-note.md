@@ -105,6 +105,8 @@ frequency (100 and 400 kHz, `tt`, 1.20 V, -40/27/125 C, current netlist) move
 the PTAT error, under the nominal-clock trim, by -0.21 to +0.44 K and `CTAT` by
 at most 0.03 mV
 ([record](../sim/temp-core/records/2026-12-29-tt-chop-sweep-resized.md)).
+Those shifts are **unverified**: the fleet values behind them have no evidence
+tying each transcript to its deck (see the record's correction).
 
 ## Current and oscillator budget
 
