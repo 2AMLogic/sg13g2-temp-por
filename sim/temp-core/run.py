@@ -176,7 +176,9 @@ def remaining_units() -> list[Unit]:
             for v in ("off", "off_vos5", "on_vos5") for t in TEMPS]
     out += [unit("r_ctrl", v, "fast10us", "tt", QUOTED_TEMP, 1.2) for v in ("full", "sc")]
     out += [unit("r_start", "full", w, "tt", -40, 1.08) for w in ("slow100ms", "brownout")]
-    return out
+    # One batch job per solver attempt: a job asks the shared fleet for one
+    # instance, and twelve small jobs were all refused or timed out.
+    return [u._replace(group="r_all") for u in out]
 
 
 def diagnostic_reference(u: Unit, attempt: int) -> bool:

@@ -778,7 +778,8 @@ def breakdown_table(g: Grid, fc: dict) -> list[str]:
            "of the first cut minus the same difference of the variant. "
            "`fc_cascode` raises the mirror, cascodes, bias copy, startup and amplifier "
            "PMOS rail by 0.24 V. The paired effect of that intervention covers all of "
-           "those changes. An individual cascode-headroom share remains unassigned.", "",
+           "those changes and is not counted as a share; `fc_hr` is the isolated "
+           "cascode-headroom control.", "",
            "| variant | experiment | E 125 C, 1.08 V (K) | E 125 C, 1.20 V (K) | supply-induced (K) | paired effect (K) |",
            "|---|---|---|---|---|---|"]
     ab = {(v, vdd): g.get(v, "fast10us", "tt", 125, vdd).get("ab")

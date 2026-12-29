@@ -113,4 +113,6 @@ def is_first_cut(variant: str) -> bool:
 def idealisation(variant: str) -> str:
     if variant == "fc_cascode":
         return "combined PMOS rail lift"
+    if variant == "fc_hr":
+        return "pt cascode headroom alone"
     return variant[3:] or "none"
