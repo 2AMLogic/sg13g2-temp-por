@@ -7,7 +7,7 @@ The body below is a snapshot of GitHub label state as of the last merged docs-ma
 <!-- Maintained automatically by the Guide triage agent. Manual edits are fine but may be overwritten. -->
 
 <!-- guide:plan-body:start -->
-_Generated: 2026-12-28T01:23:50Z (snapshot; compare against live labels)_
+_Generated: 2026-12-29T09:07:10Z (snapshot; compare against live labels)_
 ## Operator Attention: Merge-Risk-Hold Pileup
 
 Judge-approved PRs under a hold (`loom:blocked` or `loom:operator`) — a human merge decision, or the prerequisite shown, is missing.
@@ -24,7 +24,7 @@ _None._
 
 `loom:important`; taken before unlabelled work.
 
-_None._
+- **#90**: Run the oscillator and divider over the 99-point grid and drive the temperature core with its phases
 
 ## Ready
 
@@ -42,11 +42,8 @@ _None._
 
 Issues currently being built (`loom:building`).
 
-- **#82**: Hold the reset comparator's threshold and hysteresis over temperature
 - **#83**: Make the reset filter reject a 1 µs dip and still catch a 3 µs one over resistor and capacitor spread
-- **#84**: Design the 400 kHz oscillator and phase divider for the temperature core's chopping
-- **#85**: Second cut of the temperature core: fix the error at 1.08 V and fit the current budget
-- **#86**: Test the voltage reference on brown-outs, partial-discharge restarts and device mismatch
+- **#90**: Run the oscillator and divider over the 99-point grid and drive the temperature core with its phases
 
 ## PRs Awaiting Review
 
@@ -64,11 +61,9 @@ _None._
 
 Issues carrying `loom:curated`.
 
-- **#82**: Hold the reset comparator's threshold and hysteresis over temperature *(curated)*
 - **#83**: Make the reset filter reject a 1 µs dip and still catch a 3 µs one over resistor and capacitor spread *(curated)*
-- **#84**: Design the 400 kHz oscillator and phase divider for the temperature core's chopping *(curated)*
-- **#85**: Second cut of the temperature core: fix the error at 1.08 V and fit the current budget *(curated)*
-- **#86**: Test the voltage reference on brown-outs, partial-discharge restarts and device mismatch *(curated)*
+- **#84**: Design the 400 kHz oscillator and phase divider for the temperature core's chopping *(curated)* *(held)*
+- **#90**: Run the oscillator and divider over the 99-point grid and drive the temperature core with its phases *(curated)*
 
 ## Proposed (Architect / Hermit)
 
@@ -76,6 +71,10 @@ Issues carrying `loom:curated`.
 - **#51**: Remove the unused waveform category from POR supply stimulus objects *(hermit)* *(held)*
 - **#56**: Use the reset-path variant as the batch group *(hermit)* *(held)*
 - **#81**: Drop the unreachable old-record fallbacks from the harness Markdown renderer *(hermit)* *(held)*
+- **#95**: Retire the unused harness run/selftest path and its report writer *(hermit)* *(held)*
+- **#99**: Remove the unused artifact reader from the POR brown-out runner *(hermit)* *(held)*
+- **#126**: Share PDK directive rendering across the reset-path deck generators *(hermit)*
+- **#131**: Read clock-grid job metadata once when recording *(hermit)*
 
 ## Epics
 
@@ -87,13 +86,13 @@ _None._
 |------|-------|
 | Operator merge-risk holds | 0 |
 | Very important | 0 |
-| Important | 0 |
+| Important | 1 |
 | Ready (`loom:issue`, net of holds/building/open-linked-PRs) | 0 |
-| In Progress (`loom:building`) | 5 |
+| In Progress (`loom:building`) | 2 |
 | Held, no other bucket | 2 |
 | PRs awaiting review | 0 |
 | Approved PRs awaiting merge | 0 |
-| Curated | 5 |
-| Architect / Hermit proposals | 4 |
+| Curated | 3 |
+| Architect / Hermit proposals | 8 |
 | Active epics | 0 |
 <!-- guide:plan-body:end -->
