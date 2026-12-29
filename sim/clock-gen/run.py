@@ -78,6 +78,15 @@ TIMING_S = 20e-6  # at nominal frequency this includes all three phase changes
 # the samples come 0.03 to 0.5 ns apart at `max` (measured on the fleet).
 TIMING_TICK_S = {"max": 0.5e-9, "half": 0.25e-9}
 UNIT_SPECS = tuple((w, s) for w in WAVES for s in STEPS)
+# The 99-point grid (issue #90): the reset-path campaign's corners, temperatures
+# and supplies, at the `max` step, with a shorter hold so it is affordable.
+# Stated before the grid runs: logic thresholds (V_HI, V_LO, V_MID) scale with
+# VDD/1.2; ramps keep the 1.20 V slew rate (10 us * VDD/1.2, as
+# sim/temp-core/run.py does); the brown-out bottom stays 0.30 V and its return
+# 0.12 V/us at every supply.
+GRID_TEMPS = (-40, 27, 125)
+GRID_SUPPLIES = (1.08, 1.2, 1.32)
+GRID_HOLD_S = 200e-6
 
 # Counting conditions, stated before the runs.
 V_HI = 0.65           # V; a signal is high after it rises through this
@@ -127,20 +136,27 @@ class Unit(NamedTuple):
     wave: str
     step: str
     variant: str = "full"
+    corner: str = CORNER
+    temp: int = TEMP
+    vdd: float = VDD
+    hold_s: float | None = None     # None: HOLD_S
 
     @property
     def uid(self) -> str:
-        return "_".join(x for x in ("" if self.variant == "full" else self.variant,
+        base = "_".join(x for x in ("" if self.variant == "full" else self.variant,
                                     self.wave, self.step) if x)
+        if (self.corner, self.temp, self.vdd, self.hold_s) == (CORNER, TEMP, VDD, None):
+            return base
+        return f"{base}_{self.corner}_{str(self.temp).replace('-', 'm')}_{round(self.vdd * 100)}"
 
     @property
     def ramp(self) -> float:
-        return SLOW_RAMP_S if self.wave == "slow100ms" else FAST_RAMP_S
+        return (SLOW_RAMP_S if self.wave == "slow100ms" else FAST_RAMP_S) * (self.vdd / VDD)
 
     @property
     def supply(self) -> list[tuple[float, float]]:
         """VDD PWL points from 0 V."""
-        v, r = VDD, self.ramp
+        v, r = self.vdd, self.ramp
         if self.wave != "brownout":
             return [(0.0, 0.0), (r, v)]
         fall = r + SETTLE_S + PREDIP_S
@@ -159,7 +175,7 @@ class Unit(NamedTuple):
 
     @property
     def stop(self) -> float:
-        return self.supply[-1][0] + SETTLE_S + HOLD_S
+        return self.supply[-1][0] + SETTLE_S + (HOLD_S if self.hold_s is None else self.hold_s)
 
     @property
     def windows(self) -> dict[str, tuple[float, float]]:
@@ -190,6 +206,20 @@ class Unit(NamedTuple):
 UNITS = tuple(Unit(w, s) for w, s in UNIT_SPECS)
 CONTROL = Unit("fast10us", "max", "nostartup")
 ALL_UNITS = UNITS + (CONTROL,)
+
+
+def grid_corners() -> list[str]:
+    """The corner list of sim/reset-path/run.py `corners()`."""
+    return [c.name for c in resolve_corners(["spec"])] + ["bcs", "wcs"]
+
+
+def grid_units(wave: str) -> list[Unit]:
+    return [Unit(wave, "max", "full", c, t, v, GRID_HOLD_S)
+            for c in grid_corners() for t in GRID_TEMPS for v in GRID_SUPPLIES]
+
+
+GRID_UNITS = tuple(u for w in ("fast10us", "brownout", "slow100ms") for u in grid_units(w))
+KNOWN_UNITS = ALL_UNITS + GRID_UNITS
 
 
 # ---------------------------------------------------------------------------
@@ -286,11 +316,11 @@ def deck(u: Unit, raw_file: str = "run.raw", text: str | None = None, solver: st
     """One complete ngspice deck; PDK paths resolve on the executing host."""
     solver = solver or os.environ.get("CLOCK_GEN_SOLVER", SOLVER)
     pdk = "$PDK_ROOT/ihp-sg13g2/libs.tech/ngspice"
-    corner = resolve_corners([CORNER])[0]
+    corner = resolve_corners([u.corner])[0]
     sections = dict(zip(FAMILIES, corner.sections))
     lines = [f"* clock_gen {u.uid}",
              *[f".lib {pdk}/models/{lib} {sections[fam]}" for fam, lib in FAMILY_LIBS.items()],
-             f".temp {TEMP}", f".options {solver}", body(u, text).rstrip("\n"),
+             f".temp {u.temp}", f".options {solver}", body(u, text).rstrip("\n"),
              ".control", *control(u), ".endc", ".end", ""]
     return "\n".join(lines).replace("raw_file", raw_file)
 
@@ -499,7 +529,7 @@ def period_grades(t, y, clocks, lo: float, hi: float) -> list[dict]:
     return grades
 
 
-def count(t, y, window: tuple[float, float], max_step_s: float) -> dict:
+def count(t, y, window: tuple[float, float], max_step_s: float, vdd: float = VDD) -> dict:
     """Grade each full chop period on a continuously sampled full-rail window."""
     lo, hi = window
     span = hi - lo
@@ -538,10 +568,10 @@ def count(t, y, window: tuple[float, float], max_step_s: float) -> dict:
     if any(len(sig) != len(t) or not all(math.isfinite(x) for x in sig) for sig in y.values()):
         problems.append("waveform signals must have a finite value at each sample")
         return finish()
-    off = max(abs(v - VDD) for v in y["vdd"][start:end + 1])
+    off = max(abs(v - vdd) for v in y["vdd"][start:end + 1])
     verdict["vdd_off_window_v"] = off
     if off > RAIL_V:
-        problems.append(f"VDD is {off * 1e3:.1f} mV off {VDD:g} V in the window")
+        problems.append(f"VDD is {off * 1e3:.1f} mV off {vdd:g} V in the window")
 
     clocks = clock_transitions(t, y)
     osc_rises = clocks["osc"][1]
@@ -884,9 +914,25 @@ def convergence(a: dict, b: dict, windows) -> dict:
     return out
 
 
+def unit_of(result: dict) -> Unit:
+    return Unit(result["wave"], result["step"], result.get("variant", "full"),
+                result.get("corner") or CORNER, result.get("temperature_c", TEMP),
+                result.get("vdd", VDD), result.get("hold_s"))
+
+
+def normalised(y: dict, vdd: float) -> dict:
+    """The clock signals referred to a 1.20 V rail, so the thresholds scale with
+    VDD; `vdd` itself is left as saved."""
+    if vdd == VDD:
+        return y
+    k = VDD / vdd
+    return {name: sig if name == "vdd" else array("d", (v * k for v in sig))
+            for name, sig in y.items()}
+
+
 def check_result(result: dict, raw_path: Path) -> dict:
     """Grade one attempt; a completed simulator process is only a prerequisite."""
-    u = Unit(result["wave"], result["step"], result.get("variant", "full"))
+    u = unit_of(result)
     problems = list(result.get("problems", []))
     misses = []
     verdict = {"uid": u.uid, "variant": u.variant, "windows": {}, "timing": {},
@@ -901,8 +947,9 @@ def check_result(result: dict, raw_path: Path) -> dict:
     else:
         try:
             t, y = waveforms(raw_path)
+            y = normalised(y, u.vdd)
             for name, w in u.windows.items():
-                verdict["windows"][name] = count(t, y, w, u.window_step)
+                verdict["windows"][name] = count(t, y, w, u.window_step, u.vdd)
                 problems.extend(verdict["windows"][name]["problems"])
                 n_problems += verdict["windows"][name]["n_problems"]
                 span = result.get("timing_span_s") or TIMING_S
@@ -925,6 +972,8 @@ def check_result(result: dict, raw_path: Path) -> dict:
                 verdict["recovery"] = first_valid_crossing(t, y, u, u.dip[3], u.stop, u.dip[0])
                 if not coverage(t, y, u, u.dip[0], u.stop):
                     verdict["dip"] = dip_states(t, y, u)
+                    levels = verdict["dip"]["phase_levels_at_bottom_v"]
+                    verdict["dip"]["phase_levels_at_bottom_v"] = [v * u.vdd / VDD for v in levels]
                 for key in ("startup", "recovery"):
                     if not verdict[key]["pass"]:
                         problems.extend(f"{key}: {p}" for p in verdict[key]["problems"])
@@ -944,7 +993,8 @@ def check_result(result: dict, raw_path: Path) -> dict:
         else:
             # ngspice reports i(Vdd) negative into the circuit, i(Vld) positive.
             verdict.update(idd_a=-idd, ild_a=ild, iclk_a=-idd - ild)
-            if verdict["iclk_a"] > CURRENT_BUDGET_A:
+            # the budget is quoted at 1.20 V, 27 C
+            if (u.temp, u.vdd) == (TEMP, VDD) and verdict["iclk_a"] > CURRENT_BUDGET_A:
                 misses.append({"what": "current", "value_a": verdict["iclk_a"],
                                "limit_a": CURRENT_BUDGET_A})
     return {**verdict, "uid": u.uid, "pass": not n_problems, "problems": problems[:30],
@@ -1022,7 +1072,8 @@ def run_inputs(u: Unit, netlist: str) -> dict:
     return {"netlist_sha256": hashlib.sha256(netlist.encode()).hexdigest(),
             "core_netlist_sha256": hashlib.sha256(CORE_NETLIST.read_bytes()).hexdigest(),
             "load_sha256": hashlib.sha256("\n".join(load_lines()).encode()).hexdigest(),
-            "temperature_c": TEMP, "corner": CORNER, "timing_span_s": TIMING_S,
+            "temperature_c": u.temp, "corner": u.corner, "vdd": u.vdd, "hold_s": u.hold_s,
+            "timing_span_s": TIMING_S,
             "tmax_s": u.tmax, "tick_s": u.tick_s,
             "windows_s": {k: list(v) for k, v in u.windows.items()},
             "supply": [list(point) for point in u.supply]}
@@ -1102,6 +1153,7 @@ def base_result(u: Unit, deck_path: Path, stdout: str, stderr: str, exit: int,
         "core_netlist_sha256": sources.get("core_netlist_sha256"),
         "load_sha256": sources.get("load_sha256"),
         "temperature_c": sources.get("temperature_c"), "corner": sources.get("corner"),
+        "vdd": u.vdd, "hold_s": u.hold_s,
         "solver": solver_of(deck_path) if deck_path.is_file() else None,
         "tmax_s": sources.get("tmax_s"), "tick_s": sources.get("tick_s"),
         "timing_span_s": sources.get("timing_span_s"),
@@ -1152,7 +1204,7 @@ def run_local(out: Path, u: Unit) -> dict:
 def attempt_dirs(out: Path) -> dict[str, Path]:
     """Resolve each latest attempt once; support pre-existing flat output trees."""
     found = {}
-    for u in ALL_UNITS:
+    for u in KNOWN_UNITS:
         unit_dir = out / u.uid
         latest = unit_dir / "latest"
         if latest.is_symlink():
@@ -1162,9 +1214,10 @@ def attempt_dirs(out: Path) -> dict[str, Path]:
     return found
 
 
-def submit(out: Path, pattern: str = "", backend: str = "batch") -> int:
+def submit(out: Path, pattern: str = "", backend: str = "batch",
+           candidates: tuple[Unit, ...] = ALL_UNITS) -> int:
     """Write every matching deck and run the list through klt sim."""
-    units = [u for u in ALL_UNITS if re.search(pattern, u.uid)]
+    units = [u for u in candidates if re.search(pattern, u.uid)]
     if not units:
         print(f"No clock_gen units match {pattern!r}", file=sys.stderr)
         return 2
@@ -1285,7 +1338,7 @@ def collect(out: Path) -> dict[str, dict]:
     sources = json.loads(sources_path.read_text()) if sources_path.is_file() else {}
     results = {}
     for entry in report.get("units", []):
-        u = next((x for x in ALL_UNITS if x.uid == entry["id"]), None)
+        u = next((x for x in KNOWN_UNITS if x.uid == entry["id"]), None)
         if u is None:
             continue
         unit_dir = out / u.uid
