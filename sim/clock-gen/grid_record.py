@@ -133,11 +133,11 @@ def summary(wave: str, results: dict) -> list[str]:
     failed = [(u, results.get(u.uid)) for u in units if not results.get(u.uid, {}).get("pass")]
     if failed:
         lines += ["", "Points that are not a pass:", ""]
-        lines += [f"- `{u.uid}`: {reason(r) if r else 'no result came back'}" for u, r in failed]
+        lines += [f"- `{u.uid}`: {reason(r) if r else 'not run: no job holding it returned (see Runs)'}" for u, r in failed]
     return lines
 
 
-def markdown(results: dict, record_id: str, jobs: list[dict]) -> str:
+def markdown(results: dict, record_id: str, jobs: list[dict], refused: list[str] = ()) -> str:
     waves = [w for w in WAVES if any(u.uid in results for u in run.grid_units(w))]
     counts = "; ".join(f"`{w}` {sum(bool(results.get(u.uid, {}).get('pass')) for u in run.grid_units(w))} of 99"
                        for w in waves)
@@ -182,6 +182,8 @@ def markdown(results: dict, record_id: str, jobs: list[dict]) -> str:
                       "This is not a pass.", ""]
     lines += ["## Runs", "", "| job | units | instance | runner klt |", "|---|---|---|---|"]
     lines += [f"| {j['job_id']} | {j['units']} | {j['instance']} | {j['klt']} |" for j in jobs]
+    if refused:
+        lines += ["", "Submissions that returned no unit: " + "; ".join(f"`{x}`" for x in refused) + "."]
     lines += ["", "## Reproducing", "", "```sh",
               *[f"python3 sim/clock-gen/grid.py submit sim/clock-gen/_build/grid {w}" for w in waves],
               "python3 sim/clock-gen/grid.py collect sim/clock-gen/_build/grid", "```", "",
@@ -207,11 +209,12 @@ def write_record(out: Path, record_id: str) -> None:
     document = HERE / "records" / f"{record_id}.md"
     if target.exists() or document.exists():
         raise SystemExit(f"record {record_id} already exists; records are append-only")
-    results, decks, logs, jobs, extra = {}, {}, {}, [], {}
+    results, decks, logs, jobs, extra, refused = {}, {}, {}, [], {}, []
     for job in sorted(p.parent for p in out.glob("*/job*/request.json")):
         tag = f"{job.parent.name}-{job.name}"
         report = json.loads((job / "report.json").read_text()) if (job / "report.json").is_file() else {}
         if not report.get("units"):
+            refused.append(f"{tag}: {(report.get('error') or {}).get('code') or 'no report when recorded'}")
             continue   # a refused submission: no unit ran
         remote = (report.get("environment") or {}).get("remote") or {}
         jobs.append({"job_id": remote.get("job_id"), "units": len(report.get("units", [])),
@@ -226,7 +229,7 @@ def write_record(out: Path, record_id: str) -> None:
                     group[name if group is decks else f"{uid}.{name}"] = source / name
     if not results:
         raise SystemExit(f"no results under {out}")
-    text = markdown(results, record_id, jobs)
+    text = markdown(results, record_id, jobs, refused)
     target.mkdir(parents=True)
     (target / "units.json.gz").write_bytes(gzip.compress(json.dumps(results).encode(), mtime=0))
     tar_gz(target / "decks.tar.gz", decks)

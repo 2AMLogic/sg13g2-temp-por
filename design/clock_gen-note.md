@@ -180,20 +180,46 @@ reach their stop time, and both miss the current budget.
   (above), which the brown-out check would have exercised had those decks
   finished.
 
+## The 99-point grid and the core on the real clocks (issue #90)
+
+Records: `sim/clock-gen/records/2026-12-29-grid-99pt.md` (11 corners x
+-40/27/125 C x 1.08/1.20/1.32 V, maximum step 20 ns only) and
+`sim/temp-core/records/2026-12-29-tt-real-clock.md`.
+
+| | `fast10us` | `brownout` |
+|---|---|---|
+| points meeting the counting conditions | 84 of 99 | 77 of 99 |
+| deck did not finish (`Timestep too small`) | 2 | 5 |
+| phase errors (`ff`/`bcs`, 125 C) | 5 | 5 |
+| only "no resolved handover" | 8 | 12 |
+| points with a timing-limit miss | 18 | 18 |
+
+- Where it runs, `f_chop` spans 102 to 323 kHz.
+- At `ff` and `bcs`, 125 C (1.20 and 1.32 V, and `bcs` 1.08 V) the phases
+  overlap for microseconds and the current rises to about 30 uA. This is a
+  circuit failure at those points.
+- "Only no resolved handover" is a bench limit: every chop period counts, but
+  the 20 us fine-sampled stretch, sized for the nominal period, holds too few
+  handovers at slow points. It was not rescaled after the fact.
+- At 27 C, 1.20 V the current is over the 1.0 uA budget at 9 of 11 corners on
+  `fast10us` (0.85 to 1.52 uA).
+- The 100 ms ramp was not run over the grid (it aborts at `tt`).
+- At `tt`, 27 C, 1.20 V the core on the real clocks is -0.212 mV (`PTAT`) and
+  -0.004 mV (`CTAT`) from frequency-matched ideal clocks, inside the +/-1 mV
+  declared beforehand. One point; it says nothing about the failing corners.
+- The frequencies lie inside the 100 to 400 kHz chop range of the #89 sweep,
+  but that sweep used the first-cut core netlist.
+
 ## Known limits
 
-- `tt`, 27 C, 1.20 V only; no mismatch, no other corner, no layout
-  parasitics. The frequency's supply and corner spread is not measured.
-- The latches hold on 30 fF with no keeper: the low level drifts about
-  0.1 V/s at 27 C (pA leakage), which the 2.5 us half periods do not see,
-  but 125 C is not shown. A keeper is regenerative and was left out on
-  purpose; the measured handover has 3.6 to 4.0 ns of dead time and no
-  overlap (above).
-- On a 100 ms supply ramp and through a brown-out dip the loaded deck
-  did not finish (the brown-out decks with the unbounded sampling train
-  above, so its solvability is open). Until the runs finish the slow-ramp
-  and brown-out results of #88 are failures, not
-  measurements.
+- Schematic level only: no mismatch and no layout parasitics. The corner,
+  temperature and supply spread is in the grid record above; the step was not
+  halved off `tt`.
+- The latches hold on 30 fF with no keeper, and a keeper is regenerative, so
+  it was left out on purpose. At 125 C with `ff` or `bcs` the generator fails
+  on the grid (above); the cause has not been analysed.
+- The 100 ms supply ramp has not completed at any point. It is a failure, not
+  a measurement.
 - `chop` changes at `osc` falling edges and the phases at `chop` rising
   edges, a few ns after the crossing; the core's ideal clocks change all four
   at one instant.

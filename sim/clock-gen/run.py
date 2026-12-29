@@ -10,7 +10,10 @@
 
 WAVE is `fast10us`, `slow100ms` or `brownout`; STEP is `max` or `half`.
 `submit` goes to the batch fleet (`--wait-for-capacity 600`); `--local` runs
-the same decks here two at a time. Every unit is one transient from the
+the same decks here two at a time. The 99-point grid of issue #90 is run by grid.py
+from the units declared here (`grid_units`).
+
+Every unit is one transient from the
 discharged rail (`uic`; no `.ic`, `.nodeset`, external clock, reset or forced
 bias). The generator drives a copy of the core's switch-gate inputs (see
 `load_lines`). The checks are written down here, before any run: `count()`
