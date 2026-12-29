@@ -1155,6 +1155,16 @@ every point of every netlist. `RF` in µm; `C2` and `CF` are square plate sides
 - A weaker pull-down in the first output inverter (`IBN` multiplier 4 or 2)
   raises its switching level but costs the dip at more points.
 
+**Next.** Intermediate values (`RF` 600 to 725 µm with `C2` 39 to 48 µm)
+are the untested window. A second round over them was refused by the batch
+fleet for capacity and produced no results. Also unmeasured, for every netlist
+in the table: the 99-unit grid (rows 2 and 3, both cold ramps, the
+trip − 50 mV fault, `nocap` controls, row 4d, supply current), each candidate's
+own falling trip, and a rise between first assertion and the deadline.
+Relative to the export, `k_rf700_c2_42` adds about 468 µm² of MIM plate
+area in `C2` (1296 to 1764 µm²) and removes 344 µm² of `RF` body;
+`k_rf775` removes 269 µm² of `RF` body with the plates unchanged.
+
 ## Output at 0.4 V
 
 `ON` is 100 µm / 0.15 µm (W / L = 667) so that it can hold `RST_N` low at
