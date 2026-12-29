@@ -89,6 +89,10 @@ The [selected-point record](../sim/clock-gen/records/2026-12-29-9um-counter-poin
 local 10 µs ramp and brown-out attempts. At `bcs`/125 °C/1.32 V, both
 20 ns decks stopped at 17.52 µs with `Timestep too small` at `xdut.ro2`.
 
+This is a convergence loss against the original grid, where both of those
+4.5 µm units reached their stop time (and failed on overlap and dead time).
+Its cause has not been diagnosed.
+
 At `ff`/125 °C/1.20 V the full-window fast ramp reached 310 µs. The phases counted.
 The maximum sample gap was 0.500 ns over the 200 µs window.
 Worst overlap was 0.000 ns (limit 1 ns) and dead time
