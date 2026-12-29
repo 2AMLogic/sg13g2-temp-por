@@ -379,6 +379,15 @@ class BenchTests(unittest.TestCase):
         self.assertEqual(step_probe.value("m_x       =  1.200000000000e+00 at=  2.9e-04", "m_x"), 1.2)
         self.assertIsNone(step_probe.value("m_y       =  -1", "m_x"))
 
+    def test_step_probe_wide_selection_leaves_the_default_points_alone(self):
+        _, step_probe = self._probe()
+        default, seen = dict(step_probe.POINTS), []
+        with patch.object(step_probe, "summary", lambda directory, points: seen.append(points) or 0):
+            step_probe.main(["summary", "out", "--wide"])
+            step_probe.main(["summary", "out"])
+        self.assertEqual(seen, [step_probe.WIDE_POINTS, default])
+        self.assertEqual(step_probe.POINTS, default)
+
     def test_step_probe_resolves_the_whole_dip_recovery(self):
         _, step_probe = self._probe()
         _, windows, marks = step_probe.wave(1.2)

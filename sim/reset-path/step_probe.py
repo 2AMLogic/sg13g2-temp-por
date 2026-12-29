@@ -53,24 +53,26 @@ POINTS = {
 }
 #: The --wide set, in place of POINTS: where a rail-referenced clamp on the
 #: filter node is most likely to fail, the 1.32 V dip (largest coupled step)
-#: and the 1.08 V step. The order is the recorded jobs' order.
+#: and the 1.08 V step. The order is the recorded jobs' order. The captions
+#: name the corner only: a record also holds candidates, so a measured claim
+#: belongs in its tables.
 WIDE_POINTS = {
-    "bcs_m40_108": POINTS["bcs_m40_108"],
-    "tt_27_120": POINTS["tt_27_120"],
-    "wcs_m40_120": POINTS["wcs_m40_120"],
-    "wcs_m40_132": "the export's slowest step",
-    "wcs_m40_108": "joint slow corner at the lowest supply: least filter voltage above the 0.4 V rail",
-    "ss_m40_120": POINTS["ss_m40_120"],
-    "ss_m40_132": "slow MOS, cold, highest supply",
-    "fs_m40_120": POINTS["fs_m40_120"],
-    "fs_125_132": "the export's smallest dip margin",
-    "ff_125_132": "fast MOS, hot, highest supply",
-    "bcs_125_132": "fast, hot, highest supply",
-    "res_bcs_125_132": "short filter, hot, highest supply",
-    "res_bcs_m40_132": "short filter, cold, highest supply",
-    "tt_27_132": "typical at the highest supply",
-    "res_wcs_125_132": "long filter, hot, highest supply",
-    "sf_125_132": "slow NMOS, fast PMOS, hot",
+    "bcs_m40_108": "all families best case, −40 °C, 1.08 V",
+    "tt_27_120": "typical point, 27 °C, 1.20 V",
+    "wcs_m40_120": "all families worst case, −40 °C, 1.20 V",
+    "wcs_m40_132": "all families worst case, −40 °C, 1.32 V",
+    "wcs_m40_108": "all families worst case, −40 °C, 1.08 V",
+    "ss_m40_120": "slow MOS, −40 °C, 1.20 V",
+    "ss_m40_132": "slow MOS, −40 °C, 1.32 V",
+    "fs_m40_120": "fast NMOS, slow PMOS, −40 °C, 1.20 V",
+    "fs_125_132": "fast NMOS, slow PMOS, 125 °C, 1.32 V",
+    "ff_125_132": "fast MOS, 125 °C, 1.32 V",
+    "bcs_125_132": "all families best case, 125 °C, 1.32 V",
+    "res_bcs_125_132": "resistor and capacitor best case, 125 °C, 1.32 V",
+    "res_bcs_m40_132": "resistor and capacitor best case, −40 °C, 1.32 V",
+    "tt_27_132": "typical, 27 °C, 1.32 V",
+    "res_wcs_125_132": "resistor and capacitor worst case, 125 °C, 1.32 V",
+    "sf_125_132": "slow NMOS, fast PMOS, 125 °C, 1.32 V",
 }
 STEPS = (0.40, 0.45, 0.50, 0.55)
 NODES = ("vsense", "oa", "na", "tail", "nb", "cmp_b", "cmp", "flt", "rst_i")
@@ -216,7 +218,7 @@ def unit_key(name: str, label: str) -> str:
     return uid(name) if label == "export" else f"{uid(name)}_{label}"
 
 
-def submit(directory: Path, netlists: dict[str, Path] = ()) -> int:
+def submit(directory: Path, netlists: dict[str, Path] = (), points: dict[str, str] = POINTS) -> int:
     """One deck per point and netlist: the export alone by default, or each
     named candidate beside it (`--netlist NAME=FILE`, repeated)."""
     (directory / "decks").mkdir(parents=True, exist_ok=False)
@@ -224,7 +226,7 @@ def submit(directory: Path, netlists: dict[str, Path] = ()) -> int:
     entries = []
     for label, path in sources.items():
         netlist = path.read_text()
-        for name in POINTS:
+        for name in points:
             key = unit_key(name, label)
             (directory / "decks" / f"{key}.spice").write_text(deck(name, netlist, key))
             entries.append({"id": key, "deck": f"decks/{key}.spice", "timeout_s": UNIT_TIMEOUT_S})
@@ -253,18 +255,18 @@ def fmt(x, scale=1.0, digits=3, unit=""):
     return "n/a" if x is None else f"{x * scale:.{digits}f}{unit}"
 
 
-def summary(directory: Path) -> int:
+def summary(directory: Path, points: dict[str, str] = POINTS) -> int:
     """One block per unit from its stdout transcript."""
     for path in sorted(directory.glob("artifacts/*/stdout.bin")):
         text = path.read_text()
         stem = path.parent.name.removeprefix("step_")
         # A candidate deck is named after its point and its netlist's label.
-        name = next(p for p in sorted(POINTS, key=len, reverse=True) if stem == p or stem.startswith(p + "_"))
+        name = next(p for p in sorted(points, key=len, reverse=True) if stem == p or stem.startswith(p + "_"))
         label = stem[len(name):]
         label = f" (`{label.removeprefix('_')}`)" if label else ""
         vc = parse_point(name)[2]
         _, _, marks = wave(vc)
-        print(f"### {name}{label}\n\n{POINTS.get(name, '')}.\n")
+        print(f"### {name}{label}\n\n{points.get(name, '')}.\n")
         if "m_step40_low" not in text and "m_step40_at_deadline" not in text:
             print("No transcript.\n")
             continue
@@ -299,10 +301,11 @@ def summary(directory: Path) -> int:
     return 0
 
 
-def verify(directory: Path, report: dict, sources: dict[str, Path]) -> dict[str, str]:
+def verify(directory: Path, report: dict, sources: dict[str, Path],
+           points: dict[str, str] = POINTS) -> dict[str, str]:
     """Unit -> transcript, only if the report holds exactly the decks these
     netlists generate, each passed, with its own complete transcript."""
-    expected = {unit_key(name, label): (name, path) for label, path in sources.items() for name in POINTS}
+    expected = {unit_key(name, label): (name, path) for label, path in sources.items() for name in points}
     ids = [u["id"] for u in report.get("units", [])]
     if sorted(ids) != sorted(expected):
         raise SystemExit(f"report units differ from the expected decks: missing "
@@ -332,7 +335,7 @@ def verify(directory: Path, report: dict, sources: dict[str, Path]) -> dict[str,
 
 
 def record(directory: Path, record_id: str | None = None, netlists: dict[str, Path] = {},
-           note: str | None = None) -> int:
+           note: str | None = None, points: dict[str, str] = POINTS) -> int:
     """Append-only record of a finished probe: the summary tables, every deck's
     transcript, the klt report and each probed netlist's SHA-256."""
     record_id = record_id or directory.name
@@ -343,7 +346,7 @@ def record(directory: Path, record_id: str | None = None, netlists: dict[str, Pa
     report = json.loads((directory / "report.json").read_text())
     units = {u["id"]: u for u in report["units"]}
     sources = {"export": run.NETLIST, **netlists}
-    streams = verify(directory, report, sources)
+    streams = verify(directory, report, sources, points)
     lines = [f"# Record {record_id}: por_reset released-to-step probe (issue #83)", "",
              f"Probe of `design/por_reset.spice` and {len(netlists)} candidate(s) on the batch "
              f"fleet: job `{report['environment']['remote']['job_id']}`, "
@@ -364,14 +367,14 @@ def record(directory: Path, record_id: str | None = None, netlists: dict[str, Pa
               "falling trip less 50 mV, interpolated on the generated falling edge, to "
               "`RST_N <= 0.20 V`; the deadline column reads the pin 3 µs after that entry, and the next "
               "column the highest pin from there to the recovery. The trips are the committed export's "
-              "campaign values (" + ", ".join(f"`{n}` {sample_trip(n):.4f} V" for n in POINTS) + "); "
+              "campaign values (" + ", ".join(f"`{n}` {sample_trip(n):.4f} V" for n in points) + "); "
               "a candidate has no trip of its own and is timed with the export's.",
               "- The node table reads the supply, the divider, the comparator's internal nodes, the "
               "filter node, the output inverter and the loaded pin at fixed delays after the 0.40 V fall.",
               "- Dip edges are 100 ns (10–90 %); the load is 10 pF and 100 kΩ to the ideal supply; the "
               "reference is ideal at 0.75 V. Every traced window, including the dip's whole 10 µs "
               "recovery, holds a largest step of 10 ns.", ""]
-    lines += summary_lines(directory)
+    lines += summary_lines(directory, points)
     text = "\n".join(lines) + "\n"
     bundle.mkdir(parents=True)
     files = {"report.json.gz": gzip.compress((directory / "report.json").read_bytes(), mtime=0),
@@ -385,11 +388,11 @@ def record(directory: Path, record_id: str | None = None, netlists: dict[str, Pa
     return 0
 
 
-def summary_lines(directory: Path) -> list[str]:
+def summary_lines(directory: Path, points: dict[str, str] = POINTS) -> list[str]:
     out = io.StringIO()
     stdout, sys.stdout = sys.stdout, out
     try:
-        summary(directory)
+        summary(directory, points)
     finally:
         sys.stdout = stdout
     return out.getvalue().rstrip("\n").splitlines()
@@ -406,15 +409,13 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--wide", action="store_true",
                         help="probe WIDE_POINTS instead of POINTS; pass it to submit, summary and record alike")
     a = parser.parse_args(argv)
-    if a.wide:
-        POINTS.clear()
-        POINTS.update(WIDE_POINTS)
+    points = WIDE_POINTS if a.wide else POINTS
     if a.command == "record":
         candidates = {}
         for item in a.netlist:
             label, _, file = item.partition("=")
             candidates[label] = Path(file)
-        return record(a.directory.resolve(), a.record_id, candidates, a.note)
+        return record(a.directory.resolve(), a.record_id, candidates, a.note, points)
     if a.command == "submit":
         candidates = {}
         for item in a.netlist:
@@ -422,8 +423,8 @@ def main(argv: list[str]) -> int:
             if not label or not file or label == "export" or not re.fullmatch(r"\w+", label):
                 parser.error(f"--netlist expects NAME=FILE with a plain NAME: {item!r}")
             candidates[label] = Path(file)
-        return submit(a.directory.resolve(), candidates)
-    return summary(a.directory)
+        return submit(a.directory.resolve(), candidates, points)
+    return summary(a.directory, points)
 
 
 if __name__ == "__main__":

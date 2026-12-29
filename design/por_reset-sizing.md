@@ -1021,7 +1021,8 @@ Records:
   points. The leak also takes most of the clamp's strength at −40 °C: `vd`
   misses at `fs` (3.042 µs, 1.20 V), `ss` (3.590 and 3.597 µs) and `wcs`
   (4.265, 4.140 and 4.145 µs at 1.08, 1.20 and 1.32 V). The lowest tested
-  step it meets and holds at every point is 0.50 V.
+  step at which every point reaches valid low by the deadline and stays low
+  from the deadline onward is 0.50 V.
 - With the bias-gate leak, `f` meets the 0.40 V step at 15 points
   (1.629 to 2.797 µs) and fails the dip at `bcs`, `res_bcs` and `sf`,
   125 °C, and `tt`, 27 °C, all from 1.32 V. There the coupled step leaves
@@ -1029,11 +1030,14 @@ Records:
 - `wcs`, −40 °C from 1.08 V was missed by every variant (3.6 µs at best).
   The filter node starts about 0.3 V above the 0.4 V rail there, and no
   tested `XPK` width gave a useful current at that drive. Its lowest tested
-  passing step is 0.50 V.
+  step at valid low from the deadline onward is 0.50 V.
 - The comparator change is still needed: `x` misses at six points, up to
   35 µs.
 
-**Not established.** No variant was run on the 99-unit grid, so rows 2 and
+**Not established.** The lowest step at which the pin stays low from its
+first assertion, not only from the deadline, is unverified for every variant:
+the probe times the first falling crossing and does not look for a later rise
+before the deadline, as the full campaign's `relapse` measurement does. No variant was run on the 99-unit grid, so rows 2 and
 3, both cold ramps, the trip − 50 mV fault, the `nocap` controls, row 4d and
 supply current are unmeasured for all of them, and each step is timed with
 the export's falling trip. The fleet refused the last launches with

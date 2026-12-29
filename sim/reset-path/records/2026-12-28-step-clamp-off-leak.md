@@ -25,7 +25,7 @@ The same clamp with a second leak, an NMOS with its gate at vss (XNKH). a, b, c:
 
 ### bcs_125_132
 
-fast, hot, highest supply.
+all families best case, 125 °C, 1.32 V.
 
 - **dip**: `flt` minimum 0.404 V; pin minimum 0.596 V, maximum 1.318 V; `cmp` crosses half-rail at 0.156 µs and 1.277 µs from the fall; smallest pin margin above half-rail 0.287 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.040 V; pin minimum 0.000 V, maximum 1.318 V; `cmp` crosses half-rail at 0.156 µs and n/a µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
@@ -51,7 +51,7 @@ fast, hot, highest supply.
 
 ### bcs_125_132 (`a1`)
 
-fast, hot, highest supply.
+all families best case, 125 °C, 1.32 V.
 
 - **dip**: `flt` minimum 0.233 V; pin minimum 0.595 V, maximum 1.318 V; `cmp` crosses half-rail at 0.177 µs and 1.254 µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.016 V; pin minimum 0.000 V, maximum 1.318 V; `cmp` crosses half-rail at 0.177 µs and n/a µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
@@ -77,7 +77,7 @@ fast, hot, highest supply.
 
 ### bcs_125_132 (`a2`)
 
-fast, hot, highest supply.
+all families best case, 125 °C, 1.32 V.
 
 - **dip**: `flt` minimum 0.247 V; pin minimum 0.595 V, maximum 1.318 V; `cmp` crosses half-rail at 0.177 µs and 1.254 µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.017 V; pin minimum 0.000 V, maximum 1.318 V; `cmp` crosses half-rail at 0.177 µs and n/a µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
@@ -103,7 +103,7 @@ fast, hot, highest supply.
 
 ### bcs_125_132 (`a3`)
 
-fast, hot, highest supply.
+all families best case, 125 °C, 1.32 V.
 
 - **dip**: `flt` minimum 0.288 V; pin minimum 0.596 V, maximum 1.318 V; `cmp` crosses half-rail at 0.177 µs and 1.254 µs from the fall; smallest pin margin above half-rail 0.286 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.021 V; pin minimum 0.000 V, maximum 1.318 V; `cmp` crosses half-rail at 0.177 µs and n/a µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
@@ -129,7 +129,7 @@ fast, hot, highest supply.
 
 ### bcs_125_132 (`b1`)
 
-fast, hot, highest supply.
+all families best case, 125 °C, 1.32 V.
 
 - **dip**: `flt` minimum 0.208 V; pin minimum 0.594 V, maximum 1.318 V; `cmp` crosses half-rail at 0.177 µs and 1.254 µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.014 V; pin minimum 0.000 V, maximum 1.318 V; `cmp` crosses half-rail at 0.177 µs and n/a µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
@@ -155,7 +155,7 @@ fast, hot, highest supply.
 
 ### bcs_125_132 (`b2`)
 
-fast, hot, highest supply.
+all families best case, 125 °C, 1.32 V.
 
 - **dip**: `flt` minimum 0.225 V; pin minimum 0.595 V, maximum 1.318 V; `cmp` crosses half-rail at 0.177 µs and 1.254 µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.016 V; pin minimum 0.000 V, maximum 1.318 V; `cmp` crosses half-rail at 0.177 µs and n/a µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
@@ -181,7 +181,7 @@ fast, hot, highest supply.
 
 ### bcs_125_132 (`b3`)
 
-fast, hot, highest supply.
+all families best case, 125 °C, 1.32 V.
 
 - **dip**: `flt` minimum 0.280 V; pin minimum 0.596 V, maximum 1.318 V; `cmp` crosses half-rail at 0.177 µs and 1.254 µs from the fall; smallest pin margin above half-rail 0.286 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.021 V; pin minimum 0.000 V, maximum 1.318 V; `cmp` crosses half-rail at 0.177 µs and n/a µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
@@ -207,7 +207,7 @@ fast, hot, highest supply.
 
 ### bcs_125_132 (`c1`)
 
-fast, hot, highest supply.
+all families best case, 125 °C, 1.32 V.
 
 - **dip**: `flt` minimum 0.135 V; pin minimum 0.000 V, maximum 1.318 V; `cmp` crosses half-rail at 0.177 µs and 1.254 µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.009 V; pin minimum 0.000 V, maximum 1.318 V; `cmp` crosses half-rail at 0.177 µs and n/a µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
@@ -233,7 +233,7 @@ fast, hot, highest supply.
 
 ### bcs_125_132 (`c2`)
 
-fast, hot, highest supply.
+all families best case, 125 °C, 1.32 V.
 
 - **dip**: `flt` minimum 0.181 V; pin minimum 0.586 V, maximum 1.318 V; `cmp` crosses half-rail at 0.177 µs and 1.254 µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.013 V; pin minimum 0.000 V, maximum 1.318 V; `cmp` crosses half-rail at 0.177 µs and n/a µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
@@ -259,7 +259,7 @@ fast, hot, highest supply.
 
 ### bcs_125_132 (`c3`)
 
-fast, hot, highest supply.
+all families best case, 125 °C, 1.32 V.
 
 - **dip**: `flt` minimum 0.315 V; pin minimum 0.596 V, maximum 1.318 V; `cmp` crosses half-rail at 0.177 µs and 1.254 µs from the fall; smallest pin margin above half-rail 0.286 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.025 V; pin minimum 0.000 V, maximum 1.318 V; `cmp` crosses half-rail at 0.177 µs and n/a µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
@@ -285,7 +285,7 @@ fast, hot, highest supply.
 
 ### bcs_m40_108
 
-fastest filter and comparator at the lowest supply: the 1 µs dip's limiting point.
+all families best case, −40 °C, 1.08 V.
 
 - **dip**: `flt` minimum 0.327 V; pin minimum 0.600 V, maximum 1.080 V; `cmp` crosses half-rail at 0.152 µs and 1.319 µs from the fall; smallest pin margin above half-rail 0.294 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.023 V; pin minimum 0.000 V, maximum 1.080 V; `cmp` crosses half-rail at 0.152 µs and n/a µs from the fall; smallest pin margin above half-rail -0.535 V; largest step 9.90 ns.
@@ -311,7 +311,7 @@ fastest filter and comparator at the lowest supply: the 1 µs dip's limiting poi
 
 ### bcs_m40_108 (`a1`)
 
-fastest filter and comparator at the lowest supply: the 1 µs dip's limiting point.
+all families best case, −40 °C, 1.08 V.
 
 - **dip**: `flt` minimum 0.321 V; pin minimum 0.600 V, maximum 1.080 V; `cmp` crosses half-rail at 0.146 µs and 1.292 µs from the fall; smallest pin margin above half-rail 0.294 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.022 V; pin minimum 0.000 V, maximum 1.080 V; `cmp` crosses half-rail at 0.146 µs and n/a µs from the fall; smallest pin margin above half-rail -0.535 V; largest step 9.90 ns.
@@ -337,7 +337,7 @@ fastest filter and comparator at the lowest supply: the 1 µs dip's limiting poi
 
 ### bcs_m40_108 (`a2`)
 
-fastest filter and comparator at the lowest supply: the 1 µs dip's limiting point.
+all families best case, −40 °C, 1.08 V.
 
 - **dip**: `flt` minimum 0.321 V; pin minimum 0.600 V, maximum 1.080 V; `cmp` crosses half-rail at 0.146 µs and 1.292 µs from the fall; smallest pin margin above half-rail 0.294 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.022 V; pin minimum 0.000 V, maximum 1.080 V; `cmp` crosses half-rail at 0.146 µs and n/a µs from the fall; smallest pin margin above half-rail -0.536 V; largest step 9.90 ns.
@@ -363,7 +363,7 @@ fastest filter and comparator at the lowest supply: the 1 µs dip's limiting poi
 
 ### bcs_m40_108 (`a3`)
 
-fastest filter and comparator at the lowest supply: the 1 µs dip's limiting point.
+all families best case, −40 °C, 1.08 V.
 
 - **dip**: `flt` minimum 0.321 V; pin minimum 0.600 V, maximum 1.080 V; `cmp` crosses half-rail at 0.146 µs and 1.292 µs from the fall; smallest pin margin above half-rail 0.294 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.022 V; pin minimum 0.000 V, maximum 1.080 V; `cmp` crosses half-rail at 0.146 µs and n/a µs from the fall; smallest pin margin above half-rail -0.536 V; largest step 9.90 ns.
@@ -389,7 +389,7 @@ fastest filter and comparator at the lowest supply: the 1 µs dip's limiting poi
 
 ### bcs_m40_108 (`b1`)
 
-fastest filter and comparator at the lowest supply: the 1 µs dip's limiting point.
+all families best case, −40 °C, 1.08 V.
 
 - **dip**: `flt` minimum 0.321 V; pin minimum 0.600 V, maximum 1.080 V; `cmp` crosses half-rail at 0.146 µs and 1.292 µs from the fall; smallest pin margin above half-rail 0.294 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.022 V; pin minimum 0.000 V, maximum 1.080 V; `cmp` crosses half-rail at 0.146 µs and n/a µs from the fall; smallest pin margin above half-rail -0.536 V; largest step 9.90 ns.
@@ -415,7 +415,7 @@ fastest filter and comparator at the lowest supply: the 1 µs dip's limiting poi
 
 ### bcs_m40_108 (`b2`)
 
-fastest filter and comparator at the lowest supply: the 1 µs dip's limiting point.
+all families best case, −40 °C, 1.08 V.
 
 - **dip**: `flt` minimum 0.321 V; pin minimum 0.600 V, maximum 1.080 V; `cmp` crosses half-rail at 0.146 µs and 1.292 µs from the fall; smallest pin margin above half-rail 0.294 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.022 V; pin minimum 0.000 V, maximum 1.080 V; `cmp` crosses half-rail at 0.146 µs and n/a µs from the fall; smallest pin margin above half-rail -0.536 V; largest step 9.90 ns.
@@ -441,7 +441,7 @@ fastest filter and comparator at the lowest supply: the 1 µs dip's limiting poi
 
 ### bcs_m40_108 (`b3`)
 
-fastest filter and comparator at the lowest supply: the 1 µs dip's limiting point.
+all families best case, −40 °C, 1.08 V.
 
 - **dip**: `flt` minimum 0.321 V; pin minimum 0.600 V, maximum 1.080 V; `cmp` crosses half-rail at 0.146 µs and 1.292 µs from the fall; smallest pin margin above half-rail 0.294 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.022 V; pin minimum 0.000 V, maximum 1.080 V; `cmp` crosses half-rail at 0.146 µs and n/a µs from the fall; smallest pin margin above half-rail -0.536 V; largest step 9.90 ns.
@@ -467,7 +467,7 @@ fastest filter and comparator at the lowest supply: the 1 µs dip's limiting poi
 
 ### bcs_m40_108 (`c1`)
 
-fastest filter and comparator at the lowest supply: the 1 µs dip's limiting point.
+all families best case, −40 °C, 1.08 V.
 
 - **dip**: `flt` minimum 0.323 V; pin minimum 0.600 V, maximum 1.080 V; `cmp` crosses half-rail at 0.146 µs and 1.292 µs from the fall; smallest pin margin above half-rail 0.294 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.022 V; pin minimum 0.000 V, maximum 1.080 V; `cmp` crosses half-rail at 0.146 µs and n/a µs from the fall; smallest pin margin above half-rail -0.536 V; largest step 9.90 ns.
@@ -493,7 +493,7 @@ fastest filter and comparator at the lowest supply: the 1 µs dip's limiting poi
 
 ### bcs_m40_108 (`c2`)
 
-fastest filter and comparator at the lowest supply: the 1 µs dip's limiting point.
+all families best case, −40 °C, 1.08 V.
 
 - **dip**: `flt` minimum 0.323 V; pin minimum 0.600 V, maximum 1.080 V; `cmp` crosses half-rail at 0.146 µs and 1.292 µs from the fall; smallest pin margin above half-rail 0.294 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.022 V; pin minimum 0.000 V, maximum 1.080 V; `cmp` crosses half-rail at 0.146 µs and n/a µs from the fall; smallest pin margin above half-rail -0.536 V; largest step 9.90 ns.
@@ -519,7 +519,7 @@ fastest filter and comparator at the lowest supply: the 1 µs dip's limiting poi
 
 ### bcs_m40_108 (`c3`)
 
-fastest filter and comparator at the lowest supply: the 1 µs dip's limiting point.
+all families best case, −40 °C, 1.08 V.
 
 - **dip**: `flt` minimum 0.323 V; pin minimum 0.600 V, maximum 1.080 V; `cmp` crosses half-rail at 0.146 µs and 1.292 µs from the fall; smallest pin margin above half-rail 0.294 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.022 V; pin minimum 0.000 V, maximum 1.080 V; `cmp` crosses half-rail at 0.146 µs and n/a µs from the fall; smallest pin margin above half-rail -0.536 V; largest step 9.90 ns.
@@ -545,7 +545,7 @@ fastest filter and comparator at the lowest supply: the 1 µs dip's limiting poi
 
 ### ff_125_132
 
-fast MOS, hot, highest supply.
+fast MOS, 125 °C, 1.32 V.
 
 - **dip**: `flt` minimum 0.471 V; pin minimum 0.596 V, maximum 1.318 V; `cmp` crosses half-rail at 0.160 µs and 1.284 µs from the fall; smallest pin margin above half-rail 0.287 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.081 V; pin minimum 0.000 V, maximum 1.318 V; `cmp` crosses half-rail at 0.160 µs and n/a µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
@@ -571,7 +571,7 @@ fast MOS, hot, highest supply.
 
 ### ff_125_132 (`a1`)
 
-fast MOS, hot, highest supply.
+fast MOS, 125 °C, 1.32 V.
 
 - **dip**: `flt` minimum 0.287 V; pin minimum 0.596 V, maximum 1.318 V; `cmp` crosses half-rail at 0.189 µs and 1.258 µs from the fall; smallest pin margin above half-rail 0.286 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.034 V; pin minimum 0.000 V, maximum 1.318 V; `cmp` crosses half-rail at 0.189 µs and n/a µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
@@ -597,7 +597,7 @@ fast MOS, hot, highest supply.
 
 ### ff_125_132 (`a2`)
 
-fast MOS, hot, highest supply.
+fast MOS, 125 °C, 1.32 V.
 
 - **dip**: `flt` minimum 0.299 V; pin minimum 0.596 V, maximum 1.318 V; `cmp` crosses half-rail at 0.189 µs and 1.259 µs from the fall; smallest pin margin above half-rail 0.286 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.036 V; pin minimum 0.000 V, maximum 1.318 V; `cmp` crosses half-rail at 0.189 µs and n/a µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
@@ -623,7 +623,7 @@ fast MOS, hot, highest supply.
 
 ### ff_125_132 (`a3`)
 
-fast MOS, hot, highest supply.
+fast MOS, 125 °C, 1.32 V.
 
 - **dip**: `flt` minimum 0.344 V; pin minimum 0.596 V, maximum 1.318 V; `cmp` crosses half-rail at 0.189 µs and 1.259 µs from the fall; smallest pin margin above half-rail 0.286 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.045 V; pin minimum 0.000 V, maximum 1.318 V; `cmp` crosses half-rail at 0.189 µs and n/a µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
@@ -649,7 +649,7 @@ fast MOS, hot, highest supply.
 
 ### ff_125_132 (`b1`)
 
-fast MOS, hot, highest supply.
+fast MOS, 125 °C, 1.32 V.
 
 - **dip**: `flt` minimum 0.263 V; pin minimum 0.596 V, maximum 1.318 V; `cmp` crosses half-rail at 0.189 µs and 1.259 µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.031 V; pin minimum 0.000 V, maximum 1.318 V; `cmp` crosses half-rail at 0.189 µs and n/a µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
@@ -675,7 +675,7 @@ fast MOS, hot, highest supply.
 
 ### ff_125_132 (`b2`)
 
-fast MOS, hot, highest supply.
+fast MOS, 125 °C, 1.32 V.
 
 - **dip**: `flt` minimum 0.281 V; pin minimum 0.596 V, maximum 1.318 V; `cmp` crosses half-rail at 0.189 µs and 1.259 µs from the fall; smallest pin margin above half-rail 0.286 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.034 V; pin minimum 0.000 V, maximum 1.318 V; `cmp` crosses half-rail at 0.189 µs and n/a µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
@@ -701,7 +701,7 @@ fast MOS, hot, highest supply.
 
 ### ff_125_132 (`b3`)
 
-fast MOS, hot, highest supply.
+fast MOS, 125 °C, 1.32 V.
 
 - **dip**: `flt` minimum 0.335 V; pin minimum 0.596 V, maximum 1.318 V; `cmp` crosses half-rail at 0.189 µs and 1.259 µs from the fall; smallest pin margin above half-rail 0.286 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.044 V; pin minimum 0.000 V, maximum 1.318 V; `cmp` crosses half-rail at 0.189 µs and n/a µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
@@ -727,7 +727,7 @@ fast MOS, hot, highest supply.
 
 ### ff_125_132 (`c1`)
 
-fast MOS, hot, highest supply.
+fast MOS, 125 °C, 1.32 V.
 
 - **dip**: `flt` minimum 0.175 V; pin minimum 0.581 V, maximum 1.318 V; `cmp` crosses half-rail at 0.189 µs and 1.259 µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.019 V; pin minimum 0.000 V, maximum 1.318 V; `cmp` crosses half-rail at 0.189 µs and n/a µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
@@ -753,7 +753,7 @@ fast MOS, hot, highest supply.
 
 ### ff_125_132 (`c2`)
 
-fast MOS, hot, highest supply.
+fast MOS, 125 °C, 1.32 V.
 
 - **dip**: `flt` minimum 0.236 V; pin minimum 0.595 V, maximum 1.318 V; `cmp` crosses half-rail at 0.189 µs and 1.259 µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.027 V; pin minimum 0.000 V, maximum 1.318 V; `cmp` crosses half-rail at 0.189 µs and n/a µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
@@ -779,7 +779,7 @@ fast MOS, hot, highest supply.
 
 ### ff_125_132 (`c3`)
 
-fast MOS, hot, highest supply.
+fast MOS, 125 °C, 1.32 V.
 
 - **dip**: `flt` minimum 0.369 V; pin minimum 0.596 V, maximum 1.318 V; `cmp` crosses half-rail at 0.189 µs and 1.259 µs from the fall; smallest pin margin above half-rail 0.287 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.052 V; pin minimum 0.000 V, maximum 1.318 V; `cmp` crosses half-rail at 0.189 µs and n/a µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
@@ -805,7 +805,7 @@ fast MOS, hot, highest supply.
 
 ### fs_125_132
 
-the export's smallest dip margin.
+fast NMOS, slow PMOS, 125 °C, 1.32 V.
 
 - **dip**: `flt` minimum 0.475 V; pin minimum 0.597 V, maximum 1.319 V; `cmp` crosses half-rail at 0.173 µs and 1.282 µs from the fall; smallest pin margin above half-rail 0.285 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.077 V; pin minimum 0.000 V, maximum 1.319 V; `cmp` crosses half-rail at 0.173 µs and n/a µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
@@ -831,7 +831,7 @@ the export's smallest dip margin.
 
 ### fs_125_132 (`a1`)
 
-the export's smallest dip margin.
+fast NMOS, slow PMOS, 125 °C, 1.32 V.
 
 - **dip**: `flt` minimum 0.287 V; pin minimum 0.597 V, maximum 1.319 V; `cmp` crosses half-rail at 0.190 µs and 1.257 µs from the fall; smallest pin margin above half-rail 0.284 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.034 V; pin minimum 0.000 V, maximum 1.319 V; `cmp` crosses half-rail at 0.190 µs and n/a µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
@@ -857,7 +857,7 @@ the export's smallest dip margin.
 
 ### fs_125_132 (`a2`)
 
-the export's smallest dip margin.
+fast NMOS, slow PMOS, 125 °C, 1.32 V.
 
 - **dip**: `flt` minimum 0.291 V; pin minimum 0.597 V, maximum 1.319 V; `cmp` crosses half-rail at 0.190 µs and 1.257 µs from the fall; smallest pin margin above half-rail 0.284 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.035 V; pin minimum 0.000 V, maximum 1.319 V; `cmp` crosses half-rail at 0.190 µs and n/a µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
@@ -883,7 +883,7 @@ the export's smallest dip margin.
 
 ### fs_125_132 (`a3`)
 
-the export's smallest dip margin.
+fast NMOS, slow PMOS, 125 °C, 1.32 V.
 
 - **dip**: `flt` minimum 0.336 V; pin minimum 0.597 V, maximum 1.319 V; `cmp` crosses half-rail at 0.190 µs and 1.257 µs from the fall; smallest pin margin above half-rail 0.284 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.043 V; pin minimum 0.000 V, maximum 1.319 V; `cmp` crosses half-rail at 0.190 µs and n/a µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
@@ -909,7 +909,7 @@ the export's smallest dip margin.
 
 ### fs_125_132 (`b1`)
 
-the export's smallest dip margin.
+fast NMOS, slow PMOS, 125 °C, 1.32 V.
 
 - **dip**: `flt` minimum 0.252 V; pin minimum 0.597 V, maximum 1.319 V; `cmp` crosses half-rail at 0.190 µs and 1.257 µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.029 V; pin minimum 0.000 V, maximum 1.319 V; `cmp` crosses half-rail at 0.190 µs and n/a µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
@@ -935,7 +935,7 @@ the export's smallest dip margin.
 
 ### fs_125_132 (`b2`)
 
-the export's smallest dip margin.
+fast NMOS, slow PMOS, 125 °C, 1.32 V.
 
 - **dip**: `flt` minimum 0.262 V; pin minimum 0.597 V, maximum 1.319 V; `cmp` crosses half-rail at 0.190 µs and 1.257 µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.031 V; pin minimum 0.000 V, maximum 1.319 V; `cmp` crosses half-rail at 0.190 µs and n/a µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
@@ -961,7 +961,7 @@ the export's smallest dip margin.
 
 ### fs_125_132 (`b3`)
 
-the export's smallest dip margin.
+fast NMOS, slow PMOS, 125 °C, 1.32 V.
 
 - **dip**: `flt` minimum 0.323 V; pin minimum 0.597 V, maximum 1.319 V; `cmp` crosses half-rail at 0.190 µs and 1.257 µs from the fall; smallest pin margin above half-rail 0.284 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.041 V; pin minimum 0.000 V, maximum 1.319 V; `cmp` crosses half-rail at 0.190 µs and n/a µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
@@ -987,7 +987,7 @@ the export's smallest dip margin.
 
 ### fs_125_132 (`c1`)
 
-the export's smallest dip margin.
+fast NMOS, slow PMOS, 125 °C, 1.32 V.
 
 - **dip**: `flt` minimum 0.262 V; pin minimum 0.597 V, maximum 1.319 V; `cmp` crosses half-rail at 0.191 µs and 1.257 µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.032 V; pin minimum 0.000 V, maximum 1.319 V; `cmp` crosses half-rail at 0.191 µs and n/a µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
@@ -1013,7 +1013,7 @@ the export's smallest dip margin.
 
 ### fs_125_132 (`c2`)
 
-the export's smallest dip margin.
+fast NMOS, slow PMOS, 125 °C, 1.32 V.
 
 - **dip**: `flt` minimum 0.314 V; pin minimum 0.597 V, maximum 1.319 V; `cmp` crosses half-rail at 0.191 µs and 1.257 µs from the fall; smallest pin margin above half-rail 0.284 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.040 V; pin minimum 0.000 V, maximum 1.319 V; `cmp` crosses half-rail at 0.191 µs and n/a µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
@@ -1039,7 +1039,7 @@ the export's smallest dip margin.
 
 ### fs_125_132 (`c3`)
 
-the export's smallest dip margin.
+fast NMOS, slow PMOS, 125 °C, 1.32 V.
 
 - **dip**: `flt` minimum 0.425 V; pin minimum 0.597 V, maximum 1.319 V; `cmp` crosses half-rail at 0.192 µs and 1.257 µs from the fall; smallest pin margin above half-rail 0.285 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.062 V; pin minimum 0.000 V, maximum 1.319 V; `cmp` crosses half-rail at 0.192 µs and n/a µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
@@ -1065,7 +1065,7 @@ the export's smallest dip margin.
 
 ### fs_m40_120
 
-the step takes 29 µs on the fleet.
+fast NMOS, slow PMOS, −40 °C, 1.20 V.
 
 - **dip**: `flt` minimum 0.435 V; pin minimum 0.600 V, maximum 1.200 V; `cmp` crosses half-rail at 0.203 µs and 1.294 µs from the fall; smallest pin margin above half-rail 0.289 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.051 V; pin minimum 0.000 V, maximum 1.200 V; `cmp` crosses half-rail at 0.203 µs and n/a µs from the fall; smallest pin margin above half-rail -0.600 V; largest step 9.90 ns.
@@ -1091,7 +1091,7 @@ the step takes 29 µs on the fleet.
 
 ### fs_m40_120 (`a1`)
 
-the step takes 29 µs on the fleet.
+fast NMOS, slow PMOS, −40 °C, 1.20 V.
 
 - **dip**: `flt` minimum 0.418 V; pin minimum 0.600 V, maximum 1.200 V; `cmp` crosses half-rail at 0.156 µs and 1.266 µs from the fall; smallest pin margin above half-rail 0.289 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.048 V; pin minimum 0.000 V, maximum 1.200 V; `cmp` crosses half-rail at 0.156 µs and n/a µs from the fall; smallest pin margin above half-rail -0.600 V; largest step 9.90 ns.
@@ -1117,7 +1117,7 @@ the step takes 29 µs on the fleet.
 
 ### fs_m40_120 (`a2`)
 
-the step takes 29 µs on the fleet.
+fast NMOS, slow PMOS, −40 °C, 1.20 V.
 
 - **dip**: `flt` minimum 0.418 V; pin minimum 0.600 V, maximum 1.200 V; `cmp` crosses half-rail at 0.156 µs and 1.266 µs from the fall; smallest pin margin above half-rail 0.289 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.048 V; pin minimum 0.000 V, maximum 1.200 V; `cmp` crosses half-rail at 0.156 µs and n/a µs from the fall; smallest pin margin above half-rail -0.600 V; largest step 9.90 ns.
@@ -1143,7 +1143,7 @@ the step takes 29 µs on the fleet.
 
 ### fs_m40_120 (`a3`)
 
-the step takes 29 µs on the fleet.
+fast NMOS, slow PMOS, −40 °C, 1.20 V.
 
 - **dip**: `flt` minimum 0.418 V; pin minimum 0.600 V, maximum 1.200 V; `cmp` crosses half-rail at 0.156 µs and 1.266 µs from the fall; smallest pin margin above half-rail 0.289 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.048 V; pin minimum 0.000 V, maximum 1.200 V; `cmp` crosses half-rail at 0.156 µs and n/a µs from the fall; smallest pin margin above half-rail -0.600 V; largest step 9.90 ns.
@@ -1169,7 +1169,7 @@ the step takes 29 µs on the fleet.
 
 ### fs_m40_120 (`b1`)
 
-the step takes 29 µs on the fleet.
+fast NMOS, slow PMOS, −40 °C, 1.20 V.
 
 - **dip**: `flt` minimum 0.419 V; pin minimum 0.600 V, maximum 1.200 V; `cmp` crosses half-rail at 0.156 µs and 1.266 µs from the fall; smallest pin margin above half-rail 0.289 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.048 V; pin minimum 0.000 V, maximum 1.200 V; `cmp` crosses half-rail at 0.156 µs and n/a µs from the fall; smallest pin margin above half-rail -0.600 V; largest step 9.90 ns.
@@ -1195,7 +1195,7 @@ the step takes 29 µs on the fleet.
 
 ### fs_m40_120 (`b2`)
 
-the step takes 29 µs on the fleet.
+fast NMOS, slow PMOS, −40 °C, 1.20 V.
 
 - **dip**: `flt` minimum 0.419 V; pin minimum 0.600 V, maximum 1.200 V; `cmp` crosses half-rail at 0.156 µs and 1.266 µs from the fall; smallest pin margin above half-rail 0.289 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.048 V; pin minimum 0.000 V, maximum 1.200 V; `cmp` crosses half-rail at 0.156 µs and n/a µs from the fall; smallest pin margin above half-rail -0.600 V; largest step 9.90 ns.
@@ -1221,7 +1221,7 @@ the step takes 29 µs on the fleet.
 
 ### fs_m40_120 (`b3`)
 
-the step takes 29 µs on the fleet.
+fast NMOS, slow PMOS, −40 °C, 1.20 V.
 
 - **dip**: `flt` minimum 0.419 V; pin minimum 0.600 V, maximum 1.200 V; `cmp` crosses half-rail at 0.156 µs and 1.266 µs from the fall; smallest pin margin above half-rail 0.289 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.048 V; pin minimum 0.000 V, maximum 1.200 V; `cmp` crosses half-rail at 0.156 µs and n/a µs from the fall; smallest pin margin above half-rail -0.600 V; largest step 9.90 ns.
@@ -1247,7 +1247,7 @@ the step takes 29 µs on the fleet.
 
 ### fs_m40_120 (`c1`)
 
-the step takes 29 µs on the fleet.
+fast NMOS, slow PMOS, −40 °C, 1.20 V.
 
 - **dip**: `flt` minimum 0.420 V; pin minimum 0.600 V, maximum 1.200 V; `cmp` crosses half-rail at 0.156 µs and 1.266 µs from the fall; smallest pin margin above half-rail 0.289 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.049 V; pin minimum 0.000 V, maximum 1.200 V; `cmp` crosses half-rail at 0.156 µs and n/a µs from the fall; smallest pin margin above half-rail -0.600 V; largest step 9.90 ns.
@@ -1273,7 +1273,7 @@ the step takes 29 µs on the fleet.
 
 ### fs_m40_120 (`c2`)
 
-the step takes 29 µs on the fleet.
+fast NMOS, slow PMOS, −40 °C, 1.20 V.
 
 - **dip**: `flt` minimum 0.420 V; pin minimum 0.600 V, maximum 1.200 V; `cmp` crosses half-rail at 0.156 µs and 1.266 µs from the fall; smallest pin margin above half-rail 0.289 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.049 V; pin minimum 0.000 V, maximum 1.200 V; `cmp` crosses half-rail at 0.156 µs and n/a µs from the fall; smallest pin margin above half-rail -0.600 V; largest step 9.90 ns.
@@ -1299,7 +1299,7 @@ the step takes 29 µs on the fleet.
 
 ### fs_m40_120 (`c3`)
 
-the step takes 29 µs on the fleet.
+fast NMOS, slow PMOS, −40 °C, 1.20 V.
 
 - **dip**: `flt` minimum 0.420 V; pin minimum 0.600 V, maximum 1.200 V; `cmp` crosses half-rail at 0.156 µs and 1.266 µs from the fall; smallest pin margin above half-rail 0.289 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.049 V; pin minimum 0.000 V, maximum 1.200 V; `cmp` crosses half-rail at 0.156 µs and n/a µs from the fall; smallest pin margin above half-rail -0.600 V; largest step 9.90 ns.
@@ -1325,7 +1325,7 @@ the step takes 29 µs on the fleet.
 
 ### res_bcs_125_132
 
-short filter, hot, highest supply.
+resistor and capacitor best case, 125 °C, 1.32 V.
 
 - **dip**: `flt` minimum 0.408 V; pin minimum 0.599 V, maximum 1.319 V; `cmp` crosses half-rail at 0.165 µs and 1.277 µs from the fall; smallest pin margin above half-rail 0.287 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.039 V; pin minimum 0.000 V, maximum 1.319 V; `cmp` crosses half-rail at 0.165 µs and n/a µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
@@ -1351,7 +1351,7 @@ short filter, hot, highest supply.
 
 ### res_bcs_125_132 (`a1`)
 
-short filter, hot, highest supply.
+resistor and capacitor best case, 125 °C, 1.32 V.
 
 - **dip**: `flt` minimum 0.219 V; pin minimum 0.598 V, maximum 1.319 V; `cmp` crosses half-rail at 0.171 µs and 1.256 µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.016 V; pin minimum 0.000 V, maximum 1.319 V; `cmp` crosses half-rail at 0.171 µs and n/a µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
@@ -1377,7 +1377,7 @@ short filter, hot, highest supply.
 
 ### res_bcs_125_132 (`a2`)
 
-short filter, hot, highest supply.
+resistor and capacitor best case, 125 °C, 1.32 V.
 
 - **dip**: `flt` minimum 0.213 V; pin minimum 0.598 V, maximum 1.319 V; `cmp` crosses half-rail at 0.171 µs and 1.256 µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.016 V; pin minimum 0.000 V, maximum 1.319 V; `cmp` crosses half-rail at 0.171 µs and n/a µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
@@ -1403,7 +1403,7 @@ short filter, hot, highest supply.
 
 ### res_bcs_125_132 (`a3`)
 
-short filter, hot, highest supply.
+resistor and capacitor best case, 125 °C, 1.32 V.
 
 - **dip**: `flt` minimum 0.230 V; pin minimum 0.598 V, maximum 1.319 V; `cmp` crosses half-rail at 0.171 µs and 1.256 µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.017 V; pin minimum 0.000 V, maximum 1.319 V; `cmp` crosses half-rail at 0.171 µs and n/a µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
@@ -1429,7 +1429,7 @@ short filter, hot, highest supply.
 
 ### res_bcs_125_132 (`b1`)
 
-short filter, hot, highest supply.
+resistor and capacitor best case, 125 °C, 1.32 V.
 
 - **dip**: `flt` minimum 0.193 V; pin minimum 0.597 V, maximum 1.319 V; `cmp` crosses half-rail at 0.171 µs and 1.256 µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.014 V; pin minimum 0.000 V, maximum 1.319 V; `cmp` crosses half-rail at 0.171 µs and n/a µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
@@ -1455,7 +1455,7 @@ short filter, hot, highest supply.
 
 ### res_bcs_125_132 (`b2`)
 
-short filter, hot, highest supply.
+resistor and capacitor best case, 125 °C, 1.32 V.
 
 - **dip**: `flt` minimum 0.190 V; pin minimum 0.597 V, maximum 1.319 V; `cmp` crosses half-rail at 0.171 µs and 1.256 µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.014 V; pin minimum 0.000 V, maximum 1.319 V; `cmp` crosses half-rail at 0.171 µs and n/a µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
@@ -1481,7 +1481,7 @@ short filter, hot, highest supply.
 
 ### res_bcs_125_132 (`b3`)
 
-short filter, hot, highest supply.
+resistor and capacitor best case, 125 °C, 1.32 V.
 
 - **dip**: `flt` minimum 0.218 V; pin minimum 0.598 V, maximum 1.319 V; `cmp` crosses half-rail at 0.171 µs and 1.256 µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.016 V; pin minimum 0.000 V, maximum 1.319 V; `cmp` crosses half-rail at 0.171 µs and n/a µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
@@ -1507,7 +1507,7 @@ short filter, hot, highest supply.
 
 ### res_bcs_125_132 (`c1`)
 
-short filter, hot, highest supply.
+resistor and capacitor best case, 125 °C, 1.32 V.
 
 - **dip**: `flt` minimum 0.081 V; pin minimum 0.000 V, maximum 1.319 V; `cmp` crosses half-rail at 0.171 µs and 1.256 µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.006 V; pin minimum 0.000 V, maximum 1.319 V; `cmp` crosses half-rail at 0.171 µs and n/a µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
@@ -1533,7 +1533,7 @@ short filter, hot, highest supply.
 
 ### res_bcs_125_132 (`c2`)
 
-short filter, hot, highest supply.
+resistor and capacitor best case, 125 °C, 1.32 V.
 
 - **dip**: `flt` minimum 0.112 V; pin minimum 0.000 V, maximum 1.319 V; `cmp` crosses half-rail at 0.171 µs and 1.256 µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.008 V; pin minimum 0.000 V, maximum 1.319 V; `cmp` crosses half-rail at 0.171 µs and n/a µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
@@ -1559,7 +1559,7 @@ short filter, hot, highest supply.
 
 ### res_bcs_125_132 (`c3`)
 
-short filter, hot, highest supply.
+resistor and capacitor best case, 125 °C, 1.32 V.
 
 - **dip**: `flt` minimum 0.286 V; pin minimum 0.599 V, maximum 1.319 V; `cmp` crosses half-rail at 0.171 µs and 1.256 µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.022 V; pin minimum 0.000 V, maximum 1.319 V; `cmp` crosses half-rail at 0.171 µs and n/a µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
@@ -1585,7 +1585,7 @@ short filter, hot, highest supply.
 
 ### res_bcs_m40_132
 
-short filter, cold, highest supply.
+resistor and capacitor best case, −40 °C, 1.32 V.
 
 - **dip**: `flt` minimum 0.393 V; pin minimum 0.600 V, maximum 1.320 V; `cmp` crosses half-rail at 0.186 µs and 1.272 µs from the fall; smallest pin margin above half-rail 0.289 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.028 V; pin minimum 0.000 V, maximum 1.320 V; `cmp` crosses half-rail at 0.186 µs and n/a µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
@@ -1611,7 +1611,7 @@ short filter, cold, highest supply.
 
 ### res_bcs_m40_132 (`a1`)
 
-short filter, cold, highest supply.
+resistor and capacitor best case, −40 °C, 1.32 V.
 
 - **dip**: `flt` minimum 0.185 V; pin minimum 0.571 V, maximum 1.320 V; `cmp` crosses half-rail at 0.160 µs and 1.248 µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.012 V; pin minimum 0.000 V, maximum 1.320 V; `cmp` crosses half-rail at 0.160 µs and 3.248 µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
@@ -1637,7 +1637,7 @@ short filter, cold, highest supply.
 
 ### res_bcs_m40_132 (`a2`)
 
-short filter, cold, highest supply.
+resistor and capacitor best case, −40 °C, 1.32 V.
 
 - **dip**: `flt` minimum 0.187 V; pin minimum 0.598 V, maximum 1.320 V; `cmp` crosses half-rail at 0.161 µs and 1.248 µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.012 V; pin minimum 0.000 V, maximum 1.320 V; `cmp` crosses half-rail at 0.161 µs and 3.248 µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
@@ -1663,7 +1663,7 @@ short filter, cold, highest supply.
 
 ### res_bcs_m40_132 (`a3`)
 
-short filter, cold, highest supply.
+resistor and capacitor best case, −40 °C, 1.32 V.
 
 - **dip**: `flt` minimum 0.223 V; pin minimum 0.600 V, maximum 1.320 V; `cmp` crosses half-rail at 0.161 µs and 1.248 µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.015 V; pin minimum 0.000 V, maximum 1.320 V; `cmp` crosses half-rail at 0.161 µs and 3.248 µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
@@ -1689,7 +1689,7 @@ short filter, cold, highest supply.
 
 ### res_bcs_m40_132 (`b1`)
 
-short filter, cold, highest supply.
+resistor and capacitor best case, −40 °C, 1.32 V.
 
 - **dip**: `flt` minimum 0.197 V; pin minimum 0.600 V, maximum 1.320 V; `cmp` crosses half-rail at 0.160 µs and 1.248 µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.013 V; pin minimum 0.000 V, maximum 1.320 V; `cmp` crosses half-rail at 0.160 µs and 3.248 µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
@@ -1715,7 +1715,7 @@ short filter, cold, highest supply.
 
 ### res_bcs_m40_132 (`b2`)
 
-short filter, cold, highest supply.
+resistor and capacitor best case, −40 °C, 1.32 V.
 
 - **dip**: `flt` minimum 0.204 V; pin minimum 0.600 V, maximum 1.320 V; `cmp` crosses half-rail at 0.161 µs and 1.248 µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.014 V; pin minimum 0.000 V, maximum 1.320 V; `cmp` crosses half-rail at 0.161 µs and 3.248 µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
@@ -1741,7 +1741,7 @@ short filter, cold, highest supply.
 
 ### res_bcs_m40_132 (`b3`)
 
-short filter, cold, highest supply.
+resistor and capacitor best case, −40 °C, 1.32 V.
 
 - **dip**: `flt` minimum 0.247 V; pin minimum 0.600 V, maximum 1.320 V; `cmp` crosses half-rail at 0.161 µs and 1.248 µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.017 V; pin minimum 0.000 V, maximum 1.320 V; `cmp` crosses half-rail at 0.161 µs and 3.248 µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
@@ -1767,7 +1767,7 @@ short filter, cold, highest supply.
 
 ### res_bcs_m40_132 (`c1`)
 
-short filter, cold, highest supply.
+resistor and capacitor best case, −40 °C, 1.32 V.
 
 - **dip**: `flt` minimum 0.382 V; pin minimum 0.600 V, maximum 1.320 V; `cmp` crosses half-rail at 0.161 µs and 1.248 µs from the fall; smallest pin margin above half-rail 0.289 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.027 V; pin minimum 0.000 V, maximum 1.320 V; `cmp` crosses half-rail at 0.161 µs and 3.248 µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
@@ -1793,7 +1793,7 @@ short filter, cold, highest supply.
 
 ### res_bcs_m40_132 (`c2`)
 
-short filter, cold, highest supply.
+resistor and capacitor best case, −40 °C, 1.32 V.
 
 - **dip**: `flt` minimum 0.382 V; pin minimum 0.600 V, maximum 1.320 V; `cmp` crosses half-rail at 0.161 µs and 1.248 µs from the fall; smallest pin margin above half-rail 0.289 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.027 V; pin minimum 0.000 V, maximum 1.320 V; `cmp` crosses half-rail at 0.161 µs and 3.248 µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
@@ -1819,7 +1819,7 @@ short filter, cold, highest supply.
 
 ### res_bcs_m40_132 (`c3`)
 
-short filter, cold, highest supply.
+resistor and capacitor best case, −40 °C, 1.32 V.
 
 - **dip**: `flt` minimum 0.382 V; pin minimum 0.600 V, maximum 1.320 V; `cmp` crosses half-rail at 0.161 µs and 1.248 µs from the fall; smallest pin margin above half-rail 0.289 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.027 V; pin minimum 0.000 V, maximum 1.320 V; `cmp` crosses half-rail at 0.161 µs and 3.248 µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
@@ -1845,7 +1845,7 @@ short filter, cold, highest supply.
 
 ### res_wcs_125_132
 
-long filter, hot, highest supply.
+resistor and capacitor worst case, 125 °C, 1.32 V.
 
 - **dip**: `flt` minimum 0.535 V; pin minimum 0.599 V, maximum 1.319 V; `cmp` crosses half-rail at 0.176 µs and 1.291 µs from the fall; smallest pin margin above half-rail 0.287 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.132 V; pin minimum 0.000 V, maximum 1.319 V; `cmp` crosses half-rail at 0.176 µs and n/a µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
@@ -1871,7 +1871,7 @@ long filter, hot, highest supply.
 
 ### res_wcs_125_132 (`a1`)
 
-long filter, hot, highest supply.
+resistor and capacitor worst case, 125 °C, 1.32 V.
 
 - **dip**: `flt` minimum 0.324 V; pin minimum 0.599 V, maximum 1.319 V; `cmp` crosses half-rail at 0.196 µs and 1.264 µs from the fall; smallest pin margin above half-rail 0.287 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.059 V; pin minimum 0.000 V, maximum 1.319 V; `cmp` crosses half-rail at 0.196 µs and n/a µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
@@ -1897,7 +1897,7 @@ long filter, hot, highest supply.
 
 ### res_wcs_125_132 (`a2`)
 
-long filter, hot, highest supply.
+resistor and capacitor worst case, 125 °C, 1.32 V.
 
 - **dip**: `flt` minimum 0.319 V; pin minimum 0.599 V, maximum 1.319 V; `cmp` crosses half-rail at 0.196 µs and 1.264 µs from the fall; smallest pin margin above half-rail 0.287 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.058 V; pin minimum 0.000 V, maximum 1.319 V; `cmp` crosses half-rail at 0.196 µs and n/a µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
@@ -1923,7 +1923,7 @@ long filter, hot, highest supply.
 
 ### res_wcs_125_132 (`a3`)
 
-long filter, hot, highest supply.
+resistor and capacitor worst case, 125 °C, 1.32 V.
 
 - **dip**: `flt` minimum 0.345 V; pin minimum 0.599 V, maximum 1.319 V; `cmp` crosses half-rail at 0.196 µs and 1.264 µs from the fall; smallest pin margin above half-rail 0.287 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.065 V; pin minimum 0.000 V, maximum 1.319 V; `cmp` crosses half-rail at 0.196 µs and n/a µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
@@ -1949,7 +1949,7 @@ long filter, hot, highest supply.
 
 ### res_wcs_125_132 (`b1`)
 
-long filter, hot, highest supply.
+resistor and capacitor worst case, 125 °C, 1.32 V.
 
 - **dip**: `flt` minimum 0.290 V; pin minimum 0.599 V, maximum 1.319 V; `cmp` crosses half-rail at 0.196 µs and 1.264 µs from the fall; smallest pin margin above half-rail -0.630 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.051 V; pin minimum 0.000 V, maximum 1.319 V; `cmp` crosses half-rail at 0.196 µs and n/a µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
@@ -1975,7 +1975,7 @@ long filter, hot, highest supply.
 
 ### res_wcs_125_132 (`b2`)
 
-long filter, hot, highest supply.
+resistor and capacitor worst case, 125 °C, 1.32 V.
 
 - **dip**: `flt` minimum 0.290 V; pin minimum 0.599 V, maximum 1.319 V; `cmp` crosses half-rail at 0.196 µs and 1.264 µs from the fall; smallest pin margin above half-rail -0.658 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.051 V; pin minimum 0.000 V, maximum 1.319 V; `cmp` crosses half-rail at 0.196 µs and n/a µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
@@ -2001,7 +2001,7 @@ long filter, hot, highest supply.
 
 ### res_wcs_125_132 (`b3`)
 
-long filter, hot, highest supply.
+resistor and capacitor worst case, 125 °C, 1.32 V.
 
 - **dip**: `flt` minimum 0.331 V; pin minimum 0.599 V, maximum 1.319 V; `cmp` crosses half-rail at 0.196 µs and 1.264 µs from the fall; smallest pin margin above half-rail 0.287 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.061 V; pin minimum 0.000 V, maximum 1.319 V; `cmp` crosses half-rail at 0.196 µs and n/a µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
@@ -2027,7 +2027,7 @@ long filter, hot, highest supply.
 
 ### res_wcs_125_132 (`c1`)
 
-long filter, hot, highest supply.
+resistor and capacitor worst case, 125 °C, 1.32 V.
 
 - **dip**: `flt` minimum 0.135 V; pin minimum 0.000 V, maximum 1.319 V; `cmp` crosses half-rail at 0.196 µs and 1.264 µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.022 V; pin minimum 0.000 V, maximum 1.319 V; `cmp` crosses half-rail at 0.196 µs and n/a µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
@@ -2053,7 +2053,7 @@ long filter, hot, highest supply.
 
 ### res_wcs_125_132 (`c2`)
 
-long filter, hot, highest supply.
+resistor and capacitor worst case, 125 °C, 1.32 V.
 
 - **dip**: `flt` minimum 0.168 V; pin minimum 0.482 V, maximum 1.319 V; `cmp` crosses half-rail at 0.196 µs and 1.264 µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.027 V; pin minimum 0.000 V, maximum 1.319 V; `cmp` crosses half-rail at 0.196 µs and n/a µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
@@ -2079,7 +2079,7 @@ long filter, hot, highest supply.
 
 ### res_wcs_125_132 (`c3`)
 
-long filter, hot, highest supply.
+resistor and capacitor worst case, 125 °C, 1.32 V.
 
 - **dip**: `flt` minimum 0.367 V; pin minimum 0.599 V, maximum 1.319 V; `cmp` crosses half-rail at 0.196 µs and 1.264 µs from the fall; smallest pin margin above half-rail 0.287 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.072 V; pin minimum 0.000 V, maximum 1.319 V; `cmp` crosses half-rail at 0.196 µs and n/a µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
@@ -2105,7 +2105,7 @@ long filter, hot, highest supply.
 
 ### sf_125_132
 
-slow NMOS, fast PMOS, hot.
+slow NMOS, fast PMOS, 125 °C, 1.32 V.
 
 - **dip**: `flt` minimum 0.477 V; pin minimum 0.600 V, maximum 1.320 V; `cmp` crosses half-rail at 0.165 µs and 1.286 µs from the fall; smallest pin margin above half-rail 0.289 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.077 V; pin minimum 0.000 V, maximum 1.320 V; `cmp` crosses half-rail at 0.165 µs and n/a µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
@@ -2131,7 +2131,7 @@ slow NMOS, fast PMOS, hot.
 
 ### sf_125_132 (`a1`)
 
-slow NMOS, fast PMOS, hot.
+slow NMOS, fast PMOS, 125 °C, 1.32 V.
 
 - **dip**: `flt` minimum 0.275 V; pin minimum 0.599 V, maximum 1.320 V; `cmp` crosses half-rail at 0.172 µs and 1.262 µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.033 V; pin minimum 0.000 V, maximum 1.320 V; `cmp` crosses half-rail at 0.172 µs and n/a µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
@@ -2157,7 +2157,7 @@ slow NMOS, fast PMOS, hot.
 
 ### sf_125_132 (`a2`)
 
-slow NMOS, fast PMOS, hot.
+slow NMOS, fast PMOS, 125 °C, 1.32 V.
 
 - **dip**: `flt` minimum 0.254 V; pin minimum 0.599 V, maximum 1.320 V; `cmp` crosses half-rail at 0.172 µs and 1.262 µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.031 V; pin minimum 0.000 V, maximum 1.320 V; `cmp` crosses half-rail at 0.172 µs and n/a µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
@@ -2183,7 +2183,7 @@ slow NMOS, fast PMOS, hot.
 
 ### sf_125_132 (`a3`)
 
-slow NMOS, fast PMOS, hot.
+slow NMOS, fast PMOS, 125 °C, 1.32 V.
 
 - **dip**: `flt` minimum 0.235 V; pin minimum 0.599 V, maximum 1.320 V; `cmp` crosses half-rail at 0.172 µs and 1.262 µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.028 V; pin minimum 0.000 V, maximum 1.320 V; `cmp` crosses half-rail at 0.172 µs and n/a µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
@@ -2209,7 +2209,7 @@ slow NMOS, fast PMOS, hot.
 
 ### sf_125_132 (`b1`)
 
-slow NMOS, fast PMOS, hot.
+slow NMOS, fast PMOS, 125 °C, 1.32 V.
 
 - **dip**: `flt` minimum 0.238 V; pin minimum 0.599 V, maximum 1.320 V; `cmp` crosses half-rail at 0.172 µs and 1.262 µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.028 V; pin minimum 0.000 V, maximum 1.320 V; `cmp` crosses half-rail at 0.172 µs and n/a µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
@@ -2235,7 +2235,7 @@ slow NMOS, fast PMOS, hot.
 
 ### sf_125_132 (`b2`)
 
-slow NMOS, fast PMOS, hot.
+slow NMOS, fast PMOS, 125 °C, 1.32 V.
 
 - **dip**: `flt` minimum 0.226 V; pin minimum 0.599 V, maximum 1.320 V; `cmp` crosses half-rail at 0.172 µs and 1.262 µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.027 V; pin minimum 0.000 V, maximum 1.320 V; `cmp` crosses half-rail at 0.172 µs and n/a µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
@@ -2261,7 +2261,7 @@ slow NMOS, fast PMOS, hot.
 
 ### sf_125_132 (`b3`)
 
-slow NMOS, fast PMOS, hot.
+slow NMOS, fast PMOS, 125 °C, 1.32 V.
 
 - **dip**: `flt` minimum 0.220 V; pin minimum 0.599 V, maximum 1.320 V; `cmp` crosses half-rail at 0.172 µs and 1.262 µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.026 V; pin minimum 0.000 V, maximum 1.320 V; `cmp` crosses half-rail at 0.172 µs and n/a µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
@@ -2287,7 +2287,7 @@ slow NMOS, fast PMOS, hot.
 
 ### sf_125_132 (`c1`)
 
-slow NMOS, fast PMOS, hot.
+slow NMOS, fast PMOS, 125 °C, 1.32 V.
 
 - **dip**: `flt` minimum 0.104 V; pin minimum 0.000 V, maximum 1.320 V; `cmp` crosses half-rail at 0.172 µs and 1.262 µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.012 V; pin minimum 0.000 V, maximum 1.320 V; `cmp` crosses half-rail at 0.172 µs and n/a µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
@@ -2313,7 +2313,7 @@ slow NMOS, fast PMOS, hot.
 
 ### sf_125_132 (`c2`)
 
-slow NMOS, fast PMOS, hot.
+slow NMOS, fast PMOS, 125 °C, 1.32 V.
 
 - **dip**: `flt` minimum 0.091 V; pin minimum 0.000 V, maximum 1.320 V; `cmp` crosses half-rail at 0.172 µs and 1.262 µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.011 V; pin minimum 0.000 V, maximum 1.320 V; `cmp` crosses half-rail at 0.172 µs and n/a µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
@@ -2339,7 +2339,7 @@ slow NMOS, fast PMOS, hot.
 
 ### sf_125_132 (`c3`)
 
-slow NMOS, fast PMOS, hot.
+slow NMOS, fast PMOS, 125 °C, 1.32 V.
 
 - **dip**: `flt` minimum 0.140 V; pin minimum 0.000 V, maximum 1.320 V; `cmp` crosses half-rail at 0.172 µs and 1.262 µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.016 V; pin minimum 0.000 V, maximum 1.320 V; `cmp` crosses half-rail at 0.172 µs and n/a µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
@@ -2365,7 +2365,7 @@ slow NMOS, fast PMOS, hot.
 
 ### ss_m40_120
 
-the step never asserts within 12 µs.
+slow MOS, −40 °C, 1.20 V.
 
 - **dip**: `flt` minimum 0.433 V; pin minimum 0.600 V, maximum 1.200 V; `cmp` crosses half-rail at 0.200 µs and 1.297 µs from the fall; smallest pin margin above half-rail 0.288 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.050 V; pin minimum 0.000 V, maximum 1.200 V; `cmp` crosses half-rail at 0.200 µs and n/a µs from the fall; smallest pin margin above half-rail -0.600 V; largest step 9.90 ns.
@@ -2391,7 +2391,7 @@ the step never asserts within 12 µs.
 
 ### ss_m40_120 (`a1`)
 
-the step never asserts within 12 µs.
+slow MOS, −40 °C, 1.20 V.
 
 - **dip**: `flt` minimum 0.418 V; pin minimum 0.600 V, maximum 1.200 V; `cmp` crosses half-rail at 0.171 µs and 1.271 µs from the fall; smallest pin margin above half-rail 0.287 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.046 V; pin minimum 0.000 V, maximum 1.200 V; `cmp` crosses half-rail at 0.171 µs and n/a µs from the fall; smallest pin margin above half-rail -0.600 V; largest step 9.90 ns.
@@ -2417,7 +2417,7 @@ the step never asserts within 12 µs.
 
 ### ss_m40_120 (`a2`)
 
-the step never asserts within 12 µs.
+slow MOS, −40 °C, 1.20 V.
 
 - **dip**: `flt` minimum 0.418 V; pin minimum 0.600 V, maximum 1.200 V; `cmp` crosses half-rail at 0.171 µs and 1.271 µs from the fall; smallest pin margin above half-rail 0.287 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.046 V; pin minimum 0.000 V, maximum 1.200 V; `cmp` crosses half-rail at 0.171 µs and n/a µs from the fall; smallest pin margin above half-rail -0.600 V; largest step 9.90 ns.
@@ -2443,7 +2443,7 @@ the step never asserts within 12 µs.
 
 ### ss_m40_120 (`a3`)
 
-the step never asserts within 12 µs.
+slow MOS, −40 °C, 1.20 V.
 
 - **dip**: `flt` minimum 0.418 V; pin minimum 0.600 V, maximum 1.200 V; `cmp` crosses half-rail at 0.171 µs and 1.271 µs from the fall; smallest pin margin above half-rail 0.287 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.046 V; pin minimum 0.000 V, maximum 1.200 V; `cmp` crosses half-rail at 0.171 µs and n/a µs from the fall; smallest pin margin above half-rail -0.600 V; largest step 9.90 ns.
@@ -2469,7 +2469,7 @@ the step never asserts within 12 µs.
 
 ### ss_m40_120 (`b1`)
 
-the step never asserts within 12 µs.
+slow MOS, −40 °C, 1.20 V.
 
 - **dip**: `flt` minimum 0.418 V; pin minimum 0.600 V, maximum 1.200 V; `cmp` crosses half-rail at 0.171 µs and 1.271 µs from the fall; smallest pin margin above half-rail 0.287 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.047 V; pin minimum 0.000 V, maximum 1.200 V; `cmp` crosses half-rail at 0.171 µs and n/a µs from the fall; smallest pin margin above half-rail -0.600 V; largest step 9.90 ns.
@@ -2495,7 +2495,7 @@ the step never asserts within 12 µs.
 
 ### ss_m40_120 (`b2`)
 
-the step never asserts within 12 µs.
+slow MOS, −40 °C, 1.20 V.
 
 - **dip**: `flt` minimum 0.418 V; pin minimum 0.600 V, maximum 1.200 V; `cmp` crosses half-rail at 0.171 µs and 1.271 µs from the fall; smallest pin margin above half-rail 0.287 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.046 V; pin minimum 0.000 V, maximum 1.200 V; `cmp` crosses half-rail at 0.171 µs and n/a µs from the fall; smallest pin margin above half-rail -0.600 V; largest step 9.90 ns.
@@ -2521,7 +2521,7 @@ the step never asserts within 12 µs.
 
 ### ss_m40_120 (`b3`)
 
-the step never asserts within 12 µs.
+slow MOS, −40 °C, 1.20 V.
 
 - **dip**: `flt` minimum 0.418 V; pin minimum 0.600 V, maximum 1.200 V; `cmp` crosses half-rail at 0.171 µs and 1.271 µs from the fall; smallest pin margin above half-rail 0.287 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.047 V; pin minimum 0.000 V, maximum 1.200 V; `cmp` crosses half-rail at 0.171 µs and n/a µs from the fall; smallest pin margin above half-rail -0.600 V; largest step 9.90 ns.
@@ -2547,7 +2547,7 @@ the step never asserts within 12 µs.
 
 ### ss_m40_120 (`c1`)
 
-the step never asserts within 12 µs.
+slow MOS, −40 °C, 1.20 V.
 
 - **dip**: `flt` minimum 0.419 V; pin minimum 0.600 V, maximum 1.200 V; `cmp` crosses half-rail at 0.170 µs and 1.271 µs from the fall; smallest pin margin above half-rail 0.287 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.047 V; pin minimum 0.000 V, maximum 1.200 V; `cmp` crosses half-rail at 0.170 µs and n/a µs from the fall; smallest pin margin above half-rail -0.600 V; largest step 9.90 ns.
@@ -2573,7 +2573,7 @@ the step never asserts within 12 µs.
 
 ### ss_m40_120 (`c2`)
 
-the step never asserts within 12 µs.
+slow MOS, −40 °C, 1.20 V.
 
 - **dip**: `flt` minimum 0.420 V; pin minimum 0.600 V, maximum 1.200 V; `cmp` crosses half-rail at 0.170 µs and 1.271 µs from the fall; smallest pin margin above half-rail 0.287 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.047 V; pin minimum 0.000 V, maximum 1.200 V; `cmp` crosses half-rail at 0.170 µs and n/a µs from the fall; smallest pin margin above half-rail -0.600 V; largest step 9.90 ns.
@@ -2599,7 +2599,7 @@ the step never asserts within 12 µs.
 
 ### ss_m40_120 (`c3`)
 
-the step never asserts within 12 µs.
+slow MOS, −40 °C, 1.20 V.
 
 - **dip**: `flt` minimum 0.419 V; pin minimum 0.600 V, maximum 1.200 V; `cmp` crosses half-rail at 0.171 µs and 1.271 µs from the fall; smallest pin margin above half-rail 0.287 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.047 V; pin minimum 0.000 V, maximum 1.200 V; `cmp` crosses half-rail at 0.171 µs and n/a µs from the fall; smallest pin margin above half-rail -0.600 V; largest step 9.90 ns.
@@ -2625,7 +2625,7 @@ the step never asserts within 12 µs.
 
 ### ss_m40_132
 
-slow MOS, cold, highest supply.
+slow MOS, −40 °C, 1.32 V.
 
 - **dip**: `flt` minimum 0.472 V; pin minimum 0.600 V, maximum 1.320 V; `cmp` crosses half-rail at 0.208 µs and 1.280 µs from the fall; smallest pin margin above half-rail 0.285 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.056 V; pin minimum 0.000 V, maximum 1.320 V; `cmp` crosses half-rail at 0.209 µs and n/a µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
@@ -2651,7 +2651,7 @@ slow MOS, cold, highest supply.
 
 ### ss_m40_132 (`a1`)
 
-slow MOS, cold, highest supply.
+slow MOS, −40 °C, 1.32 V.
 
 - **dip**: `flt` minimum 0.385 V; pin minimum 0.600 V, maximum 1.320 V; `cmp` crosses half-rail at 0.178 µs and 1.254 µs from the fall; smallest pin margin above half-rail 0.285 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.042 V; pin minimum 0.000 V, maximum 1.320 V; `cmp` crosses half-rail at 0.178 µs and n/a µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
@@ -2677,7 +2677,7 @@ slow MOS, cold, highest supply.
 
 ### ss_m40_132 (`a2`)
 
-slow MOS, cold, highest supply.
+slow MOS, −40 °C, 1.32 V.
 
 - **dip**: `flt` minimum 0.402 V; pin minimum 0.600 V, maximum 1.320 V; `cmp` crosses half-rail at 0.178 µs and 1.254 µs from the fall; smallest pin margin above half-rail 0.285 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.044 V; pin minimum 0.000 V, maximum 1.320 V; `cmp` crosses half-rail at 0.178 µs and n/a µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
@@ -2703,7 +2703,7 @@ slow MOS, cold, highest supply.
 
 ### ss_m40_132 (`a3`)
 
-slow MOS, cold, highest supply.
+slow MOS, −40 °C, 1.32 V.
 
 - **dip**: `flt` minimum 0.454 V; pin minimum 0.600 V, maximum 1.320 V; `cmp` crosses half-rail at 0.178 µs and 1.254 µs from the fall; smallest pin margin above half-rail 0.285 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.052 V; pin minimum 0.000 V, maximum 1.320 V; `cmp` crosses half-rail at 0.178 µs and n/a µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
@@ -2729,7 +2729,7 @@ slow MOS, cold, highest supply.
 
 ### ss_m40_132 (`b1`)
 
-slow MOS, cold, highest supply.
+slow MOS, −40 °C, 1.32 V.
 
 - **dip**: `flt` minimum 0.424 V; pin minimum 0.600 V, maximum 1.320 V; `cmp` crosses half-rail at 0.178 µs and 1.254 µs from the fall; smallest pin margin above half-rail 0.285 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.047 V; pin minimum 0.000 V, maximum 1.320 V; `cmp` crosses half-rail at 0.178 µs and n/a µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
@@ -2755,7 +2755,7 @@ slow MOS, cold, highest supply.
 
 ### ss_m40_132 (`b2`)
 
-slow MOS, cold, highest supply.
+slow MOS, −40 °C, 1.32 V.
 
 - **dip**: `flt` minimum 0.441 V; pin minimum 0.600 V, maximum 1.320 V; `cmp` crosses half-rail at 0.178 µs and 1.254 µs from the fall; smallest pin margin above half-rail 0.285 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.050 V; pin minimum 0.000 V, maximum 1.320 V; `cmp` crosses half-rail at 0.178 µs and n/a µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
@@ -2781,7 +2781,7 @@ slow MOS, cold, highest supply.
 
 ### ss_m40_132 (`b3`)
 
-slow MOS, cold, highest supply.
+slow MOS, −40 °C, 1.32 V.
 
 - **dip**: `flt` minimum 0.456 V; pin minimum 0.600 V, maximum 1.320 V; `cmp` crosses half-rail at 0.178 µs and 1.254 µs from the fall; smallest pin margin above half-rail 0.285 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.052 V; pin minimum 0.000 V, maximum 1.320 V; `cmp` crosses half-rail at 0.178 µs and n/a µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
@@ -2807,7 +2807,7 @@ slow MOS, cold, highest supply.
 
 ### ss_m40_132 (`c1`)
 
-slow MOS, cold, highest supply.
+slow MOS, −40 °C, 1.32 V.
 
 - **dip**: `flt` minimum 0.458 V; pin minimum 0.600 V, maximum 1.320 V; `cmp` crosses half-rail at 0.178 µs and 1.254 µs from the fall; smallest pin margin above half-rail 0.285 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.053 V; pin minimum 0.000 V, maximum 1.320 V; `cmp` crosses half-rail at 0.178 µs and n/a µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
@@ -2833,7 +2833,7 @@ slow MOS, cold, highest supply.
 
 ### ss_m40_132 (`c2`)
 
-slow MOS, cold, highest supply.
+slow MOS, −40 °C, 1.32 V.
 
 - **dip**: `flt` minimum 0.459 V; pin minimum 0.600 V, maximum 1.320 V; `cmp` crosses half-rail at 0.178 µs and 1.254 µs from the fall; smallest pin margin above half-rail 0.285 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.053 V; pin minimum 0.000 V, maximum 1.320 V; `cmp` crosses half-rail at 0.178 µs and n/a µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
@@ -2859,7 +2859,7 @@ slow MOS, cold, highest supply.
 
 ### ss_m40_132 (`c3`)
 
-slow MOS, cold, highest supply.
+slow MOS, −40 °C, 1.32 V.
 
 - **dip**: `flt` minimum 0.459 V; pin minimum 0.600 V, maximum 1.320 V; `cmp` crosses half-rail at 0.178 µs and 1.254 µs from the fall; smallest pin margin above half-rail 0.285 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.053 V; pin minimum 0.000 V, maximum 1.320 V; `cmp` crosses half-rail at 0.178 µs and n/a µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
@@ -2885,7 +2885,7 @@ slow MOS, cold, highest supply.
 
 ### tt_27_120
 
-typical point.
+typical point, 27 °C, 1.20 V.
 
 - **dip**: `flt` minimum 0.437 V; pin minimum 0.600 V, maximum 1.200 V; `cmp` crosses half-rail at 0.177 µs and 1.298 µs from the fall; smallest pin margin above half-rail 0.290 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.057 V; pin minimum 0.000 V, maximum 1.200 V; `cmp` crosses half-rail at 0.177 µs and n/a µs from the fall; smallest pin margin above half-rail -0.600 V; largest step 9.90 ns.
@@ -2911,7 +2911,7 @@ typical point.
 
 ### tt_27_120 (`a1`)
 
-typical point.
+typical point, 27 °C, 1.20 V.
 
 - **dip**: `flt` minimum 0.327 V; pin minimum 0.600 V, maximum 1.200 V; `cmp` crosses half-rail at 0.159 µs and 1.272 µs from the fall; smallest pin margin above half-rail 0.290 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.037 V; pin minimum 0.000 V, maximum 1.200 V; `cmp` crosses half-rail at 0.159 µs and n/a µs from the fall; smallest pin margin above half-rail -0.600 V; largest step 9.90 ns.
@@ -2937,7 +2937,7 @@ typical point.
 
 ### tt_27_120 (`a2`)
 
-typical point.
+typical point, 27 °C, 1.20 V.
 
 - **dip**: `flt` minimum 0.334 V; pin minimum 0.600 V, maximum 1.200 V; `cmp` crosses half-rail at 0.159 µs and 1.272 µs from the fall; smallest pin margin above half-rail 0.290 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.038 V; pin minimum 0.000 V, maximum 1.200 V; `cmp` crosses half-rail at 0.159 µs and n/a µs from the fall; smallest pin margin above half-rail -0.600 V; largest step 9.90 ns.
@@ -2963,7 +2963,7 @@ typical point.
 
 ### tt_27_120 (`a3`)
 
-typical point.
+typical point, 27 °C, 1.20 V.
 
 - **dip**: `flt` minimum 0.381 V; pin minimum 0.600 V, maximum 1.200 V; `cmp` crosses half-rail at 0.159 µs and 1.272 µs from the fall; smallest pin margin above half-rail 0.290 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.045 V; pin minimum 0.000 V, maximum 1.200 V; `cmp` crosses half-rail at 0.159 µs and n/a µs from the fall; smallest pin margin above half-rail -0.600 V; largest step 9.90 ns.
@@ -2989,7 +2989,7 @@ typical point.
 
 ### tt_27_120 (`b1`)
 
-typical point.
+typical point, 27 °C, 1.20 V.
 
 - **dip**: `flt` minimum 0.324 V; pin minimum 0.600 V, maximum 1.200 V; `cmp` crosses half-rail at 0.158 µs and 1.272 µs from the fall; smallest pin margin above half-rail 0.290 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.037 V; pin minimum 0.000 V, maximum 1.200 V; `cmp` crosses half-rail at 0.158 µs and n/a µs from the fall; smallest pin margin above half-rail -0.600 V; largest step 9.90 ns.
@@ -3015,7 +3015,7 @@ typical point.
 
 ### tt_27_120 (`b2`)
 
-typical point.
+typical point, 27 °C, 1.20 V.
 
 - **dip**: `flt` minimum 0.333 V; pin minimum 0.600 V, maximum 1.200 V; `cmp` crosses half-rail at 0.159 µs and 1.272 µs from the fall; smallest pin margin above half-rail 0.290 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.038 V; pin minimum 0.000 V, maximum 1.200 V; `cmp` crosses half-rail at 0.159 µs and n/a µs from the fall; smallest pin margin above half-rail -0.600 V; largest step 9.90 ns.
@@ -3041,7 +3041,7 @@ typical point.
 
 ### tt_27_120 (`b3`)
 
-typical point.
+typical point, 27 °C, 1.20 V.
 
 - **dip**: `flt` minimum 0.382 V; pin minimum 0.600 V, maximum 1.200 V; `cmp` crosses half-rail at 0.159 µs and 1.272 µs from the fall; smallest pin margin above half-rail 0.290 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.046 V; pin minimum 0.000 V, maximum 1.200 V; `cmp` crosses half-rail at 0.159 µs and n/a µs from the fall; smallest pin margin above half-rail -0.600 V; largest step 9.90 ns.
@@ -3067,7 +3067,7 @@ typical point.
 
 ### tt_27_120 (`c1`)
 
-typical point.
+typical point, 27 °C, 1.20 V.
 
 - **dip**: `flt` minimum 0.429 V; pin minimum 0.600 V, maximum 1.200 V; `cmp` crosses half-rail at 0.159 µs and 1.272 µs from the fall; smallest pin margin above half-rail 0.290 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.055 V; pin minimum 0.000 V, maximum 1.200 V; `cmp` crosses half-rail at 0.159 µs and n/a µs from the fall; smallest pin margin above half-rail -0.600 V; largest step 9.90 ns.
@@ -3093,7 +3093,7 @@ typical point.
 
 ### tt_27_120 (`c2`)
 
-typical point.
+typical point, 27 °C, 1.20 V.
 
 - **dip**: `flt` minimum 0.429 V; pin minimum 0.600 V, maximum 1.200 V; `cmp` crosses half-rail at 0.159 µs and 1.272 µs from the fall; smallest pin margin above half-rail 0.290 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.055 V; pin minimum 0.000 V, maximum 1.200 V; `cmp` crosses half-rail at 0.159 µs and n/a µs from the fall; smallest pin margin above half-rail -0.600 V; largest step 9.90 ns.
@@ -3119,7 +3119,7 @@ typical point.
 
 ### tt_27_120 (`c3`)
 
-typical point.
+typical point, 27 °C, 1.20 V.
 
 - **dip**: `flt` minimum 0.429 V; pin minimum 0.600 V, maximum 1.200 V; `cmp` crosses half-rail at 0.159 µs and 1.272 µs from the fall; smallest pin margin above half-rail 0.290 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.055 V; pin minimum 0.000 V, maximum 1.200 V; `cmp` crosses half-rail at 0.159 µs and n/a µs from the fall; smallest pin margin above half-rail -0.600 V; largest step 9.90 ns.
@@ -3145,7 +3145,7 @@ typical point.
 
 ### tt_27_132
 
-typical at the highest supply.
+typical, 27 °C, 1.32 V.
 
 - **dip**: `flt` minimum 0.472 V; pin minimum 0.600 V, maximum 1.320 V; `cmp` crosses half-rail at 0.185 µs and 1.281 µs from the fall; smallest pin margin above half-rail 0.288 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.064 V; pin minimum 0.000 V, maximum 1.320 V; `cmp` crosses half-rail at 0.186 µs and n/a µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
@@ -3171,7 +3171,7 @@ typical at the highest supply.
 
 ### tt_27_132 (`a1`)
 
-typical at the highest supply.
+typical, 27 °C, 1.32 V.
 
 - **dip**: `flt` minimum 0.207 V; pin minimum 0.600 V, maximum 1.320 V; `cmp` crosses half-rail at 0.164 µs and 1.255 µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.023 V; pin minimum 0.000 V, maximum 1.320 V; `cmp` crosses half-rail at 0.164 µs and n/a µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
@@ -3197,7 +3197,7 @@ typical at the highest supply.
 
 ### tt_27_132 (`a2`)
 
-typical at the highest supply.
+typical, 27 °C, 1.32 V.
 
 - **dip**: `flt` minimum 0.162 V; pin minimum 0.000 V, maximum 1.320 V; `cmp` crosses half-rail at 0.164 µs and 1.255 µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.017 V; pin minimum 0.000 V, maximum 1.320 V; `cmp` crosses half-rail at 0.164 µs and n/a µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
@@ -3223,7 +3223,7 @@ typical at the highest supply.
 
 ### tt_27_132 (`a3`)
 
-typical at the highest supply.
+typical, 27 °C, 1.32 V.
 
 - **dip**: `flt` minimum 0.007 V; pin minimum 0.000 V, maximum 1.320 V; `cmp` crosses half-rail at 0.164 µs and 1.255 µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.001 V; pin minimum 0.000 V, maximum 1.320 V; `cmp` crosses half-rail at 0.164 µs and n/a µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
@@ -3249,7 +3249,7 @@ typical at the highest supply.
 
 ### tt_27_132 (`b1`)
 
-typical at the highest supply.
+typical, 27 °C, 1.32 V.
 
 - **dip**: `flt` minimum 0.143 V; pin minimum 0.000 V, maximum 1.320 V; `cmp` crosses half-rail at 0.164 µs and 1.255 µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.015 V; pin minimum 0.000 V, maximum 1.320 V; `cmp` crosses half-rail at 0.164 µs and n/a µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
@@ -3275,7 +3275,7 @@ typical at the highest supply.
 
 ### tt_27_132 (`b2`)
 
-typical at the highest supply.
+typical, 27 °C, 1.32 V.
 
 - **dip**: `flt` minimum 0.084 V; pin minimum 0.000 V, maximum 1.320 V; `cmp` crosses half-rail at 0.164 µs and 1.255 µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.009 V; pin minimum 0.000 V, maximum 1.320 V; `cmp` crosses half-rail at 0.164 µs and n/a µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
@@ -3301,7 +3301,7 @@ typical at the highest supply.
 
 ### tt_27_132 (`b3`)
 
-typical at the highest supply.
+typical, 27 °C, 1.32 V.
 
 - **dip**: `flt` minimum 0.002 V; pin minimum 0.000 V, maximum 1.320 V; `cmp` crosses half-rail at 0.164 µs and 1.255 µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.000 V; pin minimum 0.000 V, maximum 1.320 V; `cmp` crosses half-rail at 0.164 µs and n/a µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
@@ -3327,7 +3327,7 @@ typical at the highest supply.
 
 ### tt_27_132 (`c1`)
 
-typical at the highest supply.
+typical, 27 °C, 1.32 V.
 
 - **dip**: `flt` minimum 0.460 V; pin minimum 0.600 V, maximum 1.320 V; `cmp` crosses half-rail at 0.165 µs and 1.255 µs from the fall; smallest pin margin above half-rail 0.288 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.061 V; pin minimum 0.000 V, maximum 1.320 V; `cmp` crosses half-rail at 0.165 µs and n/a µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
@@ -3353,7 +3353,7 @@ typical at the highest supply.
 
 ### tt_27_132 (`c2`)
 
-typical at the highest supply.
+typical, 27 °C, 1.32 V.
 
 - **dip**: `flt` minimum 0.461 V; pin minimum 0.600 V, maximum 1.320 V; `cmp` crosses half-rail at 0.165 µs and 1.255 µs from the fall; smallest pin margin above half-rail 0.288 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.061 V; pin minimum 0.000 V, maximum 1.320 V; `cmp` crosses half-rail at 0.165 µs and n/a µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
@@ -3379,7 +3379,7 @@ typical at the highest supply.
 
 ### tt_27_132 (`c3`)
 
-typical at the highest supply.
+typical, 27 °C, 1.32 V.
 
 - **dip**: `flt` minimum 0.461 V; pin minimum 0.600 V, maximum 1.320 V; `cmp` crosses half-rail at 0.165 µs and 1.255 µs from the fall; smallest pin margin above half-rail 0.288 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.061 V; pin minimum 0.000 V, maximum 1.320 V; `cmp` crosses half-rail at 0.165 µs and n/a µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
@@ -3405,7 +3405,7 @@ typical at the highest supply.
 
 ### wcs_m40_108
 
-joint slow corner at the lowest supply: least filter voltage above the 0.4 V rail.
+all families worst case, −40 °C, 1.08 V.
 
 - **dip**: `flt` minimum 0.452 V; pin minimum 0.600 V, maximum 1.080 V; `cmp` crosses half-rail at 0.196 µs and 1.340 µs from the fall; smallest pin margin above half-rail 0.290 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.077 V; pin minimum 0.000 V, maximum 1.080 V; `cmp` crosses half-rail at 0.196 µs and n/a µs from the fall; smallest pin margin above half-rail -0.536 V; largest step 9.90 ns.
@@ -3431,7 +3431,7 @@ joint slow corner at the lowest supply: least filter voltage above the 0.4 V rai
 
 ### wcs_m40_108 (`a1`)
 
-joint slow corner at the lowest supply: least filter voltage above the 0.4 V rail.
+all families worst case, −40 °C, 1.08 V.
 
 - **dip**: `flt` minimum 0.439 V; pin minimum 0.600 V, maximum 1.080 V; `cmp` crosses half-rail at 0.165 µs and 1.313 µs from the fall; smallest pin margin above half-rail 0.290 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.072 V; pin minimum 0.000 V, maximum 1.080 V; `cmp` crosses half-rail at 0.165 µs and n/a µs from the fall; smallest pin margin above half-rail -0.536 V; largest step 9.90 ns.
@@ -3457,7 +3457,7 @@ joint slow corner at the lowest supply: least filter voltage above the 0.4 V rai
 
 ### wcs_m40_108 (`a2`)
 
-joint slow corner at the lowest supply: least filter voltage above the 0.4 V rail.
+all families worst case, −40 °C, 1.08 V.
 
 - **dip**: `flt` minimum 0.439 V; pin minimum 0.600 V, maximum 1.080 V; `cmp` crosses half-rail at 0.165 µs and 1.313 µs from the fall; smallest pin margin above half-rail 0.290 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.072 V; pin minimum 0.000 V, maximum 1.080 V; `cmp` crosses half-rail at 0.165 µs and n/a µs from the fall; smallest pin margin above half-rail -0.538 V; largest step 9.90 ns.
@@ -3483,7 +3483,7 @@ joint slow corner at the lowest supply: least filter voltage above the 0.4 V rai
 
 ### wcs_m40_108 (`a3`)
 
-joint slow corner at the lowest supply: least filter voltage above the 0.4 V rail.
+all families worst case, −40 °C, 1.08 V.
 
 - **dip**: `flt` minimum 0.439 V; pin minimum 0.600 V, maximum 1.080 V; `cmp` crosses half-rail at 0.165 µs and 1.313 µs from the fall; smallest pin margin above half-rail 0.290 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.072 V; pin minimum 0.000 V, maximum 1.080 V; `cmp` crosses half-rail at 0.165 µs and n/a µs from the fall; smallest pin margin above half-rail -0.538 V; largest step 9.90 ns.
@@ -3509,7 +3509,7 @@ joint slow corner at the lowest supply: least filter voltage above the 0.4 V rai
 
 ### wcs_m40_108 (`b1`)
 
-joint slow corner at the lowest supply: least filter voltage above the 0.4 V rail.
+all families worst case, −40 °C, 1.08 V.
 
 - **dip**: `flt` minimum 0.439 V; pin minimum 0.600 V, maximum 1.080 V; `cmp` crosses half-rail at 0.165 µs and 1.313 µs from the fall; smallest pin margin above half-rail 0.290 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.072 V; pin minimum 0.000 V, maximum 1.080 V; `cmp` crosses half-rail at 0.165 µs and n/a µs from the fall; smallest pin margin above half-rail -0.538 V; largest step 9.90 ns.
@@ -3535,7 +3535,7 @@ joint slow corner at the lowest supply: least filter voltage above the 0.4 V rai
 
 ### wcs_m40_108 (`b2`)
 
-joint slow corner at the lowest supply: least filter voltage above the 0.4 V rail.
+all families worst case, −40 °C, 1.08 V.
 
 - **dip**: `flt` minimum 0.440 V; pin minimum 0.600 V, maximum 1.080 V; `cmp` crosses half-rail at 0.165 µs and 1.313 µs from the fall; smallest pin margin above half-rail 0.290 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.072 V; pin minimum 0.000 V, maximum 1.080 V; `cmp` crosses half-rail at 0.165 µs and n/a µs from the fall; smallest pin margin above half-rail -0.536 V; largest step 9.90 ns.
@@ -3561,7 +3561,7 @@ joint slow corner at the lowest supply: least filter voltage above the 0.4 V rai
 
 ### wcs_m40_108 (`b3`)
 
-joint slow corner at the lowest supply: least filter voltage above the 0.4 V rail.
+all families worst case, −40 °C, 1.08 V.
 
 - **dip**: `flt` minimum 0.440 V; pin minimum 0.600 V, maximum 1.080 V; `cmp` crosses half-rail at 0.165 µs and 1.313 µs from the fall; smallest pin margin above half-rail 0.290 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.072 V; pin minimum 0.000 V, maximum 1.080 V; `cmp` crosses half-rail at 0.165 µs and n/a µs from the fall; smallest pin margin above half-rail -0.538 V; largest step 9.90 ns.
@@ -3587,7 +3587,7 @@ joint slow corner at the lowest supply: least filter voltage above the 0.4 V rai
 
 ### wcs_m40_108 (`c1`)
 
-joint slow corner at the lowest supply: least filter voltage above the 0.4 V rail.
+all families worst case, −40 °C, 1.08 V.
 
 - **dip**: `flt` minimum 0.441 V; pin minimum 0.600 V, maximum 1.080 V; `cmp` crosses half-rail at 0.165 µs and 1.313 µs from the fall; smallest pin margin above half-rail 0.290 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.073 V; pin minimum 0.000 V, maximum 1.080 V; `cmp` crosses half-rail at 0.165 µs and n/a µs from the fall; smallest pin margin above half-rail -0.536 V; largest step 9.90 ns.
@@ -3613,7 +3613,7 @@ joint slow corner at the lowest supply: least filter voltage above the 0.4 V rai
 
 ### wcs_m40_108 (`c2`)
 
-joint slow corner at the lowest supply: least filter voltage above the 0.4 V rail.
+all families worst case, −40 °C, 1.08 V.
 
 - **dip**: `flt` minimum 0.440 V; pin minimum 0.600 V, maximum 1.080 V; `cmp` crosses half-rail at 0.165 µs and 1.313 µs from the fall; smallest pin margin above half-rail 0.290 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.073 V; pin minimum 0.000 V, maximum 1.080 V; `cmp` crosses half-rail at 0.165 µs and n/a µs from the fall; smallest pin margin above half-rail -0.538 V; largest step 9.90 ns.
@@ -3639,7 +3639,7 @@ joint slow corner at the lowest supply: least filter voltage above the 0.4 V rai
 
 ### wcs_m40_108 (`c3`)
 
-joint slow corner at the lowest supply: least filter voltage above the 0.4 V rail.
+all families worst case, −40 °C, 1.08 V.
 
 - **dip**: `flt` minimum 0.440 V; pin minimum 0.600 V, maximum 1.080 V; `cmp` crosses half-rail at 0.165 µs and 1.313 µs from the fall; smallest pin margin above half-rail 0.290 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.073 V; pin minimum 0.000 V, maximum 1.080 V; `cmp` crosses half-rail at 0.165 µs and n/a µs from the fall; smallest pin margin above half-rail -0.536 V; largest step 9.90 ns.
@@ -3665,7 +3665,7 @@ joint slow corner at the lowest supply: least filter voltage above the 0.4 V rai
 
 ### wcs_m40_120
 
-joint slow corner: the step never asserts.
+all families worst case, −40 °C, 1.20 V.
 
 - **dip**: `flt` minimum 0.495 V; pin minimum 0.600 V, maximum 1.200 V; `cmp` crosses half-rail at 0.209 µs and 1.304 µs from the fall; smallest pin margin above half-rail 0.288 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.087 V; pin minimum 0.000 V, maximum 1.200 V; `cmp` crosses half-rail at 0.209 µs and n/a µs from the fall; smallest pin margin above half-rail -0.600 V; largest step 9.90 ns.
@@ -3691,7 +3691,7 @@ joint slow corner: the step never asserts.
 
 ### wcs_m40_120 (`a1`)
 
-joint slow corner: the step never asserts.
+all families worst case, −40 °C, 1.20 V.
 
 - **dip**: `flt` minimum 0.482 V; pin minimum 0.600 V, maximum 1.200 V; `cmp` crosses half-rail at 0.177 µs and 1.276 µs from the fall; smallest pin margin above half-rail 0.288 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.081 V; pin minimum 0.000 V, maximum 1.200 V; `cmp` crosses half-rail at 0.177 µs and n/a µs from the fall; smallest pin margin above half-rail -0.600 V; largest step 9.90 ns.
@@ -3717,7 +3717,7 @@ joint slow corner: the step never asserts.
 
 ### wcs_m40_120 (`a2`)
 
-joint slow corner: the step never asserts.
+all families worst case, −40 °C, 1.20 V.
 
 - **dip**: `flt` minimum 0.482 V; pin minimum 0.600 V, maximum 1.200 V; `cmp` crosses half-rail at 0.177 µs and 1.276 µs from the fall; smallest pin margin above half-rail 0.288 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.081 V; pin minimum 0.000 V, maximum 1.200 V; `cmp` crosses half-rail at 0.177 µs and n/a µs from the fall; smallest pin margin above half-rail -0.600 V; largest step 9.90 ns.
@@ -3743,7 +3743,7 @@ joint slow corner: the step never asserts.
 
 ### wcs_m40_120 (`a3`)
 
-joint slow corner: the step never asserts.
+all families worst case, −40 °C, 1.20 V.
 
 - **dip**: `flt` minimum 0.482 V; pin minimum 0.600 V, maximum 1.200 V; `cmp` crosses half-rail at 0.177 µs and 1.276 µs from the fall; smallest pin margin above half-rail 0.288 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.081 V; pin minimum 0.000 V, maximum 1.200 V; `cmp` crosses half-rail at 0.177 µs and n/a µs from the fall; smallest pin margin above half-rail -0.600 V; largest step 9.90 ns.
@@ -3769,7 +3769,7 @@ joint slow corner: the step never asserts.
 
 ### wcs_m40_120 (`b1`)
 
-joint slow corner: the step never asserts.
+all families worst case, −40 °C, 1.20 V.
 
 - **dip**: `flt` minimum 0.483 V; pin minimum 0.600 V, maximum 1.200 V; `cmp` crosses half-rail at 0.177 µs and 1.276 µs from the fall; smallest pin margin above half-rail 0.288 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.082 V; pin minimum 0.000 V, maximum 1.200 V; `cmp` crosses half-rail at 0.177 µs and n/a µs from the fall; smallest pin margin above half-rail -0.600 V; largest step 9.90 ns.
@@ -3795,7 +3795,7 @@ joint slow corner: the step never asserts.
 
 ### wcs_m40_120 (`b2`)
 
-joint slow corner: the step never asserts.
+all families worst case, −40 °C, 1.20 V.
 
 - **dip**: `flt` minimum 0.483 V; pin minimum 0.600 V, maximum 1.200 V; `cmp` crosses half-rail at 0.177 µs and 1.276 µs from the fall; smallest pin margin above half-rail 0.288 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.082 V; pin minimum 0.000 V, maximum 1.200 V; `cmp` crosses half-rail at 0.177 µs and n/a µs from the fall; smallest pin margin above half-rail -0.600 V; largest step 9.90 ns.
@@ -3821,7 +3821,7 @@ joint slow corner: the step never asserts.
 
 ### wcs_m40_120 (`b3`)
 
-joint slow corner: the step never asserts.
+all families worst case, −40 °C, 1.20 V.
 
 - **dip**: `flt` minimum 0.483 V; pin minimum 0.600 V, maximum 1.200 V; `cmp` crosses half-rail at 0.177 µs and 1.276 µs from the fall; smallest pin margin above half-rail 0.288 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.082 V; pin minimum 0.000 V, maximum 1.200 V; `cmp` crosses half-rail at 0.177 µs and n/a µs from the fall; smallest pin margin above half-rail -0.600 V; largest step 9.90 ns.
@@ -3847,7 +3847,7 @@ joint slow corner: the step never asserts.
 
 ### wcs_m40_120 (`c1`)
 
-joint slow corner: the step never asserts.
+all families worst case, −40 °C, 1.20 V.
 
 - **dip**: `flt` minimum 0.483 V; pin minimum 0.600 V, maximum 1.200 V; `cmp` crosses half-rail at 0.177 µs and 1.276 µs from the fall; smallest pin margin above half-rail 0.287 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.083 V; pin minimum 0.000 V, maximum 1.200 V; `cmp` crosses half-rail at 0.177 µs and n/a µs from the fall; smallest pin margin above half-rail -0.600 V; largest step 9.90 ns.
@@ -3873,7 +3873,7 @@ joint slow corner: the step never asserts.
 
 ### wcs_m40_120 (`c2`)
 
-joint slow corner: the step never asserts.
+all families worst case, −40 °C, 1.20 V.
 
 - **dip**: `flt` minimum 0.483 V; pin minimum 0.600 V, maximum 1.200 V; `cmp` crosses half-rail at 0.177 µs and 1.276 µs from the fall; smallest pin margin above half-rail 0.287 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.083 V; pin minimum 0.000 V, maximum 1.200 V; `cmp` crosses half-rail at 0.177 µs and n/a µs from the fall; smallest pin margin above half-rail -0.600 V; largest step 9.90 ns.
@@ -3899,7 +3899,7 @@ joint slow corner: the step never asserts.
 
 ### wcs_m40_120 (`c3`)
 
-joint slow corner: the step never asserts.
+all families worst case, −40 °C, 1.20 V.
 
 - **dip**: `flt` minimum 0.483 V; pin minimum 0.600 V, maximum 1.200 V; `cmp` crosses half-rail at 0.177 µs and 1.276 µs from the fall; smallest pin margin above half-rail 0.287 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.083 V; pin minimum 0.000 V, maximum 1.200 V; `cmp` crosses half-rail at 0.177 µs and n/a µs from the fall; smallest pin margin above half-rail -0.600 V; largest step 9.90 ns.
@@ -3925,7 +3925,7 @@ joint slow corner: the step never asserts.
 
 ### wcs_m40_132
 
-the export's slowest step.
+all families worst case, −40 °C, 1.32 V.
 
 - **dip**: `flt` minimum 0.535 V; pin minimum 0.600 V, maximum 1.320 V; `cmp` crosses half-rail at 0.218 µs and 1.286 µs from the fall; smallest pin margin above half-rail 0.285 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.098 V; pin minimum 0.000 V, maximum 1.320 V; `cmp` crosses half-rail at 0.218 µs and n/a µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
@@ -3951,7 +3951,7 @@ the export's slowest step.
 
 ### wcs_m40_132 (`a1`)
 
-the export's slowest step.
+all families worst case, −40 °C, 1.32 V.
 
 - **dip**: `flt` minimum 0.430 V; pin minimum 0.600 V, maximum 1.320 V; `cmp` crosses half-rail at 0.184 µs and 1.258 µs from the fall; smallest pin margin above half-rail 0.285 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.070 V; pin minimum 0.000 V, maximum 1.320 V; `cmp` crosses half-rail at 0.184 µs and n/a µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
@@ -3977,7 +3977,7 @@ the export's slowest step.
 
 ### wcs_m40_132 (`a2`)
 
-the export's slowest step.
+all families worst case, −40 °C, 1.32 V.
 
 - **dip**: `flt` minimum 0.446 V; pin minimum 0.600 V, maximum 1.320 V; `cmp` crosses half-rail at 0.185 µs and 1.258 µs from the fall; smallest pin margin above half-rail 0.285 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.073 V; pin minimum 0.000 V, maximum 1.320 V; `cmp` crosses half-rail at 0.185 µs and n/a µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
@@ -4003,7 +4003,7 @@ the export's slowest step.
 
 ### wcs_m40_132 (`a3`)
 
-the export's slowest step.
+all families worst case, −40 °C, 1.32 V.
 
 - **dip**: `flt` minimum 0.515 V; pin minimum 0.600 V, maximum 1.320 V; `cmp` crosses half-rail at 0.185 µs and 1.258 µs from the fall; smallest pin margin above half-rail 0.285 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.089 V; pin minimum 0.000 V, maximum 1.320 V; `cmp` crosses half-rail at 0.185 µs and n/a µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
@@ -4029,7 +4029,7 @@ the export's slowest step.
 
 ### wcs_m40_132 (`b1`)
 
-the export's slowest step.
+all families worst case, −40 °C, 1.32 V.
 
 - **dip**: `flt` minimum 0.469 V; pin minimum 0.600 V, maximum 1.320 V; `cmp` crosses half-rail at 0.184 µs and 1.258 µs from the fall; smallest pin margin above half-rail 0.285 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.078 V; pin minimum 0.000 V, maximum 1.320 V; `cmp` crosses half-rail at 0.184 µs and n/a µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
@@ -4055,7 +4055,7 @@ the export's slowest step.
 
 ### wcs_m40_132 (`b2`)
 
-the export's slowest step.
+all families worst case, −40 °C, 1.32 V.
 
 - **dip**: `flt` minimum 0.487 V; pin minimum 0.600 V, maximum 1.320 V; `cmp` crosses half-rail at 0.185 µs and 1.258 µs from the fall; smallest pin margin above half-rail 0.285 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.083 V; pin minimum 0.000 V, maximum 1.320 V; `cmp` crosses half-rail at 0.184 µs and n/a µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
@@ -4081,7 +4081,7 @@ the export's slowest step.
 
 ### wcs_m40_132 (`b3`)
 
-the export's slowest step.
+all families worst case, −40 °C, 1.32 V.
 
 - **dip**: `flt` minimum 0.520 V; pin minimum 0.600 V, maximum 1.320 V; `cmp` crosses half-rail at 0.185 µs and 1.258 µs from the fall; smallest pin margin above half-rail 0.285 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.091 V; pin minimum 0.000 V, maximum 1.320 V; `cmp` crosses half-rail at 0.185 µs and n/a µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
@@ -4107,7 +4107,7 @@ the export's slowest step.
 
 ### wcs_m40_132 (`c1`)
 
-the export's slowest step.
+all families worst case, −40 °C, 1.32 V.
 
 - **dip**: `flt` minimum 0.522 V; pin minimum 0.600 V, maximum 1.320 V; `cmp` crosses half-rail at 0.185 µs and 1.258 µs from the fall; smallest pin margin above half-rail 0.285 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.093 V; pin minimum 0.000 V, maximum 1.320 V; `cmp` crosses half-rail at 0.185 µs and n/a µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
@@ -4133,7 +4133,7 @@ the export's slowest step.
 
 ### wcs_m40_132 (`c2`)
 
-the export's slowest step.
+all families worst case, −40 °C, 1.32 V.
 
 - **dip**: `flt` minimum 0.522 V; pin minimum 0.600 V, maximum 1.320 V; `cmp` crosses half-rail at 0.185 µs and 1.258 µs from the fall; smallest pin margin above half-rail 0.285 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.093 V; pin minimum 0.000 V, maximum 1.320 V; `cmp` crosses half-rail at 0.185 µs and n/a µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
@@ -4159,7 +4159,7 @@ the export's slowest step.
 
 ### wcs_m40_132 (`c3`)
 
-the export's slowest step.
+all families worst case, −40 °C, 1.32 V.
 
 - **dip**: `flt` minimum 0.522 V; pin minimum 0.600 V, maximum 1.320 V; `cmp` crosses half-rail at 0.185 µs and 1.258 µs from the fall; smallest pin margin above half-rail 0.285 V; largest step 9.90 ns.
 - **fault**: `flt` minimum 0.093 V; pin minimum 0.000 V, maximum 1.320 V; `cmp` crosses half-rail at 0.185 µs and n/a µs from the fall; smallest pin margin above half-rail -0.660 V; largest step 9.90 ns.
