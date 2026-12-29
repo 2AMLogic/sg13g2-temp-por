@@ -978,6 +978,86 @@ through this increment (every launch waited on `--wait-for-capacity`, one
 seven-unit rerun was reclaimed by Spot after 124 s), so that campaign was
 not started; `csn_oa_w1_ianb20` is the candidate to carry into it.
 
+### A clamp on the filter node, referenced to the rail (#83, fifth increment)
+
+The export is unchanged (`975cc744…`). No candidate below both asserts the
+0.40 V step in time and keeps the 1 µs dip at every probed point.
+
+**The idea.** After the second-stage change the step is bound by the `RF`
+discharge from about 0.8 V. After the fall the filter node sits above the
+new rail, by more in a 0.4 V step than in a 0.6 V dip. A PMOS `XPK` (source
+`flt`, gate `vdd`) conducts only in that condition and charges a node `kx`;
+an NMOS `XNK` gated by `kx` discharges `flt`. It is off in the released
+steady state. All variants but `x` sit on `csn_oa_w1_ianb20`. What differs
+between them is how `kx` leaks.
+
+**Records.** Three probes on the batch fleet, each at the same 16 points
+(`step_probe.py --wide`): the joint slow corner from 1.08 V, the slow-step
+points and the 1.32 V starting supply. A dip fails when the loaded pin
+crosses half-rail; a step is missed when the pin is above 0.20 V at or after
+the 3 µs deadline. The 3 µs fault at 0.60 V asserts at every point of every
+variant.
+
+| Netlist | `kx` leak | Dip failures | 0.40 V step misses | Slowest 0.40 V step (µs) | Smallest passing dip margin (V) |
+|---|---|---:|---:|---:|---:|
+| export | — | 0 | 11 | 36.519 | +0.285 |
+| `f` (`candidates/clamp_bias_leak.spice`) | copy of the bias gate | 4 | 1 | 4.200 | +0.284 |
+| `x`: `f` on the export's comparator | copy of the bias gate | 3 | 6 | 35.150 | +0.284 |
+| `a1` | bias gate and an off NMOS | 5 | 1 | 3.624 | +0.284 |
+| `c3` | bias gate and an off NMOS | 2 | 5 | 4.488 | +0.285 |
+| `vd` (`candidates/clamp_rail_leak.spice`) | NMOS gated by `vdd` | 0 | 6 | 4.265 | +0.284 |
+
+Records:
+[bias leak](../sim/reset-path/records/2026-12-28-step-clamp-bias-leak.md)
+(`f`, `n` to `r`, `x`),
+[off leak](../sim/reset-path/records/2026-12-28-step-clamp-off-leak.md)
+(`a1` to `c3`),
+[rail leak](../sim/reset-path/records/2026-12-28-step-clamp-rail-leak.md)
+(`va` to `vh`).
+
+**What the three sets show.**
+
+- With the leak gated by `vdd`, all eight sizings keep the dip at all 16
+  points. The leak also takes most of the clamp's strength at −40 °C: `vd`
+  misses at `fs` (3.042 µs, 1.20 V), `ss` (3.590 and 3.597 µs) and `wcs`
+  (4.265, 4.140 and 4.145 µs at 1.08, 1.20 and 1.32 V). The lowest tested
+  step at which every point reaches valid low by the deadline and stays low
+  from the deadline onward is 0.50 V.
+- With the bias-gate leak, `f` meets the 0.40 V step at 15 points
+  (1.629 to 2.797 µs) and fails the dip at `bcs`, `res_bcs` and `sf`,
+  125 °C, and `tt`, 27 °C, all from 1.32 V. There the coupled step leaves
+  `flt` furthest above the 0.6 V rail.
+- `wcs`, −40 °C from 1.08 V was missed by every variant (3.6 µs at best).
+  The filter node starts about 0.3 V above the 0.4 V rail there, and no
+  tested `XPK` width gave a useful current at that drive. Its lowest tested
+  step at valid low from the deadline onward is 0.50 V.
+- The comparator change is still needed: `x` misses at six points, up to
+  35 µs.
+
+**Not established.** The lowest step at which the pin stays low from its
+first assertion, not only from the deadline, is unverified for every variant:
+the probe times the first falling crossing and does not look for a later rise
+before the deadline, as the full campaign's `relapse` measurement does. No variant was run on the 99-unit grid, so rows 2 and
+3, both cold ramps, the trip − 50 mV fault, the `nocap` controls, row 4d and
+supply current are unmeasured for all of them, and each step is timed with
+the export's falling trip. The fleet refused the last launches with
+`batch_no_capacity` after 600 s waits, including a re-probe of named
+candidates together with `csn_oa_w1_ianb20` alone; how much of `vd`'s gain
+over that netlist is the clamp's is therefore not measured at these points.
+At the earlier record's `wcs`, −40 °C, 1.20 V point it reads 4.465 µs
+without the clamp and 4.140 µs with `vd`'s.
+
+**Area (pre-layout, gate `w × l`).** `vd`'s three clamp devices are
+11.2 µm² and `f`'s 3.9 µm²; the second-stage change adds about 8 µm²
+(`IANB` 0.5 to 10 µm², `CSN` 4 to 2 µm²).
+
+**Next.** The drive available to a clamp referenced to the rail is the same
+quantity that separates the step from the dip, so sizing alone did not open
+a window at both the 1.08 V cold step and the 1.32 V hot dip. A stronger
+start for the step (more coupling through `C2`, re-checking rows 4a and 4b)
+or an output stage that switches at a higher `flt` on a 0.4 V rail remain
+untried.
+
 ## Output at 0.4 V
 
 `ON` is 100 µm / 0.15 µm (W / L = 667) so that it can hold `RST_N` low at
