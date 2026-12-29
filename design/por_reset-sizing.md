@@ -1122,6 +1122,39 @@ timed with the export's falling trip. Gate area (`w × l × m`) of
 `clamp_inv_p12n8_rf850` is about 170 µm² above the export (`IBP` +66, `IBN`
 +70, `ON` +15, clamp 11, second stage 8), and `RF` is 194 µm² smaller.
 
+### `RF` and `C2` between the two sides of the trade (#83, seventh increment)
+
+The export is unchanged (`975cc744…`). Ten variants of the multiplied output
+stage at the same 16 points
+([record](../sim/reset-path/records/2026-12-29-step-filter-window.md)); all 176
+decks ran. The 3 µs fault at 0.60 V keeps the loaded pin at or below 0.20 V at
+every point of every netlist. `RF` in µm; `C2` and `CF` are square plate sides
+(36 and 45 µm in the export); multipliers are `IBP`/`IBN`, with `ON` at 2.
+`k_*` carry the rail-leak clamp, `n_*` drop it.
+
+| Netlist | `RF`, `C2`, `IBP`/`IBN` | Dip failures | 0.40 V step misses | Slowest 0.40 V step (µs) | Lowest tested step met at all 16 |
+|---|---|---:|---:|---:|---:|
+| export | 1044, 36, 1/1 (`ON` 1) | 0 | 11 | 36.519 | 0.55 V |
+| `k_rf775` | 775, 36, 12/8 | 0 | 3 | 3.126 | 0.45 V |
+| `k_rf700_c2_42` | 700, 42, 12/8 | 0 | 3 | 3.081 | 0.45 V |
+| `k_rf700_cf50` | 700, 36 (`CF` 50), 12/8 | 3 | 3 | 3.243 | 0.45 V |
+| `k_rf700_c2_30` | 700, 30, 12/8 | 10 | 0 | 2.808 | 0.40 V |
+| `k_rf850_n4` | 850, 36, 12/4 | 5 | 3 | 3.168 | 0.45 V |
+| `k_rf850_n2` | 850, 36, 12/2 | 11 | 3 | 3.117 | 0.45 V |
+| `k_rf850_p24n4` | 850, 36, 24/4 | 5 | 3 | 3.221 | 0.45 V |
+| `k_rf1044_p24n2` | 1044, 36, 24/2 | 6 | 5 | 3.704 | 0.50 V |
+| `n_rf700_n2` | 700, 36, 12/2 | 14 | 0 | 2.965 | 0.40 V |
+| `n_rf850_n2` | 850, 36, 12/2 | 8 | 3 | 3.422 | 0.45 V |
+
+- `k_rf775` and `k_rf700_c2_42` keep the dip at all 16 points and miss the
+  step only at `wcs`, −40 °C, by at most 0.126 and 0.081 µs.
+- At `RF` = 700 µm, `C2` sets which side fails: 30 µm meets every step and
+  loses the dip at ten points, 42 µm keeps every dip and misses three steps.
+  A larger `C2` helps the dip much more than it costs the step, unlike a
+  larger `CF`, which lost the dip at three points and was slower.
+- A weaker pull-down in the first output inverter (`IBN` multiplier 4 or 2)
+  raises its switching level but costs the dip at more points.
+
 ## Output at 0.4 V
 
 `ON` is 100 µm / 0.15 µm (W / L = 667) so that it can hold `RST_N` low at
