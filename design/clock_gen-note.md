@@ -3,7 +3,8 @@
 The generator drives the switch gates of `ptat_ctat_core`. A five-stage ring
 drives a divide-by-two (`chop`). Each rising `chop` edge advances the one-hot
 sequence `p1 -> p2 -> p3`. The phase-counter revision for #135 is described
-below. All measurements are schematic-level.
+below. All measurements are schematic-level, no spec row is claimed and
+mismatch was not sampled.
 
 Regenerate `clock_gen.spice` from `clock_gen.sch` in `design/`. Add `--check`
 to compare the export with the committed netlist.
@@ -93,11 +94,24 @@ The maximum sample gap was 0.500 ns over the 200 µs window.
 Worst overlap was 0.000 ns (limit 1 ns) and dead time
 was 10.027 ns (limit 5 ns).
 
-At `ff`/125 °C/1.08 V the 20 ns fast ramp reached 309 µs. It counted in order.
+At `ff`/125 °C/1.08 V the 20 ns fast ramp reached its 310 µs stop. It counted in order.
 The corresponding brown-out attempt was interrupted before its stop time.
 
 The 99-point reruns on both supply waveforms remain outstanding. The previous
 84/99 fast-ramp and 77/99 brown-out counting results apply to the 4.5 µm counter.
+
+## What the 9 µm choice costs
+
+The larger capacitors are a first choice, not a sized end point. The same latch
+drive now slews about four times the capacitance at each handover. In the fast
+ramp at `tt`/27 °C, dead time went from 3.98 ns (inside the 5 ns limit) to
+7.57 ns (outside it), and `I_gen` from 1.106 to 1.157 µA against a 1.0 µA
+budget that was already missed. Neither a smaller capacitor nor a stronger
+latch has been simulated. The intended next step is to sweep the capacitor
+side between 4.5 and 9 µm for the smallest one that holds at `ff`/`bcs`
+125 °C, and to size up the latch drive if that still misses the dead-time
+limit. Until then the revision trades a hot-corner overlap failure for a
+dead-time miss.
 
 ## Start-up of the original generator
 

@@ -130,6 +130,17 @@ class GridRecordTests(unittest.TestCase):
         self.assertIn(f"`{c.uid}`", lines)
         self.assertNotIn(b.uid, lines)
 
+    def test_grid_comparison_reports_lost_convergence_of_a_failing_point(self):
+        a, b = run.grid_units("brownout")[:2]
+        miss = [{"what": "dead_time", "value_s": 8e-9}]
+        before = {a.uid: {"pass": False, "completed": True, "problems": ["overlap"]},
+                  b.uid: {"pass": True, "completed": True}}
+        after = {a.uid: {"pass": False, "completed": False, "solver_message": "Timestep too small"},
+                 b.uid: {"pass": True, "completed": True, "misses": miss}}
+        lines = "\n".join(grid_record.compare_counting(before, after))
+        self.assertIn(f"`{a.uid}`: convergence loss. Now: did not finish: Timestep too small", lines)
+        self.assertIn("Of 1 points finished in both, 0 had a dead-time miss before and 1 have one now.", lines)
+
     def test_submission_allocates_after_the_highest_existing_job_number(self):
         for name in ("job0", "job9r1", "job10"):
             (self.out / self.fast.wave / name).mkdir(parents=True)

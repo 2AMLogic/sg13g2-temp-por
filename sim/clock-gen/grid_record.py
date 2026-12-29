@@ -214,6 +214,22 @@ def compare_counting(before: dict, after: dict) -> list[str]:
             lines.append(f"- `{uid}`: {why}")
         if lost:
             lines.append("")
+        stopped = [uid for uid in uids if before.get(uid, {}).get("completed")
+                   and not after.get(uid, {}).get("completed")]
+        lines += [f"Points that reached their stop time before and have no finished run now: {len(stopped)}.", ""]
+        for uid in stopped:
+            then = "passed counting" if before[uid].get("pass") else "failed: " + reason(before[uid])
+            now = reason(after[uid]) if uid in after else "no selected grade"
+            lines.append(f"- `{uid}`: convergence loss. Now: {now}. Baseline finished and {then}")
+        if stopped:
+            lines.append("")
+        both = [uid for uid in uids if before.get(uid, {}).get("completed")
+                and after.get(uid, {}).get("completed")]
+        for kind, label in (("overlap", "overlap"), ("dead_time", "dead-time")):
+            was, now_ = (sum(any(m["what"] == kind for m in g[uid].get("misses", [])) for uid in both)
+                         for g in (before, after))
+            lines.append(f"Of {len(both)} points finished in both, {was} had a {label} miss before and {now_} have one now.")
+        lines.append("")
     return lines
 
 
