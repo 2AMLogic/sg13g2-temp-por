@@ -284,7 +284,12 @@ def probe_dirs(out: Path) -> tuple[dict[str, dict], dict[str, str], dict[str, Pa
         results.update(run.collect(job))
         dirs.update(run.attempt_dirs(job))
         for entry in json.loads((job / "report.json").read_text()).get("units", []):
-            digests[entry["id"]] = (entry.get("output_sha256") or {}).get(f"{entry['id']}.raw")
+            uid = entry["id"]
+            digests[uid] = (entry.get("output_sha256") or {}).get(f"{uid}.raw")
+            if digests[uid] is None and (job / "artifacts" / uid / "unit.json").is_file():
+                unit = json.loads((job / "artifacts" / uid / "unit.json").read_text())
+                if unit["result"]["id"] == uid and unit["result"].get("deck_sha256") == entry.get("deck_sha256"):
+                    digests[uid] = unit["output_sha256"].get(f"{uid}.raw")
     return results, digests, dirs
 
 
@@ -363,6 +368,16 @@ def fmt_us(x, digits=2) -> str:
     return "-" if x is None else f"{x * 1e6:.{digits}f}"
 
 
+def same_readings(probes: dict, local: dict | None) -> str:
+    """What a local run of the same probe decks adds, when its medians equal the fleet's."""
+    if not local or any("latches" not in p for p in local.values()):
+        return ""
+    same = all(local.get(uid, {}).get("latches") == p.get("latches") for uid, p in probes.items() if "latches" in p)
+    if not same:
+        return ""
+    return (" The same two decks run on this host's ngspice (`run.run_local`, scratch only) gave the same medians "
+            "to every digit printed.")
+
 def reproduce(probe: dict, archived: dict) -> str:
     """How closely the probe matches the grid record's graded unit: point count,
     I_gen and f_chop, and where the probe ran."""
@@ -381,7 +396,8 @@ def reproduce(probe: dict, archived: dict) -> str:
     return (f"(run {where}; " if where else "(") + "; ".join(parts) + ")"
 
 
-def markdown(grid: dict, probes: dict, record_id: str, excerpts: dict) -> str:
+def markdown(grid: dict, probes: dict, record_id: str, excerpts: dict, local: dict | None = None,
+             jobs: list[dict] | None = None) -> str:
     ff = probes.get(PROBES[0], {})
     tt = probes.get(PROBES[1], {})
     established = "latches" in ff and "latches" in tt
@@ -502,7 +518,8 @@ def markdown(grid: dict, probes: dict, record_id: str, excerpts: dict) -> str:
                   f"clean ({fmt_v(ff.get('chopb_min_v'), 3)} to {fmt_v(ff.get('chopb_max_v'), 3)} V); the drooping nodes "
                   "are the counter's own; the samples in the window are 0.005 to 0.25 ns apart; the same deck at `tt` "
                   "counts; and the probe reproduces the grid's fleet run of the same conditions "
-                  + reproduce(ff, (grid.get(OVERLAPPING[0]) or {}).get("archived") or {}) + ".", "",
+                  + reproduce(ff, (grid.get(OVERLAPPING[0]) or {}).get("archived") or {}) + "."
+                  + same_readings(probes, local), "",
                   "## Ruled out", "",
                   "- A bench artefact: the overlap is on the generator's own output pins at full logic levels, and "
                   "the typical-point probe with the same deck and solver does not show it.",
@@ -518,6 +535,11 @@ def markdown(grid: dict, probes: dict, record_id: str, excerpts: dict) -> str:
                   "30 fF hold and no keeper) only allows if a master's held output moves while its slave is "
                   "transparent. The corners that fail are the fast-MOS ones at 125 C, which points at leakage of the "
                   "hold capacitors through the off devices; that is a hypothesis, not a measurement.", ""]
+    if jobs:
+        lines += ["## Runs", "", "| submission | fleet job | returned | instance | runner klt | state |",
+                  "|---|---|---|---|---|---|",
+                  *[f"| {j['tag']} | {j['job_id'] or '-'} | {len(j['returned'])} | {j['instance'] or '-'} | "
+                    f"{j['klt'] or '-'} | {j['state']} |" for j in jobs], ""]
     lines += ["## Excerpts archived", "", "| file | from (us) | to (us) | points | dropped | kept at least | SHA-256 |",
               "|---|---|---|---|---|---|---|"]
     for name, e in excerpts.items():
@@ -550,6 +572,12 @@ def write_record(out: Path, record_id: str) -> None:
         raise SystemExit(f"no {grid_path}; run `overlap.py grid` first")
     grid = json.loads(grid_path.read_text())
     probes = analyze(out)
+    jobs = []
+    for job in sorted(p.parent for p in out.glob("job*/request.json")):
+        report_path = job / "report.json"
+        has_report = report_path.is_file()
+        report = json.loads(report_path.read_text()) if has_report else {}
+        jobs.append(grid_record.job_summary(f"overlap-{job.name}", run.requested_units(job), report, has_report))
     excerpts, files = {}, {}
     target.mkdir(parents=True)
     # the overlapping grid point's own waveform, one chop period at every sample
@@ -596,7 +624,9 @@ def write_record(out: Path, record_id: str) -> None:
     (target / "probes.json.gz").write_bytes(gzip.compress(json.dumps(probes, indent=1).encode(), mtime=0))
     for name, path in files.items():
         (target / name).write_bytes(gzip.compress(path.read_bytes(), mtime=0))
-    document.write_text(markdown(grid, probes, record_id, excerpts))
+    local_tree = out.parent / "overlap-local"
+    local = analyze(local_tree) if (local_tree / PROBES[0]).is_dir() else None
+    document.write_text(markdown(grid, probes, record_id, excerpts, local, jobs))
 
 
 def main(argv: list[str]) -> int:

@@ -61,7 +61,7 @@ The droop has two parts. A step at the chop edge, as the hold node shares its ch
 
 The charge leaves through the off devices of the stack, and the corners say which ones: the points that fail are the two with fast (low-threshold) NMOS and PMOS (`ff`, and `bcs`, whose MOS sections are `mos_ff`) at 125 C; `ss`/`wcs` at 125 C and `ff` at 27 C pass, and `fs` (fast NMOS, slow PMOS) at 125 C shows only a dead-time miss. That is the sub-threshold and junction leakage of a low-threshold device at 125 C, read through a C2MOS inverter whose trip point moves toward the drooping rail when its PMOS is fast.
 
-It is in the circuit. The bench loads the generator with the core's switch gates only; `chopb` is clean (-0.005 to 1.200 V); the drooping nodes are the counter's own; the samples in the window are 0.005 to 0.25 ns apart; the same deck at `tt` counts; and the probe reproduces the grid's fleet run of the same conditions (run locally; 283173 points against the grid run's 283173; I_gen 30.791 against 30.791 uA; f_chop 167.438 against 167.438 kHz).
+It is in the circuit. The bench loads the generator with the core's switch gates only; `chopb` is clean (-0.005 to 1.200 V); the drooping nodes are the counter's own; the samples in the window are 0.005 to 0.25 ns apart; the same deck at `tt` counts; and the probe reproduces the grid's fleet run of the same conditions (run on the fleet as job `klt-sim-124401d7a65d`; 283173 points against the grid run's 283173; I_gen 30.791 against 30.791 uA; f_chop 167.438 against 167.438 kHz). The same two decks run on this host's ngspice (`run.run_local`, scratch only) gave the same medians to every digit printed.
 
 ## Ruled out
 
@@ -69,13 +69,20 @@ It is in the circuit. The bench loads the generator with the core's switch gates
 - A solver artefact: the window is sampled far finer than the edges, `chop` and `chopb` are clean, and the result repeats on the brown-out waveforms of the same five points.
 - `ff`, 125 C, 1.08 V (`fast10us_max_ff_125_108`) did not finish (`Timestep too small`, `xdut.ob1`); its failure is a solver abort and is **not** diagnosed here.
 
+## Runs
+
+| submission | fleet job | returned | instance | runner klt | state |
+|---|---|---|---|---|---|
+| overlap-job0 | - | 0 | - | - | batch_no_capacity |
+| overlap-job1 | klt-sim-124401d7a65d | 2 | c6i.4xlarge | 0.10.0 | fleet report returned |
+
 ## Excerpts archived
 
 | file | from (us) | to (us) | points | dropped | kept at least | SHA-256 |
 |---|---|---|---|---|---|---|
 | `fast10us_max_ff_125_120.excerpt.raw.gz` | 212.943 | 219.295 | 575 | 524 | 1 ns | `f89b14d44874b12c...` |
-| `latches_fast10us_max_ff_125_120.excerpt.raw.gz` | 212.943 | 219.295 | 400 | 699 | 5 ns | `15d25afd1f18fa83...` |
-| `latches_fast10us_max_tt_27_120.excerpt.raw.gz` | 209.909 | 215.544 | 411 | 642 | 5 ns | `1e2fe306a01e5d5a...` |
+| `latches_fast10us_max_ff_125_120.excerpt.raw.gz` | 212.943 | 219.295 | 400 | 699 | 5 ns | `14d1a8ac381dc920...` |
+| `latches_fast10us_max_tt_27_120.excerpt.raw.gz` | 209.909 | 215.544 | 411 | 642 | 5 ns | `76e9418cb1d2fefc...` |
 
 An excerpt is a valid ngspice binary raw file (its header's `No. Points` is the kept count) holding the original samples of the named window; `dropped` counts the samples not kept so the file stays small. The full waveforms are not archived.
 
