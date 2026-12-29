@@ -447,7 +447,9 @@ def hold_markdown(probes: dict, record_id: str) -> str:
         else:
             lines.append(f"- `{uid}` has no hold measurement ({p.get('solver_message') or p['problem']}).")
     return "\n".join([*lines, "", *hold_table(probes), "",
-                       f"[Probe decks, logs, grades, one-period excerpts and readings]({record_id}/)", "",
+                       "The table uses the full waveforms. The archived excerpts keep samples at least 5 ns apart "
+                       "around one complete chop period. The excerpt index gives their spans and SHA-256 digests.", "",
+                       f"[Probe decks, logs, grades, excerpts and readings]({record_id}/)", "",
                        "Reproduce with `overlap.py submit OUT` followed by `overlap.py holds OUT ID`. "
                        "A tree of `run.py local OUT UID` attempts is also supported.", ""])
 
@@ -701,6 +703,7 @@ def write_artifacts(out: Path, record_id: str, target: Path, document: Path, pro
     for name, path in files.items():
         (target / name).write_bytes(gzip.compress(path.read_bytes(), mtime=0))
     if holds_only:
+        (target / "excerpts.json.gz").write_bytes(gzip.compress(json.dumps(excerpts, indent=1).encode(), mtime=0))
         document.write_text(hold_markdown(probes, record_id))
         return
     local_tree = out.parent / "overlap-local"

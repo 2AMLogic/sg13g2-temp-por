@@ -58,10 +58,29 @@ At the fast-MOS hot corners, the clocked-off stacks discharge the counter
 nodes between writes. Increasing `XR1MC` through `XR3MC` and `XR1SC` through
 `XR3SC` gives the same leakage current more stored charge to discharge over
 a chop half. Doubling both plate dimensions quadruples their area. The six
-capacitors add 364.5 µm² of nominal plate area in total. Layout area and
+capacitors add 364.5 µm² of nominal plate area and an estimated 0.55 pF
+across the six nodes at the typical capacitor corner. Layout area and
 parasitics have yet to be measured. The bench's 10 fF `cshunt` is additional
 to each physical capacitor. The revised netlist SHA-256 is
 `7d50aeb8b729d33fe0c411dfd72606c22ac9e0f279de3033f877a9c71edc8268`.
+
+The [hold-node probes](../sim/clock-gen/records/2026-12-29-9um-hold-nodes.md)
+ran on the 10 µs ramp at 1.20 V. At `ff`/125 °C the three held-high masters
+lost a median 0.166–0.173 V over a 2.99 µs chop-high half. The held-high
+slaves lost 0.409–0.410 V over a 2.98 µs chop-low half. None of the six
+nodes crossed VDD/2 in its 33 measured hold halves. At `tt`/27 °C there
+were zero crossings over 38 master and 37 slave halves per node.
+
+| Fast ramp, `tt` / 27 °C / 1.20 V | Ring (kHz) | Dead time (ns) | Observed overlap (ns) | I_gen (µA) |
+|---|---:|---:|---:|---:|
+| [4.5 µm counter, original grid](../sim/clock-gen/records/2026-12-29-grid-99pt.md) | 380.78 | 3.98 | 0 | 1.106 |
+| 9 µm counter, hold probe | 380.74 | 7.57 | 0 | 1.157 |
+
+Both revised probes counted in the 200 µs steady window. The `tt` generator
+exceeded the 1.0 µA budget by 0.157 µA. Both probes missed the 5 ns dead-time
+limit, with 10.01 ns at `ff`. The probes resolve individual handovers in the
+last 20 µs. Observed zero overlap in a probe does not bound overlap throughout
+the earlier, more coarsely sampled portion.
 
 ## Start-up of the original generator
 

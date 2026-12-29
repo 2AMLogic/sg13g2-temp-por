@@ -642,7 +642,9 @@ class OverlapTests(unittest.TestCase):
             probes = json.loads(gzip.decompress((archive / "probes.json.gz").read_bytes()))
             self.assertEqual(probes[uid]["raw_sha256"], hashlib.sha256(raw).hexdigest())
             self.assertEqual(probes[uid]["latches"]["r1m"]["crossed_half_vdd"], 0)
-            self.assertTrue((archive / f"{uid}.excerpt.raw.gz").is_file())
+            name = f"{uid}.excerpt.raw.gz"
+            excerpts = json.loads(gzip.decompress((archive / "excerpts.json.gz").read_bytes()))
+            self.assertEqual(excerpts[name]["sha256"], hashlib.sha256(gzip.decompress((archive / name).read_bytes())).hexdigest())
 
     @staticmethod
     def waveform(title, *, overlap=True, period=6e-6, periods=12, start=100e-6, vdd=1.2):
