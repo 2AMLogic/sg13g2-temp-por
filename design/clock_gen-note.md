@@ -1,16 +1,12 @@
 # `clock_gen`: oscillator and phase divider (issue #97)
 
-A loaded clock generator for `ptat_ctat_core` that counts by two on the
-10 us ramp in ngspice: `osc` near 400 kHz, `chop` at half of it, and the
-one-hot phases `p1 -> p2 -> p3` advancing once per chop period. **tt
-feasibility only** (27 C, 1.20 V): the results are in `sim/clock-gen/records/`
-(the 10 us ramp counts and misses the current budget; the 100 ms ramp and
-the brown-out do not complete),
-nothing here is optimised or laid out, no spec row is claimed, and mismatch
-was not sampled. The ring alone runs at 397.9 kHz; in the bench deck, whose
-solver adds 10 fF to every node, it runs at 381 kHz (20 ns step) and 379 kHz
-(10 ns step). Schematic: `clock_gen.sch`; netlist: `clock_gen.spice`
-(regenerate, or add `--check` to test for drift, from `design/`):
+The generator drives the switch gates of `ptat_ctat_core`. A five-stage ring
+drives a divide-by-two (`chop`). Each rising `chop` edge advances the one-hot
+sequence `p1 -> p2 -> p3`. The phase-counter revision for #135 is described
+below. All measurements are schematic-level.
+
+Regenerate `clock_gen.spice` from `clock_gen.sch` in `design/`. Add `--check`
+to compare the export with the committed netlist.
 
 ```
 klt netlist clock_gen.sch -o clock_gen.spice --block --pdk ihp-sg13g2 \
@@ -31,9 +27,11 @@ labelled, no wires), so the netlist is one device per line in a fixed order.
   edges slow (hundreds of ns), which is what keeps its crowbar current small
   and its period well resolved at a 20 ns step.
 - **Divider: C2MOS latches only.** A latch is a clocked inverter of four
-  devices (PMOS 0.6/1, NMOS 0.3/1) with a 30 fF MIM capacitor at its output.
-  While its clock is high it inverts its input; while the clock is low every
-  device is off and the output holds on the capacitor. There is **no
+  devices (PMOS 0.6/1, NMOS 0.3/1). While transparent it inverts its
+  input. During hold, the clock turns off one device in each stack and the
+  MIM capacitor stores the output voltage. The divide-by-two uses 4.5 µm
+  square capacitors (about 31 fF). The six phase masters and slaves use
+  9 µm square capacitors (about 123 fF at the typical capacitor corner). There is **no
   cross-coupled pair and no transmission gate anywhere**: a latch has one
   driven node, its state is a capacitor voltage, and the Newton iteration at a
   clock edge has one solution, not two basins to fall into. The two earlier
@@ -52,6 +50,16 @@ labelled, no wires), so the netlist is one device per line in a fixed order.
   latch output inverts. 85 devices: 66 MOSFETs (10 ring, 8 buffer, 32 latch,
   4 NOR, 10 output, 2 `chopb`) and 19 MIM capacitors.
 
+## Phase-counter hold capacitance (#135)
+
+At the fast-MOS hot corners, the clocked-off stacks discharge the counter
+nodes between writes. Increasing `XR1MC` through `XR3MC` and `XR1SC` through
+`XR3SC` gives the same leakage current more stored charge to discharge over
+a chop half. Doubling both plate dimensions quadruples their area. The six
+capacitors add 364.5 µm² of nominal plate area in total. Layout area and
+parasitics have yet to be measured. The bench's 10 fF `cshunt` is additional
+to each physical capacitor.
+
 ## Start-up
 
 The ring has a DC operating point (with the unequal first stage its five node
@@ -64,7 +72,15 @@ toggles from its first clock and the counter leaves its all-zero state on
 the first chop rising edge. This is an argument plus the recorded waveforms,
 not a stuck-state proof (that is #88's).
 
-## Why this cut simulates and the earlier ones did not
+## Original generator measurements
+
+The following solver, current, grid and loaded-core results were measured on
+the original generator, SHA-256
+`8090f9d106c6af738022a75f96004f247552805959f301750989267a535fae56`.
+The real-versus-ideal PTAT/CTAT comparison applies to that netlist. The original circuit used a 4.5 µm square capacitor on all eight
+latches.
+
+### Why the original cut simulated
 
 - **No regenerative element.** A cross-coupled latch at a clock edge has two
   consistent solutions for almost the same capacitor voltages, and at a step
@@ -84,7 +100,7 @@ not a stuck-state proof (that is #88's).
   (the ring alone runs at 397.9 kHz without it). The bench states the solver
   and the step scheme before the run.
 
-## Current
+### Original current
 
 Measured in the bench at 1.20 V and 27 C over the 1 ms window (fast ramp):
 the whole bench draws 1.16 uA (`fast10us_max`) and 1.15 uA (`fast10us_half`);
@@ -97,7 +113,7 @@ and divider alone; this cut is **over it by about 0.1 uA** before the core
 load's own current. The first places to look are three stages with larger
 capacitors, and a weaker `chop` driver.
 
-## The 100 ms ramp
+### Original 100 ms ramp
 
 With a 200 ns maximum step the slow ramp aborts with `Timestep too small`
 between 29 and 39 ms, where VDD is 0.35 to 0.47 V and the ring first
@@ -120,7 +136,7 @@ maximum step (`max`) and 50 ns (`half`); the fast ramp and the brownout
 stay at 20 ns and 10 ns. These are unrecorded probes, named here only to
 save the next reader the round trips; the record is `sim/clock-gen/records/`.
 
-### Solver variants on the 100 ns ramp (issue #90)
+#### Solver variants on the 100 ns ramp (issue #90)
 
 The record is `sim/clock-gen/records/2026-12-29-tt-slow-ramp-solver-variants.md`
 (`sim/clock-gen/slowramp.py`). Nine decks at `tt`, 27 C, 1.20 V, 100 ns maximum
@@ -143,7 +159,7 @@ grid's `fast10us_max_tt_27_120` as a control against the baseline.
   supply.
 - Nothing completed. All 99 `slow100ms` points stay not run.
 
-## Three supply waveforms at tt (issue #88)
+### Three supply waveforms at tt (issue #88)
 
 The record is `sim/clock-gen/records/2026-12-28-tt-three-waveforms.md`
 (`sim/clock-gen/run.py`, run through `klt sim` on the fleet, m6i.4xlarge,
@@ -203,7 +219,7 @@ reach their stop time, and both miss the current budget.
   (above), which the brown-out check would have exercised had those decks
   finished.
 
-## The 99-point grid and the core on the real clocks (issue #90)
+### The 99-point grid and the core on the real clocks (issue #90)
 
 The [grid record](../sim/clock-gen/records/2026-12-29-grid-99pt.md) covers 11
 corners x -40/27/125 C x 1.08/1.20/1.32 V at a maximum step of 20 ns.
@@ -245,7 +261,7 @@ same six decks gives the same averages to the microvolt.
 - The frequencies lie inside the 100 to 400 kHz chop range of the #89 sweep,
   but that sweep used the first-cut core netlist.
 
-## The phase overlap at 125 C (issue #90)
+### The phase overlap at 125 C (issue #90)
 
 The record is `sim/clock-gen/records/2026-12-29-ff125-phase-overlap.md`
 (`sim/clock-gen/overlap.py`). It re-reads the five grid waveforms the fleet
@@ -275,18 +291,16 @@ slaves and C2MOS stack mid-nodes saved.
 - `ff`, 125 C, 1.08 V still did not finish (`Timestep too small`, `xdut.ob1`);
   that abort is not diagnosed.
 
-A fix (a keeper, a larger hold capacitor, or devices that leak less) is a
-design change and belongs to a new issue; nothing was changed here.
+This failure motivated the phase-counter change in #135.
 
 ## Known limits
 
 - Schematic level only: no mismatch and no layout parasitics. The corner,
   temperature and supply spread is in the grid record above; the step was not
   halved off `tt`.
-- The latches hold on 30 fF with no keeper, and a keeper is regenerative, so
-  it was left out on purpose. At 125 C with `ff` or `bcs` that hold leaks away
-  within one chop half and the generator fails on the grid (see the overlap
-  record, above).
+- The counter still uses dynamic storage. Hold time depends on off-state
+  leakage, capacitance and the chop period. The bench adds a 10 fF shunt
+  to every node.
 - The 100 ms supply ramp has not completed at any point, at either step or
   with any of the solver variants above. It is a failure, not a measurement.
 - `chop` changes at `osc` falling edges and the phases at `chop` rising

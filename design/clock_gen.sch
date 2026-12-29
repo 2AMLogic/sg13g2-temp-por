@@ -465,8 +465,8 @@ C {devices/lab_pin.sym} 660 830 0 0 {name=l157 lab=vss}
 C {devices/lab_pin.sym} 660 800 0 0 {name=l158 lab=vss}
 C {sg13g2_pr/cap_cmim.sym} 800 800 0 0 {name=R1MC
 model=cap_cmim
-w=4.5e-6
-l=4.5e-6
+w=9e-6
+l=9e-6
 m=1
 spiceprefix=X}
 C {devices/lab_pin.sym} 800 770 0 0 {name=l159 lab=r1m}
@@ -517,8 +517,8 @@ C {devices/lab_pin.sym} 1460 830 0 0 {name=l175 lab=vss}
 C {devices/lab_pin.sym} 1460 800 0 0 {name=l176 lab=vss}
 C {sg13g2_pr/cap_cmim.sym} 1600 800 0 0 {name=R2MC
 model=cap_cmim
-w=4.5e-6
-l=4.5e-6
+w=9e-6
+l=9e-6
 m=1
 spiceprefix=X}
 C {devices/lab_pin.sym} 1600 770 0 0 {name=l177 lab=r2m}
@@ -569,8 +569,8 @@ C {devices/lab_pin.sym} 2260 830 0 0 {name=l193 lab=vss}
 C {devices/lab_pin.sym} 2260 800 0 0 {name=l194 lab=vss}
 C {sg13g2_pr/cap_cmim.sym} 2400 800 0 0 {name=R3MC
 model=cap_cmim
-w=4.5e-6
-l=4.5e-6
+w=9e-6
+l=9e-6
 m=1
 spiceprefix=X}
 C {devices/lab_pin.sym} 2400 770 0 0 {name=l195 lab=r3m}
@@ -665,8 +665,8 @@ C {devices/lab_pin.sym} 660 1130 0 0 {name=l227 lab=vss}
 C {devices/lab_pin.sym} 660 1100 0 0 {name=l228 lab=vss}
 C {sg13g2_pr/cap_cmim.sym} 800 1100 0 0 {name=R1SC
 model=cap_cmim
-w=4.5e-6
-l=4.5e-6
+w=9e-6
+l=9e-6
 m=1
 spiceprefix=X}
 C {devices/lab_pin.sym} 800 1070 0 0 {name=l229 lab=r1q}
@@ -717,8 +717,8 @@ C {devices/lab_pin.sym} 1460 1130 0 0 {name=l245 lab=vss}
 C {devices/lab_pin.sym} 1460 1100 0 0 {name=l246 lab=vss}
 C {sg13g2_pr/cap_cmim.sym} 1600 1100 0 0 {name=R2SC
 model=cap_cmim
-w=4.5e-6
-l=4.5e-6
+w=9e-6
+l=9e-6
 m=1
 spiceprefix=X}
 C {devices/lab_pin.sym} 1600 1070 0 0 {name=l247 lab=r2q}
@@ -769,8 +769,8 @@ C {devices/lab_pin.sym} 2260 1130 0 0 {name=l263 lab=vss}
 C {devices/lab_pin.sym} 2260 1100 0 0 {name=l264 lab=vss}
 C {sg13g2_pr/cap_cmim.sym} 2400 1100 0 0 {name=R3SC
 model=cap_cmim
-w=4.5e-6
-l=4.5e-6
+w=9e-6
+l=9e-6
 m=1
 spiceprefix=X}
 C {devices/lab_pin.sym} 2400 1070 0 0 {name=l265 lab=r3q}

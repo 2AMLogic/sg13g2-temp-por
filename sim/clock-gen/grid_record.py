@@ -200,6 +200,23 @@ def no_waveform_results(wave: str, jobs: list[dict]) -> str:
     return "No grid units were requested."
 
 
+def compare_counting(before: dict, after: dict) -> list[str]:
+    lines = []
+    for wave in ("fast10us", "brownout"):
+        uids = [u.uid for u in run.grid_units(wave)]
+        old = [uid for uid in uids if before.get(uid, {}).get("pass")]
+        new = {uid for uid in uids if after.get(uid, {}).get("pass")}
+        lost = [uid for uid in old if uid not in new]
+        lines += [f"**`{wave}`** went from {len(old)} of {len(uids)} to {len(new)} of {len(uids)} "
+                  f"meeting the counting conditions. Previously passing points without a new pass: {len(lost)}.", ""]
+        for uid in lost:
+            why = reason(after[uid]) if uid in after else "no selected grade"
+            lines.append(f"- `{uid}`: {why}")
+        if lost:
+            lines.append("")
+    return lines
+
+
 def markdown(results: dict, record_id: str, jobs: list[dict],
              retries: dict[str, list[dict]] | None = None,
              ambiguous: dict[str, list[str]] | None = None) -> str:
@@ -323,7 +340,7 @@ def select_attempts(attempts: dict[str, list[dict]], jobs: list[dict]) -> tuple[
     return results, retries, ambiguous
 
 
-def write_record(out: Path, record_id: str) -> None:
+def write_record(out: Path, record_id: str, baseline: str | None = None) -> None:
     if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]*", record_id):
         raise SystemExit(f"invalid record ID: {record_id}")
     target = HERE / "records" / record_id
@@ -349,6 +366,12 @@ def write_record(out: Path, record_id: str) -> None:
         raise SystemExit(f"no submissions under {out}")
     results, retries, ambiguous = select_attempts(attempts, jobs)
     text = markdown(results, record_id, jobs, retries, ambiguous)
+    if baseline:
+        if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]*", baseline):
+            raise SystemExit(f"invalid baseline ID: {baseline}")
+        previous = json.loads(gzip.decompress((HERE / "records" / baseline / "units.json.gz").read_bytes()))
+        text += "\n".join(["", f"## Counting against [`{baseline}`]({baseline}.md)", "",
+                           *compare_counting(previous, results)])
     decks, logs = {}, {}
     for (tag, uid), path in paths.items():
         prefix = f"{tag}/" if uid in retries else ""

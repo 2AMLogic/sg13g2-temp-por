@@ -3,6 +3,7 @@
 
     python3 sim/clock-gen/run.py generate                 # testbench/ circuit bodies
     python3 sim/clock-gen/run.py local OUT WAVE STEP      # one deck, here (ngspice -b)
+    python3 sim/clock-gen/run.py local OUT UID            # a specific grid point or probe
     python3 sim/clock-gen/run.py submit OUT [REGEX]       # matching decks through klt sim
     python3 sim/clock-gen/run.py collect OUT              # grade what a submit brought back
     python3 sim/clock-gen/run.py check OUT                # regrade; failure status if a unit fails
@@ -196,6 +197,8 @@ class Unit(NamedTuple):
 
     @property
     def tmax(self) -> float:
+        if self.variant == "fullwindow":
+            return self.tick_s
         return (SLOW_STEPS if self.wave == "slow100ms" else STEPS)[self.step]
 
     @property
@@ -255,7 +258,11 @@ EXTRA_SIGNALS = {"probe": PROBE_SIGNALS, "latches": LATCH_SIGNALS}
 SLOW_RAMP_UNITS = tuple(Unit(w, "max", v, CORNER, TEMP, VDD, GRID_HOLD_S if w == "fast10us" else None)
                         for v in SOLVER_VARIANTS for w in (("slow100ms",) if v == "probe" else ("slow100ms", "fast10us")))
 OVERLAP_UNITS = tuple(Unit("fast10us", "max", "latches", c, t, VDD, GRID_HOLD_S) for c, t in (("ff", 125), ("tt", 27)))
-KNOWN_UNITS = ALL_UNITS + GRID_UNITS + SLOW_RAMP_UNITS + OVERLAP_UNITS
+# Supplement the 20 ns grid at the six hot supplies/corners in #135. The
+# tick-sized maximum step resolves the entire pre-dip and recovered windows.
+FULL_WINDOW_UNITS = tuple(u._replace(variant="fullwindow") for u in GRID_UNITS
+                          if u.wave in ("fast10us", "brownout") and u.corner in ("ff", "bcs") and u.temp == 125)
+KNOWN_UNITS = ALL_UNITS + GRID_UNITS + SLOW_RAMP_UNITS + OVERLAP_UNITS + FULL_WINDOW_UNITS
 
 
 # ---------------------------------------------------------------------------
@@ -314,6 +321,8 @@ def tick_lines(u: Unit) -> list[str]:
     parameter) ends each train at its window's end; without it the train runs
     to the stop time and forces fine steps on everything that follows.
     """
+    if u.tmax <= u.tick_s:
+        return []  # the transient itself already bounds every sample gap
     lines = []
     tick = u.tick_s
     pulses = round(TIMING_S / (2 * tick))
@@ -1119,7 +1128,7 @@ def run_inputs(u: Unit, netlist: str) -> dict:
             "core_netlist_sha256": hashlib.sha256(CORE_NETLIST.read_bytes()).hexdigest(),
             "load_sha256": hashlib.sha256("\n".join(load_lines()).encode()).hexdigest(),
             "temperature_c": u.temp, "corner": u.corner, "vdd": u.vdd, "hold_s": u.hold_s,
-            "timing_span_s": TIMING_S,
+            "timing_span_s": max(hi - lo for lo, hi in u.windows.values()) if u.variant == "fullwindow" else TIMING_S,
             "tmax_s": u.tmax, "tick_s": u.tick_s,
             "windows_s": {k: list(v) for k, v in u.windows.items()},
             "supply": [list(point) for point in u.supply]}
@@ -1518,11 +1527,12 @@ def main(argv: list[str]) -> int:
         for name, text in generated().items():
             (BENCH / name).write_text(text)
         return 0
-    if argv[:1] == ["local"] and len(argv) == 4:
+    if argv[:1] == ["local"] and len(argv) in (3, 4):
         out = Path(argv[1]).resolve()
-        u = Unit(argv[2], argv[3])
-        if u not in ALL_UNITS:
-            print(f"unknown unit: {u.uid}", file=sys.stderr)
+        uid = "_".join(argv[2:])
+        u = next((candidate for candidate in KNOWN_UNITS if candidate.uid == uid), None)
+        if u is None:
+            print(f"unknown unit: {uid}", file=sys.stderr)
             return 2
         r = run_local(out, u)
         print(summary(r))

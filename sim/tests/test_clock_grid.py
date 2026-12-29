@@ -39,6 +39,19 @@ class GridTests(unittest.TestCase):
         uids = [u.uid for u in run.KNOWN_UNITS]
         self.assertEqual(len(uids), len(set(uids)))
 
+    def test_hot_corner_timing_reruns_cover_every_steady_window(self):
+        for wave in ("fast10us", "brownout"):
+            grid_points = [u for u in run.grid_units(wave) if u.corner in ("ff", "bcs") and u.temp == 125]
+            units = [u for u in run.FULL_WINDOW_UNITS if u.wave == wave]
+            self.assertEqual([u._replace(variant="full") for u in units], grid_points)
+            for u in units:
+                with self.subTest(unit=u.uid):
+                    self.assertIn(u, run.KNOWN_UNITS)
+                    self.assertEqual(u.tmax, u.tick_s)
+                    self.assertIn(f"tran {u.tick_s:g} {u.stop:.9g} 0 {u.tick_s:g} uic", run.deck(u))
+                    span = run.run_inputs(u, run.netlist_text(u))["timing_span_s"]
+                    self.assertTrue(all(span >= hi - lo for lo, hi in u.windows.values()))
+
     def test_the_tt_bench_units_are_unchanged(self):
         u = run.Unit("fast10us", "max")
         self.assertEqual(u.uid, "fast10us_max")
@@ -94,6 +107,18 @@ class GridRecordTests(unittest.TestCase):
             run.write_json(path / "verdict.json", {"pass": result["completed"]})
             (path / f"{unit.uid}.spice").write_text(f"* {name}")
             (path / "stdout.txt").write_text(f"stdout from {name}")
+
+    def test_grid_comparison_identifies_each_lost_or_unmeasured_pass(self):
+        a, b, c = run.grid_units("fast10us")[:3]
+        before = {u.uid: {"pass": True} for u in (a, b, c)}
+        after = {a.uid: {"pass": False, "completed": False, "solver_message": "Timestep too small"},
+                 b.uid: {"pass": True}}
+        lines = "\n".join(grid_record.compare_counting(before, after))
+        self.assertIn("3 of 99 to 1 of 99", lines)
+        self.assertIn(f"`{a.uid}`", lines)
+        self.assertIn("Timestep too small", lines)
+        self.assertIn(f"`{c.uid}`", lines)
+        self.assertNotIn(b.uid, lines)
 
     def test_submission_allocates_after_the_highest_existing_job_number(self):
         for name in ("job0", "job9r1", "job10"):
@@ -557,6 +582,16 @@ class SlowRampTests(unittest.TestCase):
 
 
 class OverlapTests(unittest.TestCase):
+    def test_historical_overlap_report_rejects_a_different_counter(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "grid.json").write_text("{}")
+            with patch.object(overlap, "HERE", root), patch.object(overlap, "analyze", return_value={
+                    overlap.PROBES[0]: {"latches": {}, "netlist_sha256": "a" * 64}}):
+                with self.assertRaisesRegex(SystemExit, "original leaking netlist"):
+                    overlap.write_record(root, "different-counter")
+            self.assertFalse((root / "records").exists())
+
     @staticmethod
     def waveform(title, *, overlap=True, period=6e-6, periods=12, start=100e-6, vdd=1.2):
         """A one-hot counter on a chop of `period`, on a 0.5 ns grid. The phase high in

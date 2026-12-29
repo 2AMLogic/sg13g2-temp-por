@@ -58,6 +58,7 @@ OVERLAPPING = ("fast10us_max_ff_125_120", "fast10us_max_ff_125_132", "fast10us_m
 PROBES = ("latches_fast10us_max_ff_125_120", "latches_fast10us_max_tt_27_120")
 MASTERS, SLAVES = ("r1m", "r2m", "r3m"), ("r1q", "r2q", "r3q")
 GRID_RECORD = "sim/clock-gen/records/2026-12-29-grid-99pt.md"
+LEAKING_NETLIST_SHA256 = "8090f9d106c6af738022a75f96004f247552805959f301750989267a535fae56"
 HOLD_C_F = 45e-15           # per hold node: 30 fF MIM + 10 fF cshunt + junction and overlap capacitance
 SETTLE_S = 100e-9           # after a chop edge, before the hold node's droop is read as a slope
 EXCERPT_PERIODS = 1          # chop periods of each waveform kept in the record
@@ -312,6 +313,7 @@ def analyze(out: Path) -> dict:
         w = s["v(xdut.chopb)"][bisect_left(t, u.window[0]):]
         backend = r.get("backend") or ("local" if directory.name.startswith("attempt-") else None)
         found[uid] = {"raw_sha256": digests.get(uid), "backend": backend, "points": len(t),
+                      "netlist_sha256": r.get("netlist_sha256"),
                       "completed": r.get("completed"), "pass": r.get("pass"), "iclk_a": r.get("iclk_a"),
                       "f_chop_hz": r.get("f_chop_hz"), "job_id": r.get("job_id"), "instance": r.get("instance_type"),
                       "solver": r.get("solver"), "solver_message": r.get("solver_message"),
@@ -572,6 +574,9 @@ def write_record(out: Path, record_id: str) -> None:
         raise SystemExit(f"no {grid_path}; run `overlap.py grid` first")
     grid = json.loads(grid_path.read_text())
     probes = analyze(out)
+    if any("latches" in p and p["netlist_sha256"] != LEAKING_NETLIST_SHA256 for p in probes.values()):
+        raise SystemExit("The #90 diagnosis describes the original leaking netlist. "
+                         "Use 'analyze' for hold measurements on a revised circuit.")
     jobs = []
     for job in sorted(p.parent for p in out.glob("job*/request.json")):
         report_path = job / "report.json"
