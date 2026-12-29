@@ -1240,7 +1240,7 @@ def run_local(out: Path, u: Unit) -> dict:
     wall = time.monotonic() - t0
     result = base_result(u, deck_path, (directory / "stdout.txt").read_text(errors="replace"),
                          (directory / "stderr.txt").read_text(errors="replace"), code, wall, sources=sources)
-    result.update(backend="local", ngspice_version=ngspice_version(), pdk_version=pdk_version())
+    result.update(ngspice_version=ngspice_version(), pdk_version=pdk_version())
     verdict = check_result(result, directory / f"{u.uid}.raw")
     write_json(directory / "verdict.json", verdict)
     write_json(directory / "result.json", result)
