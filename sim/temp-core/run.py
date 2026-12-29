@@ -176,6 +176,8 @@ def remaining_units() -> list[Unit]:
             for v in ("off", "off_vos5", "on_vos5") for t in TEMPS]
     out += [unit("r_ctrl", v, "fast10us", "tt", QUOTED_TEMP, 1.2) for v in ("full", "sc")]
     out += [unit("r_start", "full", w, "tt", -40, 1.08) for w in ("slow100ms", "brownout")]
+    # Control for the slow ramp: the same start on the second cut as merged.
+    out.append(unit("r_start", "sc", "slow100ms", "tt", -40, 1.08))
     # One batch job per solver attempt: a job asks the shared fleet for one
     # instance, and twelve small jobs were all refused or timed out.
     return [u._replace(group="r_all") for u in out]

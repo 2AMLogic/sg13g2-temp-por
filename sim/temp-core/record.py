@@ -254,7 +254,8 @@ def unfinished_state(out_dir: Path, u: run.Unit) -> tuple[str, str]:
     return "ran, did not finish", solver_message(stderr)
 
 
-def collect(out_dir: Path, campaign: list[run.Unit] | None = None) -> tuple[dict, dict]:
+def collect(out_dir: Path, campaign: list[run.Unit] | None = None,
+            verify=None) -> tuple[dict, dict]:
     """({unit: values}, {unit id: selected stdout}) over ``campaign``, the
     nine-corner grid by default.
 
@@ -263,6 +264,7 @@ def collect(out_dir: Path, campaign: list[run.Unit] | None = None) -> tuple[dict
     unit that never finishes, for its failure diagnostic.
     """
     values, streams = {}, {}
+    verify = verify or verify_output
     for u in run.units() if campaign is None else campaign:
         values[u] = {}
         rejected = []
@@ -270,7 +272,7 @@ def collect(out_dir: Path, campaign: list[run.Unit] | None = None) -> tuple[dict
             data = find_stdout(directory, u)
             if not data:
                 continue
-            evidence, reason = verify_output(run.deck(u, attempt), data, entries(directory, u))
+            evidence, reason = verify(run.deck(u, attempt), data, entries(directory, u))
             if reason:
                 rejected.append(f"attempt {attempt}: {reason}")
                 continue

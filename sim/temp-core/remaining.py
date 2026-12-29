@@ -3,14 +3,17 @@
     python3 sim/temp-core/run.py remaining OUT [N]     # batch, solver attempt N
     python3 sim/temp-core/remaining.py OUT RECORD_ID   # append records/ID*
 
-Selection and hashing of results are record.py's: an output is used only if its
-deck and stdout hashes match the simulator's report, and a schematic-model
-result (S) replaces a diagnostic one (D, `selft=0` on the reference junctions).
+Selection of results is record.py's: a schematic-model result (S) replaces a
+diagnostic one (D, `selft=0` on the reference junctions). Hashing differs in one
+case, ``verify``: the batch runner reports no stdout hash for a deck unit, so
+such an output is accepted on its deck hash alone and marked as such. A stdout
+hash that is reported and differs is still rejected.
 """
 
 from __future__ import annotations
 
 import hashlib
+import json
 import sys
 from pathlib import Path
 
@@ -66,6 +69,14 @@ class Data:
         if x is None:
             return self.missing(u, v) if v.get("ptat") is None else "n/a (not measured)"
         return f"{x:.{digits}f} {record.model(v)}"
+
+
+def verify(deck: str, data: bytes, rows: list[dict]) -> tuple[dict, str | None]:
+    evidence, reason = record.verify_output(deck, data, rows)
+    mine = [e for e in rows if e.get("deck_sha256") == evidence["deck_sha256"]]
+    if reason and mine and not any(e.get("stdout_sha256") for e in mine):
+        return {**evidence, "stdout_hash_reported": False}, None
+    return evidence, reason
 
 
 def buffer_error_mv(v: dict):
@@ -186,6 +197,50 @@ def start_table(d: Data) -> list[str]:
     return out
 
 
+def slow_table(out: Path, values: dict) -> list[str]:
+    """The slow ramp on every solver setting that finished it: the selection
+    above keeps one result per unit, and a lock-up has to be told apart from a
+    time-step artefact. The second-cut unit is the control."""
+    out_md = ["", "## Slow ramp at -40 C / 1.08 V on each solver setting that finished", "",
+              "| netlist | solver attempt | model | I_E(Q1) (uA) | V(a) - V(b) (mV) | pt (V) |",
+              "|---|---|---|---|---|---|"]
+    for u in values:
+        if u.wave != "slow100ms":
+            continue
+        for attempt, directory in record.runs(out):
+            data = record.find_stdout(directory, u)
+            if not data or verify(run.deck(u, attempt), data, record.entries(directory, u))[1]:
+                continue
+            text = data.decode("utf-8", errors="surrogateescape")
+            if record.completed(text, u):
+                v = record.parse(text)
+                out_md.append(f"| {NAMES[u.variant]} | {attempt} | "
+                              f"{'D' if run.diagnostic_reference(u, attempt) else 'S'} "
+                              f"| {v['iq1'] * 1e6:.3f} | {v['ab'] * 1e3:+.2f} | {v['pt']:.3f} |")
+    return out_md
+
+
+def gain_residuals(d: Data) -> list[str]:
+    """The measured residuals behind the loop-gain condition."""
+    cells = []
+    for vdd in (1.08, 1.2):
+        a = d.get("fc", 125, vdd)[1].get("ab")
+        b = d.get("fc_gain", 125, vdd)[1].get("ab")
+        if None not in (a, b):
+            cells.append(f"{vdd:.2f} V: {a * 1e6:+.0f} uV unmodified, {b * 1e6:+.0f} uV boosted")
+    return ["", "Residual V(a) - V(b), `fc` against `fc_gain`: " + "; ".join(cells) + "."] if cells else []
+
+
+def run_here(out: Path) -> list[str]:
+    """Units submitted to the local backend (`resume*` directories hold them)."""
+    found = []
+    for path in sorted(out.glob("**/resume*/*/report.json")):
+        for e in json.loads(path.read_text()).get("units", []):
+            attempt = next((p[5:] for p in path.relative_to(out).parts if p.startswith("retry")), "0")
+            found.append(f"`{e['id']}` (attempt {attempt})")
+    return found
+
+
 def markdown(out: Path, values: dict, streams: dict, record_id: str) -> str:
     d = Data(out, values, streams)
     done = [v for v in values.values() if v.get("ptat") is not None]
@@ -194,7 +249,9 @@ def markdown(out: Path, values: dict, streams: dict, record_id: str) -> str:
     head = [f"# Record {record_id}: PTAT buffer resize and remaining evidence (issue #85)", "",
             f"**{len(done)} of {len(values)} units have results** "
             f"({sum(not v.get('diagnostic') for v in done)} S, "
-            f"{sum(bool(v.get('diagnostic')) for v in done)} D). All ran on the Spot batch fleet. "
+            f"{sum(bool(v.get('diagnostic')) for v in done)} D). Units ran on the Spot batch "
+            "fleet, except these, run on the dispatch worker one single unit at a time: "
+            + (", ".join(run_here(out)) or "none") + ". "
             "No unit is graded against a ratified bound. Schematic level: no mismatch "
             "sampling, no junction mismatch model, no parasitics, ideal clocks, ideal gain trim.", "",
             "This adds to `2026-12-28-second-cut-model-evidence`. For the current core it "
@@ -206,10 +263,13 @@ def markdown(out: Path, values: dict, streams: dict, record_id: str) -> str:
             f"| `first-cut/ptat_ctat_core-a72ccdf.spice` | first cut, simulated without the reference | `{sha[breakdown.NETLIST]}` |",
             f"| `design/por_vref.spice` | bias | `{sha[run.REF_NETLIST]}` |", "",
             "Solver attempt N is `run.SOLVERS[N]`; attempt 1 sets `selft=0` on the three "
-            "reference junctions (D). Change to the buffer: `BMP1/2` 5u to 2.5u, `BMN1/2` "
+            "reference junctions (D). An output whose stdout hash the batch runner did not "
+            "report (klayout-tools#11902) was accepted on its deck hash; `selected.json.gz` "
+            "marks it `stdout_hash_reported: false` and gives the hash taken at collection, "
+            "which is not evidence from the runner. Change to the buffer: `BMP1/2` 5u to 2.5u, `BMN1/2` "
             "16u to 4u, `BMPO` 10u to 20u; ports unchanged."]
     g = record.Grid(values)
-    body = (buffer_table(d) + record.breakdown_table(g, record.first_cut_tt())
+    body = (buffer_table(d) + record.breakdown_table(g, record.first_cut_tt()) + gain_residuals(d)
             + ["", "Shares come from separate single interventions and need not add. "
                "`fc_hr` puts the drain of the `pt` cascode 0.24 V below `pt` and changes "
                "nothing else. Breakdown unit results:", "",
@@ -218,10 +278,18 @@ def markdown(out: Path, values: dict, streams: dict, record_id: str) -> str:
                                      if v.get("ptat") is not None else d.missing(u, v)) + " |"
                for u, v in values.items()
                if breakdown.is_first_cut(u.variant) and u.corner == "tt" and u.temp == 125]
-            + error_table(d) + current_table(d) + offset_table(d) + start_table(d))
+            + error_table(d) + current_table(d) + offset_table(d) + start_table(d)
+            + slow_table(out, values))
     notes = ["", "## Notes on missing values", ""]
     notes += [f"{label}. {msg}" for msg, label in d.why.items()] or ["None."]
-    tail = record.unfinished(out, values, streams)
+    tail = [ln.replace("only if its recorded deck and stdout hashes match.",
+                       "as described under the netlist table.")
+            for ln in record.unfinished(out, values, streams)]
+    tail += ["", "The grid was submitted at solver attempts 0 and 1. A resubmission of the "
+             "unfinished units at attempts 2 and 4 was refused `batch_no_capacity`; only "
+             "the single units named at the top were then run. Earlier submissions of this campaign that the fleet "
+             "refused or did not launch are archived as "
+             f"`{record_id}/submissions-*.report.json.gz`."]
     return "\n".join(head + body + notes + tail + [
         "", f"Raw ngspice output is in `{record_id}/stdout.json.gz`; the decks behind "
         f"accepted results are in `{record_id}/selected.json.gz`.", ""])
@@ -232,7 +300,7 @@ def main(argv: list[str]) -> int:
         print(__doc__, file=sys.stderr)
         return 2
     out = Path(argv[0]).resolve()
-    values, streams = record.collect(out, run.remaining_units())
+    values, streams = record.collect(out, run.remaining_units(), verify)
     record.append(out, argv[1], markdown(out, values, streams, argv[1]), values, streams)
     return 0
 
