@@ -120,6 +120,29 @@ maximum step (`max`) and 50 ns (`half`); the fast ramp and the brownout
 stay at 20 ns and 10 ns. These are unrecorded probes, named here only to
 save the next reader the round trips; the record is `sim/clock-gen/records/`.
 
+### Solver variants on the 100 ns ramp (issue #90)
+
+The record is `sim/clock-gen/records/2026-12-29-tt-slow-ramp-solver-variants.md`
+(`sim/clock-gen/slowramp.py`). Nine decks at `tt`, 27 C, 1.20 V, 100 ns maximum
+step, each changing only the `.options` line, each variant also running the
+grid's `fast10us_max_tt_27_120` as a control against the baseline.
+
+- The baseline, `gmin=1e-9` and `lvltim=1` abort at 42.49 ms to the digit, so
+  neither setting changes the integration here. `itl4=500` (39.91 ms) and the
+  loose tolerances (41.93 ms) stop earlier; `trtol=3` gets to 50.63 ms, as far
+  as the 50 ns step did.
+- Tighter tolerances (`reltol=1e-4 vntol=1e-7 abstol=1e-11`) and `cshunt=1e-13`
+  pass the region every other run dies in and were still integrating, at 53.3
+  and 77.4 ms, when the 3300 s per-deck timeout killed them, with no waveform.
+  The tighter tolerances stay within the declared ones on the control
+  (f -0.9 %, I -1.9 %); `cshunt=1e-13` moves it (f -36 %). A longer per-deck
+  budget for the tighter tolerances is the next thing to try.
+- The probe's waveform ends with the clocks having run since 21.8 ms
+  (VDD 0.26 V) and toggling normally, a ring edge in flight and the step cut
+  to 0.2 ns: the abort is the solver failing to carry one ring edge at that
+  supply.
+- Nothing completed. All 99 `slow100ms` points stay not run.
+
 ## Three supply waveforms at tt (issue #88)
 
 The record is `sim/clock-gen/records/2026-12-28-tt-three-waveforms.md`
@@ -264,8 +287,8 @@ design change and belongs to a new issue; nothing was changed here.
   it was left out on purpose. At 125 C with `ff` or `bcs` that hold leaks away
   within one chop half and the generator fails on the grid (see the overlap
   record, above).
-- The 100 ms supply ramp has not completed at any point. It is a failure, not
-  a measurement.
+- The 100 ms supply ramp has not completed at any point, at either step or
+  with any of the solver variants above. It is a failure, not a measurement.
 - `chop` changes at `osc` falling edges and the phases at `chop` rising
   edges, a few ns after the crossing; the core's ideal clocks change all four
   at one instant.

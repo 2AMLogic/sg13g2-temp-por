@@ -50,7 +50,7 @@ grid_record = _load("clock_gen_grid_record_slowramp", HERE / "grid_record.py")
 
 WAVES = ("slow100ms", "fast10us")
 PROBE = "probe_slow100ms_max"
-PROBE_TAIL_S = 2e-3        # of the probe's waveform, before its last point, kept in the record
+PROBE_TAIL_S = 500e-6      # of the probe's waveform, before its last point, kept in the record
 TAIL_WINDOW_S = 200e-6     # of that, what the probe summary describes
 
 
@@ -80,11 +80,12 @@ def collect(out: Path) -> dict[str, dict]:
 
 
 def latest(out: Path, uid: str) -> Path | None:
-    link = out / uid / "latest"
-    try:
-        return link.resolve(strict=True) if link.is_symlink() else None
-    except OSError:
-        return None
+    """The latest attempt directory of `uid` under a campaign tree: a fleet
+    tree (`<wave>/job*/`) or a tree of local runs."""
+    dirs = dict(run.attempt_dirs(out))
+    for job in job_dirs(out):
+        dirs.update(run.attempt_dirs(job))
+    return dirs.get(uid)
 
 
 # ---------------------------------------------------------------------------
@@ -142,8 +143,8 @@ def step_pattern(raw: Path, uid: str) -> dict:
     t = values[0::nvar]
     vdd = values[names.index(run.SIGNALS[5])::nvar]
     out = {"points": len(t), "t_last_s": t[-1], "vdd_last_v": vdd[-1]}
-    marks = [0.0, 10e-3, 20e-3, 25e-3, 30e-3, 35e-3, 40e-3, 41e-3, 42e-3, 42.4e-3, 42.49e-3, t[-1]]
-    marks = sorted(set(m for m in marks if m <= t[-1])) + [t[-1]]
+    marks = sorted(set(m for m in (0.0, 10e-3, 20e-3, 25e-3, 30e-3, 35e-3, 40e-3, 41e-3, 42e-3, 42.4e-3, 42.49e-3)
+                   if m < t[-1] - 1e-6)) + [t[-1]]
     rows = []
     for a, b in zip(marks, marks[1:]):
         i, j = bisect_left(t, a), bisect_left(t, b)
@@ -191,24 +192,39 @@ def moves(control: dict | None, baseline: dict | None) -> dict:
     return out
 
 
-def slow_outcome(r: dict | None) -> dict:
+def progress_s(out: Path, uid: str) -> float | None:
+    """The last time ngspice's transcript reports reaching (`Reference value`
+    lines), for a unit killed before it wrote a waveform."""
+    directory = latest(out, uid)
+    transcript = directory / "stdout.txt" if directory else None
+    if transcript is None or not transcript.is_file():
+        return None
+    found = re.findall(r"Reference value :\s*(-?[0-9.e+-]+)", transcript.read_text(errors="replace"))
+    return float(found[-1]) if found else None
+
+
+def slow_outcome(r: dict | None, progress: float | None = None) -> dict:
     """How the slow unit ended, in words the record can quote."""
     if r is None:
         return {"state": "not returned", "text": "not returned"}
     t = r.get("tlast")
     vdd = None if t is None else run.supply_at(Unit_supply(r), t)
+    reached = None if progress is None else run.supply_at(Unit_supply(r), progress)
     if r.get("completed") and r.get("exit", 0) == 0:
         state = "completed" if r.get("pass") else "completed, not passing"
     elif "killed at the" in (r.get("solver_message") or ""):
         state = "timed out"
     else:
         state = "aborted"
-    return {"state": state, "tlast_s": t, "vdd_v": vdd, "wall_s": r.get("wall_s"),
-            "message": r.get("solver_message") or (r.get("problems") or [""])[0],
+    text = f"{state} at {num(t, 1e3, 3)} ms (VDD {num(vdd, 1, 3)} V): {r.get('solver_message') or (r.get('problems') or [''])[0]}"
+    if t is None and progress is not None:
+        text = (f"{state}: no waveform returned; its transcript's last progress line is at {progress * 1e3:.3f} ms "
+                f"(VDD {num(reached, 1, 3)} V), {r.get('solver_message') or ''}".strip())
+    return {"state": state, "tlast_s": t, "vdd_v": vdd, "progress_s": progress, "progress_vdd_v": reached,
+            "wall_s": r.get("wall_s"), "message": r.get("solver_message") or (r.get("problems") or [""])[0],
             "points": r.get("points"), "pass": r.get("pass"), "n_problems": r.get("n_problems"),
             "f_osc_hz": r.get("f_osc_hz"), "f_chop_hz": r.get("f_chop_hz"), "iclk_a": r.get("iclk_a"),
-            "startup_s": (r.get("startup") or {}).get("startup_s"),
-            "text": f"{state} at {num(t, 1e3, 3)} ms (VDD {num(vdd, 1, 3)} V): {r.get('solver_message') or (r.get('problems') or [''])[0]}"}
+            "startup_s": (r.get("startup") or {}).get("startup_s"), "text": text}
 
 
 def Unit_supply(r: dict):  # noqa: N802
@@ -220,12 +236,14 @@ def variants_of(results: dict) -> list[str]:
     return [v for v in run.SOLVER_VARIANTS if f"{v}_slow100ms_max" in results]
 
 
-def markdown(results: dict, record_id: str, jobs: list[dict], probe: dict | None, steps: dict | None) -> str:
+def markdown(results: dict, record_id: str, jobs: list[dict], probe: dict | None, steps: dict | None,
+             out: Path | None = None) -> str:
     variants = variants_of(results)
     candidates = [v for v in variants if v != "probe" and (results[f"{v}_slow100ms_max"].get("pass")
                                                           and (moves(results.get(f"{v}_fast10us_max_tt_27_120"),
                                                                     results.get("baseline_fast10us_max_tt_27_120"))["within"])) ]
-    outcomes = {v: slow_outcome(results.get(f"{v}_slow100ms_max")) for v in variants}
+    outcomes = {v: slow_outcome(results.get(f"{v}_slow100ms_max"), progress_s(out, f"{v}_slow100ms_max") if out else None)
+                for v in variants}
     finished = [o for o in outcomes.values() if o["state"] == "completed"]
     if candidates:
         verdict = (f"COMPLETED at tt with {', '.join(candidates)}, whose fast10us control stays within the declared "
@@ -233,10 +251,27 @@ def markdown(results: dict, record_id: str, jobs: list[dict], probe: dict | None
     elif finished:
         verdict = ("COMPLETED at tt, but no variant is a candidate: every variant that reached the stop time "
                    "either fails the counting conditions or moves its fast10us control beyond the declared tolerances.")
+    elif not variants:
+        pending = [j for j in jobs if j["tag"].startswith("slow100ms") and j["job_id"] and not j["returned"]]
+        verdict = ("NOT RETURNED: the `slow100ms` submission"
+                   + (f" ({', '.join(j['job_id'] for j in pending)})" if pending else "")
+                   + " came back with no unit to grade. Nothing is measured on the 100 ms ramp; all 99 `slow100ms` "
+                   "grid points stay not run.")
     else:
-        span = sorted(o["tlast_s"] for o in outcomes.values() if o.get("tlast_s") is not None)
-        where = (f"last points {span[0] * 1e3:.2f} to {span[-1] * 1e3:.2f} ms" if span else "no waveform")
-        verdict = (f"NOT COMPLETED at tt: {len(variants)} variants, none reached the stop time ({where}). "
+        aborted = sorted(o["tlast_s"] for o in outcomes.values() if o.get("tlast_s") is not None)
+        killed = sorted(o["progress_s"] for o in outcomes.values() if o.get("tlast_s") is None and o.get("progress_s") is not None)
+        parts = []
+        if aborted:
+            parts.append(f"{len(aborted)} aborted between {aborted[0] * 1e3:.2f} and {aborted[-1] * 1e3:.2f} ms with "
+                         "`Timestep too small`")
+        if killed:
+            parts.append(f"{len(killed)} did not abort but were killed at the {run.UNIT_TIMEOUT_S:g} s per-deck "
+                         f"timeout, their transcripts last reporting {killed[0] * 1e3:.2f} and {killed[-1] * 1e3:.2f} ms, "
+                         "with no waveform returned" if len(killed) > 1 else
+                         f"{len(killed)} did not abort but was killed at the {run.UNIT_TIMEOUT_S:g} s per-deck timeout, "
+                         f"its transcript last reporting {killed[0] * 1e3:.2f} ms, with no waveform returned")
+        verdict = (f"NOT COMPLETED at tt: {len(variants)} variants, none reached the stop time"
+                   + (f" ({'; '.join(parts)})" if parts else "") + ". Neither an abort nor a timeout is a completion. "
                    "All 99 `slow100ms` grid points stay not run.")
     baseline = results.get("baseline_fast10us_max_tt_27_120")
     lines = [f"# The 100 ms ramp at tt: solver variants, {record_id}", "",
@@ -266,12 +301,35 @@ def markdown(results: dict, record_id: str, jobs: list[dict], probe: dict | None
               "| variant | outcome | last point (ms) | VDD there (V) | wall (s) | points |", "|---|---|---|---|---|---|"]
     for v in variants:
         o = outcomes[v]
-        lines.append(f"| `{v}` | {o['state']} | {num(o['tlast_s'], 1e3, 3)} | {num(o['vdd_v'], 1, 3)} | "
+        lines.append(f"| `{v}` | {o['state']} | {num(o['tlast_s'] if o['tlast_s'] is not None else o.get('progress_s'), 1e3, 3)} | "
+                     f"{num(o['vdd_v'] if o['vdd_v'] is not None else o.get('progress_vdd_v'), 1, 3)} | "
                      f"{num(o['wall_s'], 1, 0)} | {num(o['points'], 1, 0)} |")
-    lines += ["", "Solver messages:", ""]
+    lines += ["", "Solver messages (for a killed unit, the transcript's last progress line):", ""]
     for v in variants:
         o = outcomes[v]
         lines.append(f"- `{v}_slow100ms_max`: {o['text']}")
+    lines += ["", "For a killed unit the last-point column is that progress time, not a waveform's last sample.", ""]
+    if "baseline" in outcomes and outcomes["baseline"].get("tlast_s") is not None:
+        base = outcomes["baseline"]["tlast_s"]
+        at = lambda v: outcomes[v]["tlast_s"] if outcomes[v]["tlast_s"] is not None else outcomes[v].get("progress_s")  # noqa: E731
+        same = [v for v in ("gmin", "lvltim") if v in outcomes and outcomes[v].get("tlast_s") == base]
+        lines += ["What this says:", "",
+                  f"- The baseline stops where the #88 record's `slow100ms_max` did, to the digit ({base * 1e3:.2f} ms), "
+                  "so the abort is repeatable."
+                  + (f" {', '.join(f'`{v}`' for v in same)} stop at the same instant: neither setting changes the "
+                     "integration here." if same else ""),
+                  f"- More Newton iterations per step (`itl4=500`) and looser tolerances (`loose`) stop earlier, at "
+                  f"{num(at('itl4'), 1e3, 2)} and {num(at('loose'), 1e3, 2)} ms; a smaller truncation-error tolerance "
+                  f"(`trtol=3`) gets as far as the #88 record's 50 ns step did, {num(at('trtol'), 1e3, 2)} ms.",
+                  f"- Tighter tolerances (`tight`) and a larger `cshunt` (`cshunt13`) pass the region every other run "
+                  f"dies in and were still integrating when killed, at {num(at('tight'), 1e3, 2)} and "
+                  f"{num(at('cshunt13'), 1e3, 2)} ms. Both had spent the whole {run.UNIT_TIMEOUT_S:g} s to get there, so "
+                  "the ramp needs more than the per-deck budget this campaign allows; how much more is not measured. "
+                  "`cshunt13` moves its `fast10us` control anyway (below). `tight` stays within the declared tolerances "
+                  "on its control, so a run with a longer per-deck budget is the first thing to try next; it is not a "
+                  "completion.",
+                  "- Nothing here is a pass: neither an abort nor a unit that did not finish is a completion, so all "
+                  "99 `slow100ms` grid points stay not run.", ""]
     for v in variants:
         if outcomes[v]["state"] == "completed":
             r = results[f"{v}_slow100ms_max"]
@@ -304,7 +362,7 @@ def markdown(results: dict, record_id: str, jobs: list[dict], probe: dict | None
     if probe:
         lines += ["## The probe at its last point", "",
                   f"`{PROBE}` saves the ring (`ro1` to `ro5`), buffer (`ob0`, `ob1`, `oscb`) and divider (`tm`, `ts`, "
-                  "`tq`, `chopb`) nodes beside the bench signals. Its waveform has {probe['points']} points and ends at "
+                  f"`tq`, `chopb`) nodes beside the bench signals. Its waveform has {probe['points']} points and ends at "
                   f"{probe['t_last_s'] * 1e3:.4f} ms, VDD {probe['vdd_last_v']:.3f} V. Over its last "
                   f"{TAIL_WINDOW_S * 1e6:g} us the samples come {probe['min_gap_in_window_s'] * 1e9:.3f} to "
                   f"{probe['max_gap_in_window_s'] * 1e9:.1f} ns apart ({probe['gaps_under_1ns_in_window']} gaps under 1 ns "
@@ -314,6 +372,20 @@ def markdown(results: dict, record_id: str, jobs: list[dict], probe: dict | None
         for name, n in probe["nodes"].items():
             lines.append(f"| `{name}` | {n['last_v']:.4f} | {n['min_v']:.4f} | {n['max_v']:.4f} | "
                          f"{n['rises_in_window']} | {n['falls_in_window']} | {num(n['first_rise_s'], 1e3, 3)} |")
+    if probe:
+        n = probe["nodes"]
+        mids = [name for name, v in n.items() if name not in ("v(vdd)",) and 0.1 * probe["vdd_last_v"] < v["last_v"] < 0.9 * probe["vdd_last_v"]]
+        first = n["v(chop)"]["first_rise_s"]
+        lines += ["", f"`chop` first rises at {first * 1e3:.2f} ms (VDD "
+                  f"{run.supply_at(run.Unit('slow100ms', 'max').supply, first):.3f} V), so the clocks have run for "
+                  f"{(probe['t_last_s'] - first) * 1e3:.1f} ms before the abort, and they toggled normally up to the end: "
+                  f"{n['v(xdut.osc)']['rises_in_window']} oscillator rises in the last {TAIL_WINDOW_S * 1e6:g} us. The "
+                  f"last sample has {len(mids)} ring, buffer and divider nodes between the rails "
+                  f"({', '.join(f'`{m}`' for m in mids)}), a ring edge in flight, with the step cut to "
+                  f"{probe['min_gap_in_window_s'] * 1e9:.1f} ns. The quiet ramp runs at the full "
+                  f"{run.SLOW_STEPS['max'] * 1e9:g} ns step; the cuts begin where the ring starts and reach 0.2 ns by "
+                  f"35 ms. The waveform shows ordinary toggling to the last sample and a ring edge in flight there, so "
+                  f"the abort is the solver failing to carry one ring edge at this supply."]
     if steps:
         lines += ["", "Where the points went (median sample gap per band of the ramp):", "",
                   "| from (ms) | to (ms) | points | median gap | min gap | max gap |", "|---|---|---|---|---|---|"]
@@ -375,7 +447,7 @@ def write_record(out: Path, record_id: str) -> None:
     if directory is not None and (directory / f"{PROBE}.raw").is_file():
         raw = directory / f"{PROBE}.raw"
         probe, steps = probe_summary(raw, PROBE), step_pattern(raw, PROBE)
-    text = markdown(results, record_id, jobs, probe, steps)
+    text = markdown(results, record_id, jobs, probe, steps, out)
     files, decks, logs = record_files(out, results)
     target.mkdir(parents=True)
     (target / "units.json.gz").write_bytes(gzip.compress(json.dumps(results).encode(), mtime=0))
@@ -400,7 +472,8 @@ def main(argv: list[str]) -> int:
         out = Path(argv[1]).resolve()
         results = collect(out)
         for uid, r in sorted(results.items()):
-            print(uid, "pass" if r.get("pass") else "FAIL", slow_outcome(r)["text"][:160])
+            progress = progress_s(out, uid) if uid.endswith("slow100ms_max") else None
+            print(uid, "pass" if r.get("pass") else "FAIL", slow_outcome(r, progress)["text"][:200])
         return 0
     if argv[:1] == ["probe"] and len(argv) == 2:
         out = Path(argv[1]).resolve()
