@@ -305,8 +305,24 @@ class StartupTests(unittest.TestCase):
         s = run.startup(t, y, 0.0, 60e-6)
         self.assertFalse(s["pass"])
         self.assertIsNone(s["t_valid_s"])
-        self.assertIn("no full chop period counts", s["problems"][0])
+        self.assertIn("no run of 3 counting chop periods", s["problems"][0])
 
+    def test_phase_order_wrong_at_every_step_has_no_startup(self):
+        t, y = synth(0.0, 60e-6)
+        s = run.startup(t, {**y, "p2": y["p3"], "p3": y["p2"]}, 0.0, 60e-6)
+        self.assertFalse(s["pass"], s)
+        self.assertIsNone(s["t_valid_s"])
+        self.assertIsNone(s["startup_s"])
+        self.assertTrue(s["problems"])
+
+    def test_startup_needs_a_full_phase_cycle_up_to_the_end(self):
+        t, y = synth(0.0, 60e-6)
+        t_from = FIRST_RISE + 3 * CHOP - 0.1e-6
+        for periods in (2, 3):
+            with self.subTest(periods=periods):
+                s = run.startup(t, y, t_from, FIRST_RISE + (3 + periods) * CHOP + 0.1e-6)
+                self.assertEqual(s["periods"], periods)
+                self.assertEqual(s["pass"], periods == 3, s)
 
     def test_wrong_early_phase_order_delays_startup_to_the_valid_sequence(self):
         t, y = synth(0.0, 120e-6)
@@ -321,10 +337,10 @@ class StartupTests(unittest.TestCase):
         self.assertLess(run.startup(t, y, 0.0, 120e-6)["t_valid_s"], 10e-6)
 
     def test_stray_phase_edge_delays_startup(self):
-        t, y = synth(0.0, 60e-6)
+        t, y = synth(0.0, 70e-6)
         glitch = FIRST_RISE + 8 * CHOP + 2e-6      # mid-period: beside no chop rise
         p3 = array("d", (1.2 - v if glitch <= x < glitch + 0.1e-6 else v for x, v in zip(t, y["p3"])))
-        s = run.startup(t, {**y, "p3": p3}, 0.0, 60e-6)
+        s = run.startup(t, {**y, "p3": p3}, 0.0, 70e-6)
         self.assertAlmostEqual(s["t_valid_s"], FIRST_RISE + 9 * CHOP, delta=20e-9)
 
 
@@ -1270,6 +1286,11 @@ class RecordTests(unittest.TestCase):
         self.assertIn("**Mismatch was not sampled**", v)
         self.assertIn("VDD PWL 0 us: 0 V, 10 us: 1.2 V", v)
         self.assertIn("overlap <= 1 ns and dead time <= 5 ns", v)
+
+    def test_record_states_the_minimum_run_for_startup_and_recovery(self):
+        good, _, _, _ = self._results()
+        text = record.markdown({"fast10us_max": good}, "conditions")
+        self.assertIn(f"at least {len(run.PHASES)} consecutive full chop periods in phase order", text)
 
     def test_record_renders_the_observed_solver_and_missing_tlast(self):
         slow = {"solver": "method=trap", "pass": False, "tlast": None, "completed": False,

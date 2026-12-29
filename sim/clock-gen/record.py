@@ -188,10 +188,12 @@ def markdown(results: dict, record_id: str, unreturned: list[str] = ()) -> str:
         f"{run.CLOCK_IDLE_MAX_S['chop'] * 1e6:g} us for `chop` (two nominal periods each). "
         "Steady-window endpoints also bound the first and last gaps.",
         "- Startup time runs from the instant VDD first reaches 1.20 V to the earliest chop rise "
-        "that begins sustained clocks. Every subsequent full chop period must count, and both "
-        "clocks must meet the gap limits through the next dip or the stop time, including the "
-        "interval after the last rise. For `brownout`, recovery measures from the instant VDD is "
-        "back at 1.20 V. `first valid` searches from 0 s.",
+        "that begins sustained clocks. For `brownout`, recovery measures from the instant VDD is "
+        "back at 1.20 V. `first valid` searches from 0 s. Each search requires at least "
+        f"{len(run.PHASES)} consecutive full chop periods in phase order (one full phase cycle). "
+        "From the selected rise through the next dip or the stop time, every full chop period "
+        "must count in phase order and both clocks must meet the gap limits, including the "
+        "interval after the last rise.",
         f"- Handover timing: each phase's crossings of VDD/2 = {run.V_MID:g} V are interpolated. "
         "Around every chop rising crossing of a steady window (from "
         f"{run.GUARD_S * 1e9:g} ns before it to {run.HANDOVER_S * 1e6:g} us after it), overlap is the "
