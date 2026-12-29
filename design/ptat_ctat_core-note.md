@@ -42,8 +42,8 @@ klt netlist ptat_ctat_core.sch -o ptat_ctat_core.spice --block --pdk ihp-sg13g2 
 - **Startup.** MSP copies half the mirror current into a 36-device NMOS stack
   (18 in the first cut, with a full-current copy). Until current flows,
   `su_on` is high and MSUSW / MSUSW2 pull `vg` low. There is no resistor path
-  around the junctions, so zero current is the only state the detector has to
-  exclude. The 36-device stack sinks about 60 nA at -40 C and 1.08 V against
+  around the junctions, so the detector only has to exclude zero current.
+  It does not act on any other state (see **Second loop state** below). The 36-device stack sinks about 60 nA at -40 C and 1.08 V against
   a 0.2 uA copy (a DC probe of the stack, not a record). Known limit, shared
   with the reference's startup: once `su_s` has risen to within a threshold of
   the rail the top device of the stack loses gate drive, so the startup cannot
@@ -52,10 +52,19 @@ klt netlist ptat_ctat_core.sch -o ptat_ctat_core.spice --block --pdk ihp-sg13g2 
 - **Bias.** `nbias` is an input port from `design/por_vref.spice` (its `nbias`
   output, about 0.6 uA through a 4u/2u diode). It feeds the cascode-bias sink
   MCS (a quarter), both buffer tails (a quarter each) and both buffer output
-  sinks (a half). The core amplifier keeps its own tail bias, a copy of the
-  mirror current (MPC, MND at half the current): with the reference's constant
-  bias its load sat about 20 mV away from the diode, and the loop's residual
-  did not improve, so the current-density match of the first cut was kept.
+  sinks (a half). The core amplifier tail runs from
+  `nbias` too (XAMT). See **Second loop state**.
+- **Second loop state (issue #136, removed).** The tail used to copy the
+  mirror current (MPC, MND), to keep the first stage's load at the mirror's
+  current density. At low supply and cold that was positive feedback: with
+  `vg` low the mirrors and so the tail ran high, the diode load pulled its node
+  and the tail down until the NMOS pair was in triode, and the output followed
+  the tail instead of the inputs. It held V(a) - V(b) at -173 mV at -40 C,
+  1.08 V. The `slow100ms` ramp ended there. With the tail on `nbias` the
+  current into `vg` changes sign once only at the points swept. The price is
+  that the load no longer tracks the mirror's current density; the record
+  `2026-12-29-slow-ramp-lockup.md` has the error after trim with this change.
+  MPC and MND are gone.
 - **Interface.** `nbias` comes from the reference; `chop`, `p1`, `p2`, `p3` are
   clock ports, driven by ideal rail-referenced sources in the bench. The
   oscillator and phase generator are not designed. The complements are made on
@@ -115,7 +124,7 @@ oscillator budget already sum to more than 10 uA. The first cut
 spent 3 uA on five bias consumers at the full PTAT current and 0.6 to 0.9 uA
 on the RC branch; the second cut runs the buffers at a quarter and a half of
 the reference bias, the cascode sink at a quarter, the startup copy at a half,
-and the amplifier on a half-current copy of the mirror current.
+and, since issue #136, the amplifier tail on the reference bias.
 
 ## Results (`tt` unless the record says otherwise)
 
@@ -128,9 +137,14 @@ current netlist; the second-cut figures further down are history):
   have no result, so the proposed +/-3 K is not shown at them.
 - Reference plus core plus buffers: 10.98 uA at 25 C (diagnostic model), over
   the 10 uA of proposed row 6 before the reset path and oscillator: a miss.
-- **Open fault:** on the `slow100ms` ramp at -40 C and 1.08 V the core locks
-  into a high-current state (issue #136). The second cut as merged does the
-  same. `fast10us` and brown-out at that point end active.
+- The `slow100ms` lock-up at -40 C and 1.08 V (issue #136) is addressed by
+  the tail change above: the `tt` unit ends active. `ss` and `ff` did not
+  finish and the 81-unit grid was not run.
+  (`2026-12-29-slow-ramp-lockup.md`)
+- **The tail change costs accuracy:** at `tt`, +125 C the error after trim is
+  about -3.5 K at 1.08 V and -3.7 K at 1.20 V, outside the proposed +/-3 K.
+  The +125 C figures and the current in the bullets above are for the netlist
+  before this change.
 - The real-clock comparison of issue #90 used the second-cut netlist and
   applies to it only.
 
