@@ -361,6 +361,18 @@ class BenchTests(unittest.TestCase):
         self.addCleanup(sys.modules.pop, "grid", None)
         return grid, _load("reset_path_step_probe", "step_probe.py")
 
+    def test_width_probe_deck_and_table_cover_every_device_at_both_rails(self):
+        self._probe()
+        width = _load("reset_path_width_probe", "width_probe.py")
+        text = width.deck()
+        for i, (w, ng, m) in enumerate(width.DEVICES):
+            self.assertIn(f"XP{i} d{i} 0 vdd vdd sg13_lv_pmos w={w}u l=0.5u ng={ng} m={m}", text)
+        transcript = "".join(f"i{r}_{i} = 1.0e-07\n" for r in range(len(width.RAILS))
+                             for i in range(len(width.DEVICES)))
+        self.assertEqual(len(width.table(transcript)), len(width.DEVICES) + 2)
+        with self.assertRaises(SystemExit):
+            width.table("")
+
     def test_step_probe_deadline_starts_at_the_samples_crossing_of_the_generated_edge(self):
         _, step_probe = self._probe()
         text = step_probe.deck("ss_m40_120", run.NETLIST.read_text())
