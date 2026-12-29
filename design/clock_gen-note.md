@@ -31,7 +31,9 @@ labelled, no wires), so the netlist is one device per line in a fixed order.
   input. During hold, the clock turns off one device in each stack and the
   MIM capacitor stores the output voltage. The divide-by-two uses 4.5 µm
   square capacitors (about 31 fF). The six phase masters and slaves use
-  9 µm square capacitors (about 123 fF at the typical capacitor corner). There is **no
+  9 µm square capacitors. At the typical capacitor corner, the model gives
+  81 µm² × 1.5 fF/µm² + 36 µm × 0.04 fF/µm ≈ 123 fF per plate pair.
+  This is a schematic estimate before extraction. There is **no
   cross-coupled pair and no transmission gate anywhere**: a latch has one
   driven node, its state is a capacitor voltage, and the Newton iteration at a
   clock edge has one solution, not two basins to fall into. The two earlier
@@ -58,9 +60,10 @@ nodes between writes. Increasing `XR1MC` through `XR3MC` and `XR1SC` through
 a chop half. Doubling both plate dimensions quadruples their area. The six
 capacitors add 364.5 µm² of nominal plate area in total. Layout area and
 parasitics have yet to be measured. The bench's 10 fF `cshunt` is additional
-to each physical capacitor.
+to each physical capacitor. The revised netlist SHA-256 is
+`7d50aeb8b729d33fe0c411dfd72606c22ac9e0f279de3033f877a9c71edc8268`.
 
-## Start-up
+## Start-up of the original generator
 
 The ring has a DC operating point (with the unequal first stage its five node
 voltages need not be equal), and at every supply from 0.30 to 1.32 V that
@@ -76,8 +79,8 @@ leaves its all-zero state on the first chop rising edge.
 The following solver, current, grid and loaded-core results were measured on
 the original generator, SHA-256
 `8090f9d106c6af738022a75f96004f247552805959f301750989267a535fae56`.
-The real-versus-ideal PTAT/CTAT comparison applies to that netlist. The original circuit used a 4.5 µm square capacitor on all eight
-latches.
+The real-versus-ideal PTAT/CTAT comparison applies to that netlist. The original
+circuit used a 4.5 µm square capacitor on all eight latches.
 
 ### Why the original cut simulated
 
@@ -374,16 +377,18 @@ slaves and C2MOS stack mid-nodes saved.
 - `ff`, 125 C, 1.08 V still did not finish (`Timestep too small`, `xdut.ob1`);
   that abort is not diagnosed.
 
-This failure motivated the phase-counter change in #135.
+Those five overlapping points on each waveform and the unfinished
+`ff`/125 °C/1.08 V runs are the baseline for #135.
 
 ## Known limits
 
 - Schematic level only: no mismatch and no layout parasitics. The corner,
   temperature and supply spread is in the grid record above; the step was not
   halved off `tt`, and the rest-state analysis is at `tt`, 27 C only.
-- The counter still uses dynamic storage. Hold time depends on off-state
-  leakage, capacitance and the chop period. The bench adds a 10 fF shunt
-  to every node.
+- On the original netlist, the 4.5 µm hold capacitors lost their state
+  within one chop half at `ff` and `bcs`, 125 °C. The revised counter
+  still relies on dynamic storage. Its hold margin depends on leakage,
+  capacitance and chop period, including the bench’s 10 fF shunt.
 - The 100 ms supply ramp has not completed at any point, at either step or
   with any of the solver variants above. It is a failure, not a measurement.
 - `chop` changes at `osc` falling edges and the phases at `chop` rising

@@ -108,6 +108,16 @@ class GridRecordTests(unittest.TestCase):
             (path / f"{unit.uid}.spice").write_text(f"* {name}")
             (path / "stdout.txt").write_text(f"stdout from {name}")
 
+    def test_full_window_report_shows_each_brownout_window_and_cost(self):
+        unit = next(u for u in run.FULL_WINDOW_UNITS if u.wave == "brownout")
+        timing = {"window_resolved": True, "window_max_gap_s": 0.5e-9,
+                  "worst_overlap_s": 0.0, "worst_dead_s": 3.1e-9}
+        result = {"completed": True, "pass": True, "wall_s": 123.0, "raw_bytes": 1000000,
+                  "timing": {"predip": timing, "recovered": {**timing, "observed_overlap_s": 1.2e-9}}}
+        lines = grid_record.full_window_timing({unit.uid: result}, [], {})
+        self.assertIn(f"| `{unit.uid}` | yes | predip | yes | 0.500 | 0.000 | 3.100 | none observed | 123.0 | 1000000 |", lines)
+        self.assertIn(f"| `{unit.uid}` | yes | recovered | yes | 0.500 | 1.200 | 3.100 | overlap | 123.0 | 1000000 |", lines)
+
     def test_grid_comparison_identifies_each_lost_or_unmeasured_pass(self):
         a, b, c = run.grid_units("fast10us")[:3]
         before = {u.uid: {"pass": True} for u in (a, b, c)}
@@ -586,11 +596,53 @@ class OverlapTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / "grid.json").write_text("{}")
-            with patch.object(overlap, "HERE", root), patch.object(overlap, "analyze", return_value={
+            with patch.object(overlap, "HERE", root), patch.object(overlap, "analyze_probes", return_value={
                     overlap.PROBES[0]: {"latches": {}, "netlist_sha256": "a" * 64}}):
                 with self.assertRaisesRegex(SystemExit, "original leaking netlist"):
                     overlap.write_record(root, "different-counter")
             self.assertFalse((root / "records").exists())
+
+    def test_hold_crossing_between_clock_edge_and_first_sample(self):
+        t = array("d", (i * 1e-6 for i in range(6)))
+        signals = dict.fromkeys(overlap.probe_signals(), [1.2] * len(t))
+        signals["v(chop)"] = [0, 1.2, 1.2, 0, 0, 1.2]
+        signals["v(xdut.r1m)"] = [1.2, 0.2, 1.2, 1.2, 1.2, 1.2]
+        signals["v(xdut.r2m)"] = [1.2, 0, 0, 0, 0, 0]
+        high = overlap.halves(t, signals, (0, t[-1]), 1.2)[0]["nodes"]
+        self.assertEqual((high["r1m"]["down_crossings"], high["r1m"]["up_crossings"]), (1, 1))
+        self.assertAlmostEqual(high["r1m"]["crossed_half_vdd_at_s"] * 1e6, 0.6)
+        self.assertIsNone(high["r2m"]["crossed_half_vdd_at_s"])  # exactly at the clock edge
+
+    def test_holds_command_records_a_new_netlist_and_an_absent_probe(self):
+        unit = run.OVERLAP_UNITS[0]
+        uid = unit.uid
+        t = array("d", (unit.stop * i / 500 for i in range(501)))
+        high = array("d", [1.2] * len(t))
+        chop = array("d", (1.2 if i % 10 < 5 else 0 for i in range(len(t))))
+        columns = [chop if sig == "v(chop)" else high for sig in overlap.probe_signals()]
+        raw = raw_bytes(f"* clock_gen {uid}", overlap.probe_signals(), t, columns)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            directory = root / uid / "attempt-1"
+            directory.mkdir(parents=True)
+            (directory.parent / "latest").symlink_to(directory.name)
+            run.write_json(directory / "result.json", {"uid": uid, "netlist_sha256": "a" * 64, "completed": True})
+            (directory / f"{uid}.raw").write_bytes(raw)
+            (directory / f"{uid}.spice").write_text(run.deck(unit))
+            with patch.object(overlap, "HERE", root):
+                self.assertEqual(overlap.main(["holds", tmp, "new-counter"]), 0)
+                with self.assertRaisesRegex(SystemExit, "append-only"):
+                    overlap.main(["holds", tmp, "new-counter"])
+            archive = root / "records" / "new-counter"
+            report = archive.with_suffix(".md").read_text()
+            self.assertIn("a" * 64, report)
+            self.assertIn("no waveform", report)
+            self.assertNotIn("30 fF", report)
+            self.assertNotIn("## Mechanism", report)
+            probes = json.loads(gzip.decompress((archive / "probes.json.gz").read_bytes()))
+            self.assertEqual(probes[uid]["raw_sha256"], hashlib.sha256(raw).hexdigest())
+            self.assertEqual(probes[uid]["latches"]["r1m"]["crossed_half_vdd"], 0)
+            self.assertTrue((archive / f"{uid}.excerpt.raw.gz").is_file())
 
     @staticmethod
     def waveform(title, *, overlap=True, period=6e-6, periods=12, start=100e-6, vdd=1.2):

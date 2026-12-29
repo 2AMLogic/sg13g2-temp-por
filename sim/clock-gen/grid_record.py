@@ -217,6 +217,37 @@ def compare_counting(before: dict, after: dict) -> list[str]:
     return lines
 
 
+def full_window_timing(results: dict, jobs: list[dict], ambiguous: dict) -> list[str]:
+    requested = {uid for job in jobs for uid in job["requested"]}
+    units = [u for u in run.FULL_WINDOW_UNITS if u.uid in requested or u.uid in results]
+    if not units:
+        return []
+    lines = ["## Hot-corner timing across each steady window", "",
+             "These supplementary runs use a 0.5 ns maximum step. The grid totals use the original "
+             "20 ns decks. Overlap and dead time are the larger of the resolved-handover and "
+             "whole-window observations. The limits are 1 ns and 5 ns respectively.", "",
+             "| unit | counting | window | fully resolved | max gap (ns) | overlap (ns) | dead (ns) | timing misses | wall (s) | raw bytes |",
+             "|---|---|---|---|---:|---:|---:|---|---:|---:|"]
+    notes = []
+    for u in units:
+        r = results.get(u.uid, {})
+        if not r.get("pass"):
+            notes.append(f"- `{u.uid}` — {reason(r) if r else missing_reason(u.uid, jobs, ambiguous)}")
+        counting = ("yes" if r.get("pass") else "no") if r else "ungraded"
+        for window in u.windows:
+            h = (r.get("timing") or {}).get(window, {})
+            measured = {"timing": {window: h}}
+            resolved = {True: "yes", False: "no", None: "—"}[h.get("window_resolved")]
+            misses = ", ".join(m["what"] for m in run.timing_misses(h))
+            cells = [f"`{u.uid}`", counting, window, resolved,
+                     num(h.get("window_max_gap_s"), 1e9, 3), num(worst(measured, "overlap"), 1e9, 3),
+                     num(worst(measured, "dead"), 1e9, 3), (misses or "none observed") if h else "—",
+                     num(r.get("wall_s"), digits=1),
+                     str(r.get("raw_bytes", "—"))]
+            lines.append("| " + " | ".join(cells) + " |")
+    return [*lines, "", *notes, ""]
+
+
 def markdown(results: dict, record_id: str, jobs: list[dict],
              retries: dict[str, list[dict]] | None = None,
              ambiguous: dict[str, list[str]] | None = None) -> str:
@@ -263,6 +294,7 @@ def markdown(results: dict, record_id: str, jobs: list[dict],
                 lines += [f"In the separate `tt`, 27 C, 1.20 V record `{TT_RECORD}`, the 100 ms transient "
                           "aborted before reaching the rail at both steps: `Timestep too small` at "
                           "42.49 ms (100 ns step, node `xdut.ro2`) and at 50.80 ms (50 ns, node `xdut.oscb`).", ""]
+    lines += full_window_timing(results, jobs, ambiguous)
     lines += ["## Runs", "", "| submission | fleet job | returned | instance | runner klt | state |",
               "|---|---|---|---|---|---|"]
     lines += [f"| {j['tag']} | {j['job_id'] or '-'} | {len(j['returned'])} | {j['instance'] or '-'} | "
@@ -278,8 +310,16 @@ def markdown(results: dict, record_id: str, jobs: list[dict],
             lines.append(f"- `{uid}`: {outcomes}. " +
                          (f"Displayed `{selected}`." if selected else "Ambiguous submission order."
                           if uid in ambiguous else "Latest grade pending collection."))
+    timing_ids = {uid for job in jobs for uid in job["requested"]}
+    timing_commands = []
+    for wave in ("fast10us", "brownout"):
+        ids = [u.uid for u in run.FULL_WINDOW_UNITS if u.wave == wave and u.uid in timing_ids]
+        if ids:
+            timing_commands.append(f"python3 sim/clock-gen/grid.py timing sim/clock-gen/_build/grid {wave} "
+                                   f"'^({'|'.join(ids)})$'")
     lines += ["", "## Reproducing", "", "```sh",
               *[f"python3 sim/clock-gen/grid.py submit sim/clock-gen/_build/grid {w}" for w in waves],
+              *timing_commands,
               "python3 sim/clock-gen/grid.py collect sim/clock-gen/_build/grid", "```", "",
               f"Decks, logs, graded results and fleet reports are in [`{record_id}/`]({record_id}/).", ""]
     return "\n".join(lines)
@@ -360,6 +400,10 @@ def write_record(out: Path, record_id: str, baseline: str | None = None) -> None
                 extra[f"{tag}.{name}.gz"] = (job / name).read_bytes()
         for uid, (path, result) in run.completed_attempts(job).items():
             if uid in details["returned"]:
+                if result.get("variant") == "fullwindow":
+                    raw = path / f"{uid}.raw"
+                    if raw.is_file():
+                        result["raw_bytes"] = raw.stat().st_size
                 attempts[uid].append({**result, "attempt": tag})
                 paths[tag, uid] = path
     if not jobs:
