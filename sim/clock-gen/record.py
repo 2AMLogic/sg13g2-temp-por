@@ -37,6 +37,10 @@ def _run():
 
 run = _run()
 
+STANDING = {"slow100ms": "Its recorded result stands: `2026-12-28-tt-three-waveforms` aborted at 42.49 ms "
+            "(`max`) and 50.80 ms (`half`), `Timestep too small`, and no solver variant in "
+            "`2026-12-29-tt-slow-ramp-solver-variants` completes it. It is a failure, not a measurement."}
+
 
 def _f(x, scale=1.0, unit="", fmt="{:.3f}"):
     return "-" if x is None else fmt.format(x * scale) + unit
@@ -143,7 +147,9 @@ def markdown(results: dict, record_id: str, unreturned: list[str] = ()) -> str:
                 + ", ".join(f"`{uid}`" for uid in unreturned)
                 + ".** Any result shown for one of them comes from a separate run (see its backend).\n> "
                 + head)
-    lines = [f"# Clock generator at tt on three supply waveforms, {record_id}", "",
+    waves = [w for w in run.WAVES if any(u.wave == w for u in units)]
+    lines = [f"# Clock generator at tt on {len(waves)} supply waveform{'s' if len(waves) != 1 else ''} "
+             f"({', '.join(f'`{w}`' for w in waves)}), {record_id}", "",
              f"> {head}", "",
              "A unit passes only if its transient reached the stated stop time and every full chop "
              "period of every steady window met the counting conditions below; a unit that passes can "
@@ -263,6 +269,9 @@ def markdown(results: dict, record_id: str, unreturned: list[str] = ()) -> str:
             problem = ". ".join(r.get("problems", [])[:3]) or "No passing grade was recorded"
             lines.append(f"- **`{u.uid}` did not pass.** {problem}."
                          + (f" Solver message `{r['solver_message']}`." if r.get("solver_message") else ""))
+    for w in run.WAVES:
+        if w not in waves and w in STANDING:
+            lines.append(f"- **`{w}` was not run in this campaign.** {STANDING[w]}")
     lines.append("")
 
     lines += ["### Handover timing", "",
