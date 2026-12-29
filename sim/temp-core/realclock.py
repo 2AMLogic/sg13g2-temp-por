@@ -257,6 +257,26 @@ def deck_inputs(path: Path, entry: dict, submitted: dict | None) -> dict:
             "source_netlists": submitted.get("netlists", {}) if submitted is not None else {}}
 
 
+def unit_json_digest(art: Path, entry: dict, name: str) -> str | None:
+    """The raw's digest as the collecting runner recorded it (`unit.json`
+    beside the raw), when the fleet report carries none. A `unit.json` that
+    does not name this unit and the deck the report names contradicts the
+    report, so it is a problem rather than a missing digest."""
+    path = art / "unit.json"
+    if not path.is_file():
+        return None
+    try:
+        unit = json.loads(path.read_text())
+        result = unit["result"]
+        digest = unit["output_sha256"][name]
+    except (ValueError, KeyError, TypeError) as exc:
+        raise ValueError(f"unit.json beside the raw is unusable: {exc}") from None
+    if result["id"] != entry["id"] or result.get("deck_sha256") != entry.get("deck_sha256"):
+        raise ValueError(f"unit.json beside the raw names {result.get('id')} with deck "
+                         f"{result.get('deck_sha256')}, not {entry['id']} with deck {entry.get('deck_sha256')}")
+    return digest
+
+
 def run_measurements(art: Path, entry: dict) -> dict:
     uid = entry["id"]
     name = f"{uid}.raw"
@@ -267,8 +287,11 @@ def run_measurements(art: Path, entry: dict) -> dict:
     if entry.get("missing_outputs") or not isinstance(outputs, list) or len(outputs) != 1:
         raise ValueError(f"fleet report did not return exactly one raw output for {uid}")
     raw = clock.artifact_path(art, outputs[0], name)
-    digest = (entry.get("output_sha256") or {}).get(name)
-    return reduce(raw, uid, digest)
+    digest = (entry.get("output_sha256") or {}).get(name) or unit_json_digest(art, entry, name)
+    out = reduce(raw, uid, digest)
+    if digest is not None:
+        out["raw_sha256"] = digest
+    return out
 
 
 def results(out: Path) -> dict[str, dict]:
@@ -363,7 +386,73 @@ def input_lines(found: dict) -> list[str]:
     return lines
 
 
-def markdown(found: dict, record_id: str, report: dict) -> str:
+def provenance(out: Path, found: dict) -> dict:
+    """What ties the waveforms under `out` to the fleet job that ran them."""
+    receipt = out / "artifacts" / "batch-receipt.json"
+    try:
+        r = json.loads(receipt.read_text()) if receipt.is_file() else {}
+    except ValueError:
+        r = {}
+    dates = {}
+    for uid in UIDS:
+        raw = out / "artifacts" / uid / f"{uid}.raw"
+        if raw.is_file():
+            with raw.open("rb") as stream:
+                head = stream.read(4096).partition(b"\nBinary:\n")[0].decode(errors="replace")
+            m = re.search(r"^Date:(.*)$", head, re.M)
+            dates[uid] = m[1].strip() if m else None
+    report = json.loads((out / "report.json").read_text()) if (out / "report.json").is_file() else {}
+    return {"job_id": r.get("job_id"), "launched_at": r.get("launched_at"),
+            "completed_at": r.get("completed_at"), "deck_inputs": r.get("deck_inputs") or {},
+            "runner_klt": ((report.get("environment") or {}).get("remote") or {}).get("runner_klt_version"),
+            "raw_dates": dates, "raw_sha256": {uid: run.get("raw_sha256") for uid, run in found.items()},
+            "report_digests": {unit["id"]: (unit.get("output_sha256") or {}).get(f"{unit['id']}.raw")
+                               for unit in report.get("units", [])}}
+
+
+def inside_window(dates: list[str], launched: str | None, completed: str | None) -> bool | None:
+    """Whether every raw-header date falls within [launched, completed];
+    None when either end is missing or unreadable."""
+    try:
+        from datetime import datetime
+        ends = [datetime.fromisoformat(x).replace(tzinfo=None) for x in (launched, completed)]
+        stamps = [datetime.strptime(d, "%a %b %d %H:%M:%S %Y") for d in dates]
+    except (TypeError, ValueError):
+        return None
+    return all(ends[0] <= s <= ends[1] for s in stamps)
+
+
+def provenance_lines(p: dict | None) -> list[str]:
+    """The record's account of where its waveforms came from."""
+    if not p:
+        return []
+    lines = []
+    if p.get("job_id"):
+        lines.append(f"- Job `{p['job_id']}` (`batch-receipt.json`): launched {p.get('launched_at')}, "
+                     f"completed {p.get('completed_at')}.")
+    dates = sorted(set(d for d in p["raw_dates"].values() if d))
+    if dates:
+        within = inside_window(dates, p.get("launched_at"), p.get("completed_at"))
+        lines.append(f"- ngspice wrote the raw files at {', '.join(dates)} (each raw header's `Date`), "
+                     + ("inside" if within is True else "not all inside" if within is False else "not compared with")
+                     + " the job's launch-to-completion window.")
+    verified = sorted(uid for uid, d in p["raw_sha256"].items() if d)
+    from_report = sorted(uid for uid, d in p["report_digests"].items() if d)
+    if not verified:
+        return ["## Provenance", "", *lines, ""]
+    if len(verified) == len(from_report):
+        source = f"the fleet report gives one for {', '.join(from_report)}"
+    else:
+        source = (f"the fleet report (runner klt {p.get('runner_klt') or 'unknown'}) carries none; the "
+                  f"collecting runner's `unit.json` beside each raw, which also names the deck, gives one "
+                  f"for {', '.join(verified)}" + (f"; the report for {', '.join(from_report)}" if from_report else ""))
+    lines.append(f"- Each waveform was reduced only after its bytes matched a recorded SHA-256 ({source}). "
+                 "The report, `unit.json` files and `batch-receipt.json` are archived, and `check` verifies "
+                 "every waveform and deck again.")
+    return ["## Provenance", "", *lines, ""]
+
+
+def markdown(found: dict, record_id: str, report: dict, origin: dict | None = None) -> str:
     c = compare(found)
     m = c["matched"]
     verdict = ("NOT MEASURED" if m is None else
@@ -380,6 +469,7 @@ def markdown(found: dict, record_id: str, report: dict) -> str:
              (f"- Fleet job `{remote['job_id']}` on `{remote.get('instance_type')}`."
               if remote.get("job_id") else f"- Simulator backend `{report.get('backend', 'unknown')}`, "
               f"ngspice `{environment.get('engine_version', 'unknown')}`."), "",
+             *provenance_lines(origin),
 
              "## Conditions, written down before the run (`sim/temp-core/realclock.py`)", "",
              f"VDD 0 to 1.2 V in 10 us, `uic`, stop {STOP_S * 1e3:g} ms, maximum step {TMAX_S * 1e9:g} ns. "
@@ -433,10 +523,12 @@ def markdown(found: dict, record_id: str, report: dict) -> str:
 
 def record_files(out: Path) -> dict[str, Path]:
     files = {name: out / name for name in ("report.json", "request.json", "sources.json")}
+    files["batch-receipt.json"] = out / "artifacts" / "batch-receipt.json"
     for uid in UIDS:
         files[f"{uid}.spice"] = out / "decks" / f"{uid}.spice"
         unit = out / "artifacts" / uid
         files[f"{uid}.raw"] = unit / f"{uid}.raw"
+        files[f"{uid}.unit.json"] = unit / "unit.json"
         for stream in ("stdout", "stderr"):
             files[f"{uid}.{stream}.txt"] = unit / f"{stream}.bin"
     return files
@@ -463,9 +555,11 @@ def write_record(out: Path, record_id: str) -> None:
         raise SystemExit(f"record {record_id} already exists; records are append-only")
     found = results(out)
     report = json.loads((out / "report.json").read_text())
-    text = markdown(found, record_id, report)
+    origin = provenance(out, found)
+    text = markdown(found, record_id, report, origin)
     target.mkdir(parents=True)
     (target / "results.json.gz").write_bytes(gzip.compress(json.dumps(found, indent=1).encode(), mtime=0))
+    (target / "provenance.json.gz").write_bytes(gzip.compress(json.dumps(origin, indent=1).encode(), mtime=0))
     for name, path in record_files(out).items():
         if path.is_file():
             (target / f"{name}.gz").write_bytes(gzip.compress(path.read_bytes(), mtime=0))

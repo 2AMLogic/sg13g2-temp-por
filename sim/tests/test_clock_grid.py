@@ -294,6 +294,50 @@ class RealClockFleetTests(unittest.TestCase):
         (archive / "real.raw.gz").unlink()
         self.assertEqual(realclock.compare(realclock.check(archive))["matched"]["model"], "selft0")
 
+    def test_report_without_raw_digests_verifies_against_the_collected_unit_json(self):
+        for unit in self.report["units"]:
+            art = self.out / "artifacts" / unit["id"]
+            name = f"{unit['id']}.raw"
+            run.write_json(art / "unit.json", {"result": unit, "output_sha256": {name: run.sha256_of(art / name)}})
+            unit.pop("output_sha256", None)
+        found = self.results()
+        for uid, r in found.items():
+            self.assertNotIn("problem", r)
+            self.assertEqual(r["raw_sha256"], run.sha256_of(self.out / "artifacts" / uid / f"{uid}.raw"))
+        lines = realclock.provenance_lines(realclock.provenance(self.out, found))
+        self.assertTrue(any("carries none" in ln and "unit.json" in ln for ln in lines), lines)
+        raw = self.out / "artifacts/real/real.raw"
+        data = bytearray(raw.read_bytes())
+        data[-1] ^= 1
+        raw.write_bytes(data)
+        self.assertIn("does not match", self.results()["real"]["problem"])
+        raw.write_bytes(self.raw_bytes("real"))
+        unit = json.loads((self.out / "artifacts/real/unit.json").read_text())
+        unit["result"]["deck_sha256"] = "0" * 64
+        run.write_json(self.out / "artifacts/real/unit.json", unit)
+        found = self.results()
+        self.assertIn("names real with deck", found["real"]["problem"])
+        self.assertNotIn("raw_sha256", found["real"])
+
+    def test_recovered_fleet_waveforms_verify_and_agree_with_the_local_repeat(self):
+        archive = SIM / "temp-core" / "records" / "2026-12-29-tt-real-clock-fleet"
+        fleet = realclock.check(archive)
+        local = realclock.check(SIM / "temp-core" / "records" / "2026-12-29-tt-real-clock-local")
+        for uid in realclock.UIDS:
+            self.assertNotIn("problem", fleet[uid])
+            unit = json.loads(gzip.decompress((archive / f"{uid}.unit.json.gz").read_bytes()))
+            self.assertEqual(fleet[uid]["raw_sha256"], unit["output_sha256"][f"{uid}.raw"])
+            self.assertEqual(unit["result"]["deck_sha256"],
+                             hashlib.sha256(gzip.decompress((archive / f"{uid}.spice.gz").read_bytes())).hexdigest())
+            for key in ("ptat_v", "ctat_v", "verified_chop_rises"):
+                self.assertAlmostEqual(fleet[uid][key], local[uid][key], places=9)
+        self.assertTrue(realclock.compare(fleet)["matched"]["within"])
+        origin = json.loads(gzip.decompress((archive / "provenance.json.gz").read_bytes()))
+        lines = realclock.provenance_lines(origin)
+        self.assertEqual(origin["job_id"], "klt-sim-9333c5551bb7")
+        self.assertTrue(any("inside the job's launch-to-completion window" in ln for ln in lines), lines)
+        self.assertTrue(all(d is None for d in origin["report_digests"].values()))
+
 
 class RealClockTests(unittest.TestCase):
     def test_real_and_ideal_decks_differ_only_in_the_clocks(self):
@@ -348,6 +392,305 @@ class RealClockTests(unittest.TestCase):
             self.assertNotIn("--wait-for-capacity", invoke.call_args.args[0])
             for unit in request["decks"]:
                 self.assertEqual((out / unit["deck"]).read_text(), realclock.deck(unit["id"]))
+
+
+
+
+# ---------------------------------------------------------------------------
+# The slow-ramp solver variants and the phase-overlap probes (issue #90, follow-ups 2 and 3)
+# ---------------------------------------------------------------------------
+
+slowramp = _load("slowramp_test", SIM / "clock-gen" / "slowramp.py")
+overlap = _load("overlap_test", SIM / "clock-gen" / "overlap.py")
+
+
+def raw_bytes(title, signals, t, columns):
+    """An ngspice binary raw file: `signals` names, `t` times, `columns` one array per signal."""
+    variables = "\n".join(f"{i} {name} voltage" for i, name in enumerate(("time", *signals)))
+    samples = array("d")
+    for i, when in enumerate(t):
+        samples.append(when)
+        for col in columns:
+            samples.append(col[i])
+    return (f"Title: {title}\nDate: Tue Dec 29 02:48:33  2026\nPlotname: Transient Analysis\nFlags: real\n"
+            f"No. Variables: {len(signals) + 1}\nNo. Points: {len(t)}\nVariables:\n{variables}\nBinary:\n").encode() + samples.tobytes()
+
+
+def square(t, edges, lo=0.0, hi=1.2):
+    """A piecewise-constant signal: `lo`, alternating with `hi` from each edge time on."""
+    out, level, k = array("d"), lo, 0
+    edges = sorted(edges)
+    for when in t:
+        while k < len(edges) and edges[k] <= when:
+            level = hi if level == lo else lo
+            k += 1
+        out.append(level)
+    return out
+
+
+def options_of(text: str) -> str:
+    return next(ln[len(".options "):] for ln in text.splitlines() if ln.startswith(".options "))
+
+
+def without_options(text: str) -> list[str]:
+    """The deck minus its `.options` line, its save/write lists and its title comments."""
+    return [ln for ln in text.splitlines() if not ln.startswith((".options", "save ", "write ", "* clock_gen"))]
+
+
+class SlowRampTests(unittest.TestCase):
+    def test_variants_change_only_the_options_line(self):
+        base_slow = run.deck(run.Unit("slow100ms", "max", "baseline"))
+        base_fast = run.deck(run.Unit("fast10us", "max", "baseline", "tt", 27, 1.2, run.GRID_HOLD_S))
+        self.assertEqual(options_of(base_slow), run.SOLVER)
+        for variant, solver in run.SOLVER_VARIANTS.items():
+            with self.subTest(variant=variant):
+                slow = run.deck(run.Unit("slow100ms", "max", variant))
+                self.assertEqual(options_of(slow), solver)
+                self.assertEqual(without_options(slow), without_options(base_slow))
+                self.assertEqual(slow.count(".options"), 1)
+                if variant != "probe":
+                    fast = run.deck(run.Unit("fast10us", "max", variant, "tt", 27, 1.2, run.GRID_HOLD_S))
+                    self.assertEqual(options_of(fast), solver)
+                    self.assertEqual(without_options(fast), without_options(base_fast))
+        probe = run.deck(run.Unit("slow100ms", "max", "probe"))
+        self.assertIn("v(xdut.ro2)", probe.split("save ", 1)[1].splitlines()[0])
+        self.assertIn("v(xdut.ro2)", probe.split("write ", 1)[1].splitlines()[0])
+        self.assertNotIn("v(xdut.ro2)", base_slow)
+        self.assertEqual(len(run.SOLVER_VARIANTS), 9)
+        self.assertEqual(run.SOLVER_VARIANTS["probe"], run.SOLVER)
+        self.assertEqual(len({s for s in run.SOLVER_VARIANTS.values()}), len(run.SOLVER_VARIANTS) - 1)
+        for variant in ("itl4", "tight", "cshunt13", "loose", "gmin", "trtol", "lvltim"):
+            self.assertNotEqual(run.SOLVER_VARIANTS[variant], run.SOLVER, variant)
+
+    def test_the_controls_are_the_grid_s_typical_fast_ramp_point(self):
+        control = run.Unit("fast10us", "max", "itl4", "tt", 27, 1.2, run.GRID_HOLD_S)
+        grid_point = next(u for u in run.grid_units("fast10us") if (u.corner, u.temp, u.vdd) == ("tt", 27, 1.2))
+        self.assertEqual(grid_point.uid, "fast10us_max_tt_27_120")
+        for attr in ("supply", "stop", "windows", "tmax", "tick_s", "hold_s", "ramp"):
+            self.assertEqual(getattr(control, attr), getattr(grid_point, attr), attr)
+        slow = run.Unit("slow100ms", "max", "baseline")
+        self.assertEqual(slow.uid, "baseline_slow100ms_max")
+        self.assertEqual((slow.stop, slow.tmax, slow.hold_s), (run.Unit("slow100ms", "max").stop, run.SLOW_STEPS["max"], None))
+        self.assertEqual(tuple(u.uid for u in run.OVERLAP_UNITS),
+                         ("latches_fast10us_max_ff_125_120", "latches_fast10us_max_tt_27_120"))
+        self.assertTrue(set(run.SLOW_RAMP_UNITS + run.OVERLAP_UNITS) <= set(run.KNOWN_UNITS))
+        self.assertEqual(len(run.SLOW_RAMP_UNITS), 17)
+        self.assertNotIn("latches_slow100ms_max", {u.uid for u in run.SLOW_RAMP_UNITS})
+        deck = run.deck(run.OVERLAP_UNITS[0])
+        self.assertIn(".temp 125", deck)
+        self.assertIn("v(xdut.R1Mb)", deck.split("save ", 1)[1].splitlines()[0])
+        self.assertEqual(options_of(deck), run.SOLVER)
+
+    def test_moves_reports_deltas_within_the_declared_tolerances(self):
+        base = {"completed": True, "pass": True, "f_osc_hz": 380e3, "iclk_a": 1.1e-6,
+                "timing": {"steady": {"worst_overlap_s": 0.0, "worst_dead_s": 4.0e-9, "observed_overlap_s": 0.0,
+                                      "observed_dead_s": 4.0e-9}}}
+        same = {**base, "f_osc_hz": 380e3 * 1.005, "iclk_a": 1.1e-6 * 1.01}
+        moved = {**base, "f_osc_hz": 380e3 * 0.95}
+        timing = {**base, "timing": {"steady": {"worst_overlap_s": 0.0, "worst_dead_s": 4.5e-9}}}
+        failed = {**base, "pass": False}
+        self.assertTrue(slowramp.moves(same, base)["within"])
+        self.assertFalse(slowramp.moves(moved, base)["within"])
+        self.assertIsNone(slowramp.moves(failed, base)["within"])
+        self.assertIsNone(slowramp.moves(None, base)["within"])
+        m = slowramp.moves(timing, base)
+        self.assertAlmostEqual(m["dead_delta_s"], 0.5e-9)
+        self.assertFalse(m["within"])
+        self.assertTrue(slowramp.moves(base, base)["within"])
+        self.assertEqual(slowramp.moves({}, base)["f_rel"], None)
+
+    def test_slow_outcome_names_how_the_unit_ended(self):
+        u = run.Unit("slow100ms", "max", "baseline")
+        aborted = {"wave": "slow100ms", "step": "max", "variant": "baseline", "tlast": 0.0424934,
+                   "completed": False, "exit": 1, "solver_message": "Timestep too small", "wall_s": 592, "points": 472512}
+        o = slowramp.slow_outcome(aborted)
+        self.assertEqual(o["state"], "aborted")
+        self.assertAlmostEqual(o["vdd_v"], run.supply_at(u.supply, 0.0424934))
+        self.assertIn("Timestep too small", o["text"])
+        timed = {**aborted, "solver_message": "ngspice was killed at the 3300 s timeout"}
+        self.assertEqual(slowramp.slow_outcome(timed)["state"], "timed out")
+        done = {**aborted, "tlast": u.stop, "completed": True, "exit": 0, "pass": True, "solver_message": None, "problems": []}
+        self.assertEqual(slowramp.slow_outcome(done)["state"], "completed")
+        self.assertEqual(slowramp.slow_outcome({**done, "pass": False})["state"], "completed, not passing")
+        self.assertEqual(slowramp.slow_outcome(None)["state"], "not returned")
+
+    def test_trim_raw_keeps_a_valid_file_from_lo_on(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            raw = Path(tmp) / "x.raw"
+            t = [i * 1e-6 for i in range(1000)]
+            raw.write_bytes(raw_bytes("* clock_gen x", ("v(a)",), t, [array("d", t)]))
+            data, dropped = slowramp.trim_raw(raw, 250.5e-6)
+            out = Path(tmp) / "trim.raw"
+            out.write_bytes(data)
+            names, values, nvar = run.read_raw(out)
+            self.assertEqual((dropped, len(values) // nvar), (251, 749))
+            self.assertEqual((values[0], values[-nvar]), (251e-6, t[-1]))
+
+
+class OverlapTests(unittest.TestCase):
+    @staticmethod
+    def waveform(title, *, overlap=True, period=6e-6, periods=12, start=100e-6, vdd=1.2):
+        """A one-hot counter on a chop of `period`, on a 0.5 ns grid. The phase high in
+        period i is i mod 3. With `overlap`, p3 rises 3 ns after the chop rise, p1 and
+        p2 rise 0.41 of a period later (chop still high), p1 falls at 0.56, p2 at 0.82
+        and p3 at 0.97 of it (chop low), and a master held high droops from `vdd` to 0
+        across the chop-high half. Without it, the old phase falls and the new one rises
+        3 ns after the chop rise, and each master holds through chop high. A master takes
+        its next value between 0.50 and 0.55 of the period, while chop is low."""
+        step, per = 0.5e-9, int(period / 0.5e-9)
+        t = array("d", (start + k * step for k in range(periods * per + 1)))
+        rises = [start + i * period for i in range(periods + 1)]
+        falls = [x + period / 2 for x in rises]
+        chop = square(t, rises + falls)
+        osc = square(t, [x for r in rises for x in (r, r + period / 4, r + period / 2, r + 3 * period / 4)])
+        phase = [(k % per) * step for k in range(periods * per + 1)]
+        index = [k // per for k in range(periods * per + 1)]
+        if overlap:
+            p3 = square(t, [x for r in rises for x in (r + 3e-9, r + 0.97 * period)])
+            p1 = square(t, [x for r in rises for x in (r + 0.41 * period + 8e-9, r + 0.56 * period)])
+            p2 = square(t, [x for r in rises for x in (r + 0.41 * period, r + 0.82 * period)])
+        else:
+            def one_hot(k):
+                return array("d", (vdd if (i % 3 == k and p >= 3e-9) or ((i - 1) % 3 == k and p < 3e-9) else 0.0
+                                   for i, p in zip(index, phase)))
+            p1, p2, p3 = (one_hot(k) for k in range(3))
+
+        def master(k):
+            out = array("d")
+            for i, p in zip(index, phase):
+                held, following = vdd * (i % 3 != k), vdd * ((i + 1) % 3 != k)
+                drooped = max(0.0, vdd * (1 - 1.6 * 0.5))           # the droop's value at the end of the half
+                if p < period / 2:
+                    out.append(max(0.0, vdd * (1 - 1.6 * p / period)) if overlap and held else held)
+                elif p < 0.55 * period:
+                    out.append((drooped if overlap and held else held) + (following - (drooped if overlap and held else held))
+                               * (p - period / 2) / (0.05 * period))
+                else:
+                    out.append(following)
+            return out
+        r1m, r2m, r3m = (master(k) for k in range(3))
+        zero = array("d", [0.0] * len(t))
+        signals = (*run.SIGNALS, *run.LATCH_SIGNALS)
+        columns = [osc, chop, p1, p2, p3, array("d", [vdd] * len(t)), array("d", [vdd - c for c in chop]),
+                   zero, r1m, p1, r2m, p2, r3m, p3, *([zero] * 12)]
+        return raw_bytes(title, signals, t, columns), rises
+
+    def load(self, data, uid):
+        with tempfile.TemporaryDirectory() as tmp:
+            raw = Path(tmp) / f"{uid}.raw"
+            raw.write_bytes(data)
+            return overlap.load_probe(raw, uid)
+
+    def test_period_table_measures_overlap_and_dead_per_chop_period(self):
+        data, rises = self.waveform("* clock_gen x")
+        t, s = self.load(data, "x")
+        y = {k: s[name] for k, name in zip(run.KEYS, run.SIGNALS)}
+        window = (rises[2] - 1e-9, rises[-1] + 1e-9)
+        rows = overlap.period_table(t, y, window, 1.2)
+        self.assertEqual(len(rows), len(rises) - 3)
+        r = rows[0]
+        self.assertAlmostEqual(r["period_s"], 6e-6)
+        self.assertAlmostEqual(r["overlap_s"], 6e-6 * (0.82 - 0.41), delta=2e-9)
+        self.assertAlmostEqual(r["dead_s"], 6e-6 * 0.03 + 3.25e-9, delta=0.3e-9)   # p3 rises 3 ns after the rise
+        self.assertEqual((r["phases_high_max"], r["high_at_rise"]), (3, 0))
+        self.assertEqual([d for d, _ in r["edges"]["p3"]], ["rise", "fall"])
+        self.assertAlmostEqual(r["edges"]["p3"][0][1], 3.25e-9, delta=0.3e-9)     # p3 rises 3 ns after the rise
+        self.assertAlmostEqual(r["edges"]["p3"][1][1], 5.82025e-6, delta=0.3e-9)
+        self.assertEqual([d for d, _ in r["edges"]["p1"]], ["rise", "fall"])
+        self.assertAlmostEqual(r["edges"]["p1"][0][1], 2.46825e-6, delta=0.3e-9)
+        self.assertAlmostEqual(r["edges"]["p1"][1][1], 3.36025e-6, delta=0.3e-9)
+        summary = overlap.summarize_periods(rows)
+        self.assertEqual((summary["periods"], summary["periods_with_three_high"], summary["periods_with_overlap"]),
+                         (len(rows), len(rows), len(rows)))
+
+    def test_halves_read_each_hold_node_over_its_chop_half(self):
+        for overlap_case in (True, False):
+            with self.subTest(overlap=overlap_case):
+                data, rises = self.waveform("* clock_gen x", overlap=overlap_case)
+                t, s = self.load(data, "x")
+                rows = overlap.halves(t, s, (rises[2] - 1e-9, rises[-1] + 1e-9), 1.2)
+                summary = overlap.latch_summary(rows)
+                self.assertEqual(summary["high_halves"], summary["low_halves"])
+                self.assertAlmostEqual(summary["high_half_length_s"], 3e-6)
+                highs = [r for r in rows if r["half"] == "high"]
+                lows = [r for r in rows if r["half"] == "low"]
+                if overlap_case:
+                    held = [r for r in highs if r["nodes"]["r1m"]["held_high"]]
+                    self.assertTrue(held)
+                    self.assertLess(held[0]["nodes"]["r1m"]["change_v"], -0.8)
+                    self.assertIsNotNone(held[0]["nodes"]["r1m"]["crossed_half_vdd_at_s"])
+                    self.assertEqual(summary["r1m"]["crossed_half_vdd"], len(held))
+                    self.assertLess(summary["r1m"]["change_held_high_v"], -0.8)
+                    lost = [r for r in lows if r["nodes"]["r1q"]["held_high"]]
+                    self.assertTrue(lost)
+                    self.assertLess(lost[0]["nodes"]["r1q"]["change_v"], -1.0)
+                    self.assertEqual(summary["r1q"]["crossed_half_vdd"], len(lost))
+                else:
+                    self.assertEqual(summary["r1m"]["crossed_half_vdd"], 0)
+                    self.assertEqual(summary["r2m"]["crossed_half_vdd"], 0)
+                    self.assertEqual(summary["r3m"]["crossed_half_vdd"], 0)
+                    self.assertEqual(summary["r1q"]["crossed_half_vdd"], 0)
+                    self.assertEqual(summary["r2q"]["crossed_half_vdd"], 0)
+                    self.assertEqual(summary["r3q"]["crossed_half_vdd"], 0)
+                    self.assertEqual(summary["r1m"]["change_v"], 0.0)
+                    self.assertEqual(summary["r1q"]["change_v"], 0.0)
+        data, rises = self.waveform("* clock_gen x", overlap=False)
+        t, s = self.load(data, "x")
+        y = {k: s[name] for k, name in zip(run.KEYS, run.SIGNALS)}
+        rows = overlap.period_table(t, y, (rises[2] - 1e-9, rises[-1] + 1e-9), 1.2)
+        summary = overlap.summarize_periods(rows)
+        self.assertEqual((summary["overlap_max_s"], summary["dead_max_s"], summary["phases_high_max"]), (0.0, 0.0, 1))
+        self.assertEqual(summary["high_at_rise"], [1])
+
+    def test_decimate_keeps_a_valid_raw_whose_samples_stay_apart(self):
+        data, _ = self.waveform("* clock_gen x", periods=2)
+        with tempfile.TemporaryDirectory() as tmp:
+            raw = Path(tmp) / "x.raw"
+            raw.write_bytes(data)
+            kept, info = overlap.decimate(raw, 100e-6, 106e-6, 5e-9)
+            out = Path(tmp) / "kept.raw"
+            out.write_bytes(kept)
+            names, values, nvar = run.read_raw(out, title="* clock_gen x")
+            t = values[0::nvar]
+            self.assertEqual((info["points"], info["sha256"]), (len(t), hashlib.sha256(kept).hexdigest()))
+            self.assertGreaterEqual(min(b - a for a, b in zip(t, t[1:])), 5e-9 - 1e-15)
+            self.assertEqual((info["from_s"], info["to_s"]), (t[0], t[-1]))
+            full, every = overlap.decimate(raw, 100e-6, 106e-6, 0.0)
+            self.assertGreater(len(full), len(kept))
+            self.assertEqual(every["points_dropped"], 0)
+
+    def test_grid_summary_verifies_the_raw_before_reading_it(self):
+        uid = overlap.OVERLAPPING[0]
+        data, _ = self.waveform(f"* clock_gen {uid}", periods=40)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            job = root / "grid" / "fast10us" / "job0"
+            unit_dir = job / "artifacts" / uid
+            unit_dir.mkdir(parents=True)
+            (unit_dir / f"{uid}.raw").write_bytes(data)
+            digest = hashlib.sha256(data).hexdigest()
+            entry = {"id": uid, "deck_sha256": "d" * 64, "output_sha256": {f"{uid}.raw": None}}
+            run.write_json(unit_dir / "unit.json", {"result": entry, "output_sha256": {f"{uid}.raw": digest}})
+            (job / uid).mkdir()
+            (job / uid / "latest").symlink_to(unit_dir, target_is_directory=True)
+            archive = root / "records" / "2026-12-29-grid-99pt"
+            archive.mkdir(parents=True)
+            report = {"units": [entry], "environment": {"remote": {"job_id": "klt-sim-test"}}}
+            (archive / "fast10us-job0.report.json.gz").write_bytes(gzip.compress(json.dumps(report).encode(), mtime=0))
+            with patch.object(overlap, "HERE", root):
+                summary = overlap.grid_summary(root / "grid")[uid]
+                self.assertEqual((summary["raw_sha256"], summary["job_id"]), (digest, "klt-sim-test"))
+                self.assertEqual(summary["periods_with_three_high"], summary["periods"])
+                (unit_dir / "unit.json").write_text(json.dumps({"result": {**entry, "deck_sha256": "e" * 64},
+                                                                "output_sha256": {f"{uid}.raw": digest}}))
+                self.assertIn("names", overlap.grid_summary(root / "grid")[uid]["problem"])
+                run.write_json(unit_dir / "unit.json", {"result": entry, "output_sha256": {f"{uid}.raw": digest}})
+                middle = len(data) // 2
+                (unit_dir / f"{uid}.raw").write_bytes(data[:middle] + bytes([data[middle] ^ 0xFF]) + data[middle + 1:])
+                self.assertIn("does not match", overlap.grid_summary(root / "grid")[uid]["problem"])
+                (unit_dir / "unit.json").unlink()
+                self.assertIsNone(overlap.grid_summary(root / "grid")[uid]["raw_sha256"])
+                self.assertEqual(len(overlap.OVERLAPPING), 5)
 
 
 if __name__ == "__main__":

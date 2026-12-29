@@ -184,8 +184,12 @@ reach their stop time, and both miss the current budget.
 
 The [grid record](../sim/clock-gen/records/2026-12-29-grid-99pt.md) covers 11
 corners x -40/27/125 C x 1.08/1.20/1.32 V at a maximum step of 20 ns.
-The [loaded-core record](../sim/temp-core/records/2026-12-29-tt-real-clock-local.md)
-compares the real and ideal clocks at the typical point.
+The [loaded-core record](../sim/temp-core/records/2026-12-29-tt-real-clock-fleet.md)
+compares the real and ideal clocks at the typical point, on the fleet's own
+waveforms (job `klt-sim-9333c5551bb7`, recovered from the campaign's output
+directory and verified against the digests the collecting runner recorded); the
+[local repeat](../sim/temp-core/records/2026-12-29-tt-real-clock-local.md) of the
+same six decks gives the same averages to the microvolt.
 
 | | `fast10us` | `brownout` |
 |---|---|---|
@@ -199,7 +203,9 @@ compares the real and ideal clocks at the typical point.
 - Where it runs, `f_chop` spans 102 to 323 kHz.
 - At `ff` and `bcs`, 125 C (1.20 and 1.32 V, and `bcs` 1.08 V) the phases
   overlap for microseconds and the current rises to about 30 uA. This is a
-  circuit failure at those points.
+  circuit failure at those points: the [overlap record](../sim/clock-gen/records/2026-12-29-ff125-phase-overlap.md)
+  shows the one-hot counter's dynamic C2MOS latches losing their held state
+  (below).
 - The 20 us fine-sampled window misses some handovers at slow points. The
   samples still show dead-time violations in six of those fast-ramp points
   and eight of those brown-out points. At `fs`, 125 C, 1.08 V, the observed
@@ -207,13 +213,47 @@ compares the real and ideal clocks at the typical point.
 - At 27 C, 1.20 V the current is over the 1.0 uA budget at 9 of 11 corners on
   `fast10us` (0.85 to 1.52 uA).
 - The 100 ms ramp was not run over the grid (it aborts at `tt`).
-- At `tt`, 27 C, 1.20 V, the local default-model run measured real minus
+- At `tt`, 27 C, 1.20 V, the default-model fleet run measured real minus
   frequency-matched ideal differences of -0.212 mV on PTAT and -0.004 mV
   on CTAT. Both are within the predeclared ±1 mV tolerance. Each average
   covers eight whole cancellation sequences. The reducer verified 51 chop
-  rises on the real clock and 49 on the matched clock through 1.01 ms.
+  rises on the real clock and 49 on the matched clock through 1.01 ms, on
+  the fleet's waveforms and again on the local repeat.
 - The frequencies lie inside the 100 to 400 kHz chop range of the #89 sweep,
   but that sweep used the first-cut core netlist.
+
+## The phase overlap at 125 C (issue #90)
+
+The record is `sim/clock-gen/records/2026-12-29-ff125-phase-overlap.md`
+(`sim/clock-gen/overlap.py`). It re-reads the five grid waveforms the fleet
+returned, each checked against a recorded digest, and runs the same bench at
+`ff`, 125 C, 1.20 V and at `tt`, 27 C, 1.20 V with the counter's masters,
+slaves and C2MOS stack mid-nodes saved.
+
+- **Every hold node loses its state in every hold half at `ff`, 125 C.** Held
+  high, `r1m`, `r2m`, `r3m` fall 0.54 to 0.70 V across the 3 us chop-high half
+  and cross VDD/2 in 17 of 17, 33 of 33 and 16 of 16 halves; the slaves fall
+  0.57 to 0.65 V across the chop-low half and cross in 33 of 33 each. At `tt`
+  the same nodes move 0.08 to 0.19 V and never cross.
+- **The droop is a step and then a steady fall.** The step at the chop edge
+  (charge shared with the stack's mid-node) is 0.05 to 0.09 V at both points;
+  the steady fall is 0.16 V/us at `ff`, 125 C against 0.01 V/us at `tt`, that
+  is 7 to 10 nA against 0.3 to 0.5 nA on about 45 fF. The corners say which
+  devices leak: the failures are the fast-MOS corners (`ff`, and `bcs`, whose
+  MOS sections are `mos_ff`) at 125 C; `ss`/`wcs` at 125 C and `ff` at 27 C
+  pass, and `fs` at 125 C only misses dead time.
+- A transparent slave follows its drooping master and snaps at its trip point,
+  so the next phase rises early and the old one falls late; two phases are
+  high for most of the period, three at the handover, and the current is the
+  stacks' crowbar current (30.8 uA against 1.1 uA at `tt`).
+- It is in the circuit: `chopb` is clean, the drooping nodes are the counter's
+  own, the samples are 0.005 to 0.25 ns apart, and a local run of the probe
+  reproduced the grid's fleet run point for point.
+- `ff`, 125 C, 1.08 V still did not finish (`Timestep too small`, `xdut.ob1`);
+  that abort is not diagnosed.
+
+A fix (a keeper, a larger hold capacitor, or devices that leak less) is a
+design change and belongs to a new issue; nothing was changed here.
 
 ## Known limits
 
@@ -221,8 +261,9 @@ compares the real and ideal clocks at the typical point.
   temperature and supply spread is in the grid record above; the step was not
   halved off `tt`.
 - The latches hold on 30 fF with no keeper, and a keeper is regenerative, so
-  it was left out on purpose. At 125 C with `ff` or `bcs` the generator fails
-  on the grid (above); the cause has not been analysed.
+  it was left out on purpose. At 125 C with `ff` or `bcs` that hold leaks away
+  within one chop half and the generator fails on the grid (see the overlap
+  record, above).
 - The 100 ms supply ramp has not completed at any point. It is a failure, not
   a measurement.
 - `chop` changes at `osc` falling edges and the phases at `chop` rising

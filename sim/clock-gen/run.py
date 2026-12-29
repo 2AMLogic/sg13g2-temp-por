@@ -11,7 +11,9 @@
 WAVE is `fast10us`, `slow100ms` or `brownout`; STEP is `max` or `half`.
 `submit` goes to the batch fleet (`--wait-for-capacity 600`); `--local` runs
 the same decks here two at a time. The 99-point grid of issue #90 is run by grid.py
-from the units declared here (`grid_units`).
+from the units declared here (`grid_units`), its slow-ramp solver variants by
+slowramp.py (`SOLVER_VARIANTS`) and its phase-overlap probes by overlap.py
+(`OVERLAP_UNITS`).
 
 Every unit is one transient from the
 discharged rail (`uic`; no `.ic`, `.nodeset`, external clock, reset or forced
@@ -222,7 +224,38 @@ def grid_units(wave: str) -> list[Unit]:
 
 
 GRID_UNITS = tuple(u for w in ("fast10us", "brownout", "slow100ms") for u in grid_units(w))
-KNOWN_UNITS = ALL_UNITS + GRID_UNITS
+# The 100 ms ramp's solver variants at tt (issue #90, sim/clock-gen/slowramp.py):
+# the `slow100ms_max` unit and the grid's `fast10us_max_tt_27_120` unit under
+# each name, the deck's `.options` line being the variant's entry. `baseline`
+# is SOLVER; `probe` is SOLVER with the ring, buffer and divider nodes saved
+# as well (PROBE_SIGNALS), to see what the abort looks like. Stated before the
+# runs; a variant is a candidate only if its slow unit passes and its fast
+# control stays within the declared tolerances of the baseline's.
+SOLVER_VARIANTS = {
+    "baseline": SOLVER,
+    "probe": SOLVER,
+    "itl4": SOLVER.replace("itl4=100", "itl4=500"),
+    "trtol": SOLVER + " trtol=3",
+    "tight": SOLVER.replace("abstol=1e-9", "reltol=1e-4 vntol=1e-7 abstol=1e-11"),
+    "cshunt13": SOLVER.replace("cshunt=1e-14", "cshunt=1e-13"),
+    "gmin": SOLVER + " gmin=1e-9",
+    "loose": SOLVER.replace("itl4=100", "itl4=500").replace("abstol=1e-9", "reltol=1e-2 vntol=1e-4 abstol=1e-8"),
+    "lvltim": SOLVER + " lvltim=1",
+}
+PROBE_SIGNALS = tuple(f"v(xdut.{n})" for n in
+                      ("ro1", "ro2", "ro3", "ro4", "ro5", "ob0", "ob1", "oscb", "tm", "ts", "tq", "chopb"))
+# The phase-overlap probe at the grid points that overlap (`ff`, 125 C) beside
+# the typical point: the one-hot counter's masters, slaves, NOR output and the
+# C2MOS stack mid-nodes (sim/clock-gen/overlap.py).
+LATCH_SIGNALS = tuple(f"v(xdut.{n})" for n in
+                      ("chopb", "r1d", "r1m", "r1q", "r2m", "r2q", "r3m", "r3q",
+                       "R1Ma", "R1Mb", "R1Sa", "R1Sb", "R2Ma", "R2Mb", "R2Sa", "R2Sb",
+                       "R3Ma", "R3Mb", "R3Sa", "R3Sb"))
+EXTRA_SIGNALS = {"probe": PROBE_SIGNALS, "latches": LATCH_SIGNALS}
+SLOW_RAMP_UNITS = tuple(Unit(w, "max", v, CORNER, TEMP, VDD, GRID_HOLD_S if w == "fast10us" else None)
+                        for v in SOLVER_VARIANTS for w in (("slow100ms",) if v == "probe" else ("slow100ms", "fast10us")))
+OVERLAP_UNITS = tuple(Unit("fast10us", "max", "latches", c, t, VDD, GRID_HOLD_S) for c, t in (("ff", 125), ("tt", 27)))
+KNOWN_UNITS = ALL_UNITS + GRID_UNITS + SLOW_RAMP_UNITS + OVERLAP_UNITS
 
 
 # ---------------------------------------------------------------------------
@@ -304,20 +337,21 @@ def body(u: Unit, text: str | None = None) -> str:
 
 def control(u: Unit) -> list[str]:
     lo, hi = u.window
+    saved = SIGNALS + EXTRA_SIGNALS.get(u.variant, ())
     return ["set num_threads=1", "set filetype=binary",
             *[f"pre_osdi $PDK_ROOT/ihp-sg13g2/libs.tech/ngspice/osdi/{n}.osdi" for n in OSDI],
-            "save " + " ".join(SIGNALS) + " i(vdd) i(vld)",
+            "save " + " ".join(saved) + " i(vdd) i(vld)",
             f"tran {u.tmax:g} {u.stop:.9g} 0 {u.tmax:g} uic",
             "let n = length(time)", "print n",
             "let tlast = time[n - 1]", "print tlast",
             f"meas tran m_idd AVG i(vdd) from={lo:.9g} to={hi:.9g}",
             f"meas tran m_ild AVG i(vld) from={lo:.9g} to={hi:.9g}",
-            "write raw_file " + " ".join(SIGNALS) + " i(vdd) i(vld)", "quit"]
+            "write raw_file " + " ".join(saved) + " i(vdd) i(vld)", "quit"]
 
 
 def deck(u: Unit, raw_file: str = "run.raw", text: str | None = None, solver: str | None = None) -> str:
     """One complete ngspice deck; PDK paths resolve on the executing host."""
-    solver = solver or os.environ.get("CLOCK_GEN_SOLVER", SOLVER)
+    solver = solver or SOLVER_VARIANTS.get(u.variant) or os.environ.get("CLOCK_GEN_SOLVER", SOLVER)
     pdk = "$PDK_ROOT/ihp-sg13g2/libs.tech/ngspice"
     corner = resolve_corners([u.corner])[0]
     sections = dict(zip(FAMILIES, corner.sections))
@@ -1206,7 +1240,7 @@ def run_local(out: Path, u: Unit) -> dict:
     wall = time.monotonic() - t0
     result = base_result(u, deck_path, (directory / "stdout.txt").read_text(errors="replace"),
                          (directory / "stderr.txt").read_text(errors="replace"), code, wall, sources=sources)
-    result.update(ngspice_version=ngspice_version(), pdk_version=pdk_version())
+    result.update(backend="local", ngspice_version=ngspice_version(), pdk_version=pdk_version())
     verdict = check_result(result, directory / f"{u.uid}.raw")
     write_json(directory / "verdict.json", verdict)
     write_json(directory / "result.json", result)
