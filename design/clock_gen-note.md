@@ -142,6 +142,16 @@ grid's `fast10us_max_tt_27_120` as a control against the baseline.
   supply.
 - Nothing completed. All 99 `slow100ms` points stay not run.
 
+### A longer budget for the tighter tolerances (issue #84)
+
+The record is `sim/clock-gen/records/2026-12-29-tt-slow-ramp-long-budget.md`:
+the same tighter tolerances, run as one corner on a shared worker with 9000 s
+of wall time. It **did not complete**: killed at the budget with its last
+progress line at 68.8 of 101.1 ms (VDD 0.825 V), no `Timestep too small`
+reported, and no waveform. The rate had fallen to about 2 ms of ramp per
+1000 s, so the rest would take hours (an extrapolation). A fleet deck gets
+3300 s, so all 99 `slow100ms` points stay not run.
+
 ## Three supply waveforms at tt (issue #88)
 
 The record is `sim/clock-gen/records/2026-12-28-tt-three-waveforms.md`
@@ -373,8 +383,9 @@ design change and belongs to a new issue; nothing was changed here.
   it was left out on purpose. At 125 C with `ff` or `bcs` that hold leaks away
   within one chop half and the generator fails on the grid (see the overlap
   record, above).
-- The 100 ms supply ramp has not completed at any point, at either step or
-  with any of the solver variants above. It is a failure, not a measurement.
+- The 100 ms supply ramp has not completed at any point, at either step, with
+  any of the solver variants above or with the longer budget. It is a
+  failure, not a measurement.
 - `chop` changes at `osc` falling edges and the phases at `chop` rising
   edges, a few ns after the crossing; the core's ideal clocks change all four
   at one instant.

@@ -537,7 +537,7 @@ def Unit_supply_stop(r: dict):  # noqa: N802
 
 
 def long_markdown(results: dict, samples: list[dict], progress: float | None, budget_s: float,
-                  record_id: str) -> str:
+                  record_id: str, note: str = "") -> str:
     r = results[LONG_SLOW]
     done = bool(r.get("completed") and r.get("exit", 0) == 0)
     outcome = long_outcome(r, progress, budget_s)
@@ -548,13 +548,15 @@ def long_markdown(results: dict, samples: list[dict], progress: float | None, bu
                     "The 99 `slow100ms` grid points are not run by this record.")
     lines = [f"# The 100 ms ramp at tt with a longer run budget, {record_id}", "",
              f"> **{headline}**", "",
+             *([note.rstrip(), ""] if note else []),
              "Schematic level, from a discharged rail (`uic`; no external clock, reset, `.ic`, `.nodeset` or forced "
              "bias), with the core's switch-gate load, `tt`, 27 C, 1.20 V. **Mismatch was not sampled**; no layout "
              "parasitics. No spec row or bound is graded. The circuit is unchanged.", "",
              "## What is new in this attempt", "",
              f"The deck is `{LONG_SLOW}`: the `tight` solver setting of "
              "`2026-12-29-tt-slow-ramp-solver-variants`, which was still integrating when the fleet's "
-             f"{run.UNIT_TIMEOUT_S:g} s per-deck timeout killed it at 53.29 ms. Only the run budget differs: "
+             f"{run.UNIT_TIMEOUT_S:g} s per-deck timeout killed it at 53.29 ms. The solver setting, step and "
+             "generator are the same; the run budget and the host differ: "
              f"{budget_s:g} s of wall time, one ngspice process with one thread, run as a single corner on a "
              "shared worker (`slowramp.py long`), not on the fleet.", "",
              f"`.options {run.SOLVER_VARIANTS['tight']}`, maximum step {run.SLOW_STEPS['max'] * 1e9:g} ns, "
@@ -583,6 +585,13 @@ def long_markdown(results: dict, samples: list[dict], progress: float | None, bu
                          f"{run.supply_at(Unit_supply(r), p['time_s']):.3f} | {rate} |")
             previous = p
         lines.append("")
+    if not done and len(samples) > 1:
+        a, b = samples[-2], samples[-1]
+        rate = (b["time_s"] - a["time_s"]) / max(1, b["elapsed_s"] - a["elapsed_s"])
+        if rate > 0:
+            left = Unit_supply_stop(r) - b["time_s"]
+            lines += [f"At the last sampled rate the remaining {left * 1e3:.1f} ms would take another "
+                      f"{left / rate:.0f} s. That is an extrapolation, not a measurement.", ""]
     if not done and r.get("exit") == 124:
         lines += ["Why it stopped: the run budget, not the solver; no `Timestep too small` had been reported. "
                   "The ramp is slow to simulate because the clocks run for most of it, at a rising frequency, "
@@ -611,7 +620,8 @@ def long_markdown(results: dict, samples: list[dict], progress: float | None, bu
               + ("The `tt` attempt did not complete within " + f"{budget_s:g} s, " if not done else
                  f"The `tt` unit took {num(r.get('wall_s'), 1, 0)} s, ")
               + f"and a fleet deck is killed at {run.UNIT_TIMEOUT_S:g} s (job ceiling 3600 s), so no unit of this "
-              "ramp fits a fleet job with a setting known to get past the solver aborts. An unsubmitted unit is "
+              "ramp fits a fleet job with `tight`, the setting that gets past the solver aborts without moving the "
+              "`fast10us` control. An unsubmitted unit is "
               "not a pass.", "", "## Reproducing", "", "```sh",
               "export PDK_ROOT=...   # an IHP-Open-PDK install",
               *[f"python3 sim/clock-gen/slowramp.py long sim/clock-gen/_build/long {uid} 1800"
@@ -643,7 +653,9 @@ def write_long_record(out: Path, record_id: str) -> None:
                          (directory / "stdout.txt").read_text(errors="replace"))
     # the last progress line of a killed process may be cut off mid-number
     progress = float(reached[-2]) if len(reached) > 1 else None
-    text = long_markdown(results, samples, progress, budget_s, record_id)
+    note = out / "NOTE.md"
+    text = long_markdown(results, samples, progress, budget_s, record_id,
+                         note.read_text() if note.is_file() else "")
     decks, logs = {}, {}
     for uid, (d, _) in found.items():
         decks[f"{uid}.spice"] = d / f"{uid}.spice"

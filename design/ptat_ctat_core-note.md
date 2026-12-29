@@ -217,7 +217,8 @@ a larger output current, not a smaller one.
   - That comparison used the second-cut core netlist (`7f1d04b8`), not the
     current one (`e084f255`). The switch-gate load the clock records were
     measured with is the same for both (load SHA-256 `6b2adaa5`).
-  - The clock generator's 100 ms supply ramp: see its note.
+  - The clock generator's 100 ms supply ramp has not completed at any point
+    ([last attempt](../sim/clock-gen/records/2026-12-29-tt-slow-ramp-long-budget.md)).
   - At `ff` and `bcs`, +125 C the generator's phases overlap and it does not
     work (issue #135).
   - No mismatch sampling and no layout parasitics for the generator either.
