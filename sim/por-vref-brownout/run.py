@@ -677,11 +677,6 @@ def retry(out: Path, pattern: str, attempt: int, in_flight: int, dry: bool = Fal
     return status or int(bool(uncollected))
 
 
-def read_text(directory: Path, uid: str, name: str) -> str:
-    path = directory / "artifacts" / uid / name
-    return path.read_bytes().decode("utf-8", errors="replace") if path.is_file() else ""
-
-
 def local(out: Path, uid: str, attempt: int = 0) -> int:
     """Run one unit here with ngspice (a debug probe, never a grid)."""
     member = next((u for u in units() if u.uid == uid), None)
