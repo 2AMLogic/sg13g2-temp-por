@@ -168,6 +168,14 @@ grades that report again, `check OUT` regrades the latest attempt of each
 unit and exits with a failure status if any unit fails, `record OUT ID`
 appends `records/ID*`, and `local OUT WAVE STEP` runs one deck here.
 
+A transient too long for one deck is run as a chain of resumed segments:
+`python3 sim/clock-gen/chain.py next OUT UID T_END_S` runs the next one as
+one `klt sim` job (`--backend local` runs it here), from the node voltages
+`wrnodev` wrote at the end of the one before, and `chain.py grade OUT UID`
+joins them and grades them as an unsplit run. A segment may not cut a steady
+window. The method is checked on `fast10us`; the 100 ms ramp has not been
+completed with it (see `clock-gen/records/2026-12-30-slow-ramp-chain.md`).
+
 `python3 sim/clock-gen/slowramp.py long OUT UID BUDGET_S` runs one of the
 100 ms ramp's solver-variant units (or its `fast10us` control) here with its
 own wall-time budget, sampling its progress while it runs; `long-record OUT

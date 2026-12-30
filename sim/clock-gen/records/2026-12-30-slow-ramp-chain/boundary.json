@@ -1,0 +1,125 @@
+{
+ "checkpoint_v": {
+  "osc": 0.48,
+  "chop": 0.48,
+  "p1": 9.53239e-07,
+  "p2": 9.53239e-07,
+  "p3": 0.48,
+  "vdd": 0.48
+ },
+ "resumed_v_at_s": {
+  "0": {
+   "osc": 0.4508,
+   "chop": 0.1421,
+   "p1": 0.0069,
+   "p2": 0.0069,
+   "p3": 0.357,
+   "vdd": 0.48
+  },
+  "1e-08": {
+   "osc": 0.48,
+   "chop": 0.4792,
+   "p1": 0.0,
+   "p2": 0.0,
+   "p3": 0.48,
+   "vdd": 0.48
+  },
+  "2e-08": {
+   "osc": 0.48,
+   "chop": 0.48,
+   "p1": 0.0,
+   "p2": 0.0,
+   "p3": 0.48,
+   "vdd": 0.48
+  },
+  "1e-06": {
+   "osc": 0.48,
+   "chop": 0.48,
+   "p1": 0.0,
+   "p2": 0.0,
+   "p3": 0.48,
+   "vdd": 0.48
+  }
+ },
+ "resumed_40_44_raw": {
+  "window_ms": [
+   40.0,
+   44.0
+  ],
+  "f_osc_hz": 55426.74761799605,
+  "f_chop_hz": 27776.53496872809,
+  "periods": 111,
+  "bad": [
+   [
+    "chop period 0.0021-30.1707 us has 1 oscillator rises",
+    "chop period 0.0021-30.1707 us has 0 phase edges"
+   ]
+  ],
+  "order_problems": 0,
+  "first_phases": [
+   2,
+   0,
+   1,
+   2,
+   0,
+   1
+  ]
+ },
+ "resumed_40_44_joined": {
+  "window_ms": [
+   40.0,
+   44.0
+  ],
+  "f_osc_hz": 55426.74761799605,
+  "f_chop_hz": 27735.682855793635,
+  "periods": 110,
+  "bad": [],
+  "order_problems": 0,
+  "first_phases": [
+   0,
+   1,
+   2,
+   0,
+   1,
+   2
+  ]
+ },
+ "resumed_42": {
+  "window_ms": [
+   42.0,
+   42.4934
+  ],
+  "f_osc_hz": 56512.29367101401,
+  "f_chop_hz": 28215.004948351914,
+  "periods": 13,
+  "bad": [],
+  "order_problems": 0,
+  "first_phases": [
+   2,
+   0,
+   1,
+   2,
+   0,
+   1
+  ]
+ },
+ "unsplit_baseline_42": {
+  "window_ms": [
+   41.9934,
+   42.4934
+  ],
+  "f_osc_hz": 56790.21149560178,
+  "f_chop_hz": 28440.256106117904,
+  "periods": 13,
+  "bad": [],
+  "order_problems": 0,
+  "first_phases": [
+   0,
+   1,
+   2,
+   0,
+   1,
+   2
+  ]
+ }
+}

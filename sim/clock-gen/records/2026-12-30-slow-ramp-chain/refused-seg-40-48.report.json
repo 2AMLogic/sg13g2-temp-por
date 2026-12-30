@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "error": {
+    "command": "sim",
+    "message": "batch backend failed: batch-fleet-provision.sh launch failed (exit 75): error: 27 instance(s) already running + 18 instance(s) in flight from 18 reservation(s) (admitted, not yet in the inventory, 2am#9936) + 24 instance(s) held by 24 other launch(es) with unconfirmed admission, counted here (2am#10327) + 1 requested exceeds BATCH_MAX_CONCURRENT_INSTANCES=64 (image profile sim: fleet instance cap reached) (capacity wait budget of 600s exhausted after 4 launch attempt(s))",
+    "code": "batch_concurrency_cap",
+    "image_profile": "sim",
+    "limit": "instance_cap",
+    "pool_error_counts": {}
+  }
+}
