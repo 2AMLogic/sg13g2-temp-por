@@ -6,7 +6,7 @@
 Merges the latest verified result of each `full` unit from the records
 whose DUT SHA-256 is the committed export's (or `--dut`), so a campaign
 finished in a later record reads as one grid. Prints the counts against
-the proposed rows, the per-corner grids of the margins the issue asks for
+the proposed rows, the released-current range and 10 µA screen, the per-corner grids of margins
 (4a pin margin, both 3 µs faults, the 0.4 V step and its hold, the cold
 pauses and the fast returns), the limiting points with the smallest signed
 margins, and every miss, unscored result and missing run. Scoring is
@@ -29,6 +29,7 @@ from differences import load  # noqa: E402
 
 LABEL = {True: "within", False: "outside", None: "unscored"}
 TEMPS, SUPPLIES = run.TEMPS, run.SUPPLIES
+CURRENT_SCREEN_A = 10e-6
 FAST_RETURNS = (("rel2", "from 0.60 V"), ("rel3", "from trip − 50 mV"))
 
 
@@ -131,6 +132,19 @@ def report(units, missing, source) -> int:
         print(f"| {label} | {scores.count(True)} | {scores.count(False)} | "
               f"{scores.count(None)} | {99 - len(scores)} |")
 
+    currents = [(v["m_idd"], u) for u, v in units if "m_idd" in v]
+    above_screen = [u.uid for current, u in currents if current > CURRENT_SCREEN_A]
+    print("\n## Released reset-path current\n")
+    print(f"Measured `m_idd` at {len(currents)} of 99 units. "
+          f"Readings above the 10 µA reset-path screen numbered {len(above_screen)}.")
+    if currents:
+        lowest = min(current for current, _ in currents)
+        highest, worst = max(currents, key=lambda point: point[0])
+        print(f"Range {lowest * 1e6:.3f} to {highest * 1e6:.3f} µA. "
+              f"The maximum occurs at `{worst.uid}`.")
+    if above_screen:
+        print("Units above the screen are " + ", ".join(f"`{uid}`" for uid in above_screen) + ".")
+
     def by(unit_list, pick):
         out = {}
         for u, v in unit_list:
@@ -203,17 +217,41 @@ def report(units, missing, source) -> int:
         "cold 100 µs ramp: 0.20 V less the highest pin (mV)": [(None if v.get("m_cold1_max") is None else (run.VALID_LOW_V - v["m_cold1_max"]) * 1e3, u) for u, v in units],
         "cold 10 µs ramp: 0.20 V less the highest pin (mV)": [(None if v.get("m_cold2_max") is None else (run.VALID_LOW_V - v["m_cold2_max"]) * 1e3, u) for u, v in units],
     }
-    for tag, name in FAST_RETURNS:
-        margins[f"4d fast return {name}: earliest leaving after the rising-trip crossing "
-                "less the 1 µs floor (µs)"] = [
-            (None if record.release_bounds(v, u.vdd, tag) is None or record.release_bounds(v, u.vdd, tag)[0] is None
-             else record.release_bounds(v, u.vdd, tag)[0][0] * 1e6 - 1.0, u) for u, v in units]
+    for key, label in (("vrise", "12 V/s"), ("vrise_cold1", "100 µs paused"),
+                       ("vrise_cold2", "10 µs paused")):
+        margins[f"Row 2, {label} rising bracket inside 0.92–1.06 V (mV)"] = [
+            (1e3 * min(v[f"{key}_lo"] - record.RISE_MIN, record.RISE_MAX - v[f"{key}_hi"]), u)
+            for u, v in units if f"{key}_lo" in v and f"{key}_hi" in v]
+    margins["Row 3, paired hysteresis interval inside 50–150 mV (mV)"] = [
+        (1e3 * min(interval[0] - record.HYS_MIN, record.HYS_MAX - interval[1]), u)
+        for u, v in units if (interval := record.hysteresis_interval(v)) is not None]
+    margins["No pull-up, pin above half-rail at both release deadlines (mV)"] = [
+        (1e3 * (min(v["m_npu"], v["m_npu_recovered"]) - u.vdd / 2), u)
+        for u, v in units if "m_npu" in v and "m_npu_recovered" in v]
+    margins["Reset-path current headroom below 10 µA (µA)"] = [
+        ((CURRENT_SCREEN_A - current) * 1e6, u) for current, u in currents]
+
+    for tag, name in (*FAST_RETURNS, ("rel4", "from 0.40 V at 12 V/s")):
+        leaving_margins, high_margins = [], []
+        for u, v in units:
+            bounds = record.release_bounds(v, u.vdd, tag)
+            if bounds is None:
+                continue
+            leaving, high, _ = bounds
+            if leaving is not None:
+                leaving_margins.append(((leaving[0] - run.T_REL_MIN_S) * 1e6, u))
+            if high is not None:
+                high_margins.append(((run.T_REL_MAX_S - high[1]) * 1e6, u))
+        margins[f"4d return {name}, earliest leaving above the 1 µs floor (µs)"] = leaving_margins
+        margins[f"4d return {name}, latest half-rail inside the 1 ms deadline (µs)"] = high_margins
     print("## Smallest signed margins (corner results; no mismatch sampled)\n")
     print("| Quantity | Smallest margin | Unit | Record |")
     print("|---|---:|---|---|")
     for name, items in margins.items():
         m, uid = smallest(items)
-        print(f"| {name} | {fmt(m, digits=3)} | `{uid}` | `{source.get(uid)}` |")
+        unit = f"`{uid}`" if uid is not None else "—"
+        origin = f"`{source[uid]}`" if uid in source else "—"
+        print(f"| {name} | {fmt(m, digits=3)} | {unit} | {origin} |")
     print()
     print("## Every miss, unscored result and missing run\n")
     for label, check in record.checks():

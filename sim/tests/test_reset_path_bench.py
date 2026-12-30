@@ -707,6 +707,15 @@ class BenchTests(unittest.TestCase):
         v = {"m_rel2_t": start + .424e-6, "m_4b60_vdd": .6}
         self.assertAlmostEqual(grid.after_edge(v, 1.2, "rel2") * 1e6, .424)
 
+    def test_current_screen_counts_only_measured_units_strictly_above_10_ua(self):
+        grid, _ = self._probe()
+        units = [run.unit("full", "tt", 27, vc) for vc in run.SUPPLIES]
+        measurements = [{"m_idd": 10e-6}, {}, {"m_idd": 11e-6}]
+        with patch("builtins.print") as output:
+            grid.report(list(zip(units, measurements)), [], {})
+        output.assert_any_call("Measured `m_idd` at 2 of 99 units. Readings above the 10 µA reset-path screen numbered 1.")
+        output.assert_any_call("Range 10.000 to 11.000 µA. The maximum occurs at `full_tt_27_132`.")
+
     def test_comparator_probe_reads_the_decision_and_the_pair_balance(self):
         sys.modules["run"] = run
         self.addCleanup(sys.modules.pop, "run", None)
