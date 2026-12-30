@@ -214,15 +214,30 @@ def solver_failed(r: dict) -> bool:
 def compare_counting(before: dict, after: dict) -> list[str]:
     lines = []
     for wave in ("fast10us", "brownout"):
-        uids = [u.uid for u in run.grid_units(wave)]
+        grid = [u.uid for u in run.grid_units(wave)]
+        # Like for like: a point with no grade is missing coverage, not a lost pass.
+        uids = [uid for uid in grid if uid in after]
+        ungraded = [uid for uid in grid if uid not in after]
+        missed = sum(bool(before.get(uid, {}).get("pass")) for uid in ungraded)
+        if not uids:
+            baseline = sum(bool(before.get(uid, {}).get("pass")) for uid in grid)
+            lines += [f"**`{wave}`**: no point is graded, so no comparison is made. "
+                      f"The baseline passed counting at {baseline} of {len(grid)}.", ""]
+            continue
         old = [uid for uid in uids if before.get(uid, {}).get("pass")]
-        new = {uid for uid in uids if after.get(uid, {}).get("pass")}
+        new = {uid for uid in uids if after[uid].get("pass")}
         lost = [uid for uid in old if uid not in new]
-        lines += [f"**`{wave}`** went from {len(old)} of {len(uids)} to {len(new)} of {len(uids)} "
-                  f"meeting the counting conditions. Previously passing points without a new pass: {len(lost)}.", ""]
+        if ungraded:
+            lead = (f"**`{wave}`**: partial coverage, {len(uids)} of {len(grid)} points graded. "
+                    f"Not graded: {len(ungraded)}, of which {missed} passed on the baseline. "
+                    f"On the graded points only, counting went from {len(old)} to {len(new)} "
+                    f"of {len(uids)}.")
+        else:
+            lead = (f"**`{wave}`** went from {len(old)} of {len(grid)} to {len(new)} of {len(grid)} "
+                    "meeting the counting conditions.")
+        lines += [f"{lead} Previously passing points without a new pass: {len(lost)}.", ""]
         for uid in lost:
-            why = reason(after[uid]) if uid in after else "no selected grade"
-            lines.append(f"- `{uid}`: {why}")
+            lines.append(f"- `{uid}`: {reason(after[uid])}")
         if lost:
             lines.append("")
         stopped = [uid for uid in uids if before.get(uid, {}).get("completed")
@@ -236,7 +251,7 @@ def compare_counting(before: dict, after: dict) -> list[str]:
             lines += [f"{heading}: {len(found)}.", ""]
             for uid in found:
                 then = "passed counting" if before[uid].get("pass") else "failed: " + reason(before[uid])
-                now = reason(after[uid]) if uid in after else "no selected grade"
+                now = reason(after[uid])
                 lines.append(f"- `{uid}`: {label}. Now: {now}. Baseline finished and {then}")
             if found:
                 lines.append("")

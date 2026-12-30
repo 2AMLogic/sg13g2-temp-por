@@ -158,7 +158,10 @@ At 1.08 and 1.20 V they counted, with no observed overlap and 11.76 and 9.34 ns
 dead time. At 1.32 V the run aborted at 17.52 µs (`Timestep too small`,
 `xdut.ro2`, the solver-dependent stop described above), so brown-out at that
 point is still unverified. Across the two jobs, 28 of 99 brown-out points were
-run; the other 71 have no grade from these jobs.
+run; the other 71 have no grade from these jobs. Compared like for like,
+none of the 28 lost a counting pass; the
+[comparison correction](../sim/clock-gen/records/2026-12-30-9um-comparison-correction.md)
+supersedes the full-grid totals printed in those two records.
 
 ## Start-up of the original generator
 

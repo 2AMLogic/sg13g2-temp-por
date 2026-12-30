@@ -154,11 +154,27 @@ class GridRecordTests(unittest.TestCase):
         after = {a.uid: {"pass": False, "completed": False, "solver_message": "Timestep too small"},
                  b.uid: {"pass": True}}
         lines = "\n".join(grid_record.compare_counting(before, after))
-        self.assertIn("3 of 99 to 1 of 99", lines)
+        self.assertIn("partial coverage, 2 of 99 points graded", lines)
+        self.assertIn("Not graded: 97, of which 1 passed on the baseline", lines)
+        self.assertIn("counting went from 2 to 1 of 2", lines)
+        self.assertNotIn("of 99 to", lines)
         self.assertIn(f"`{a.uid}`", lines)
         self.assertIn("Timestep too small", lines)
-        self.assertIn(f"`{c.uid}`", lines)
+        self.assertNotIn(c.uid, lines)
         self.assertNotIn(b.uid, lines)
+
+    def test_grid_comparison_makes_no_claim_for_an_absent_waveform(self):
+        fast = run.grid_units("fast10us")[:3]
+        brown = run.grid_units("brownout")
+        before = {u.uid: {"pass": True, "completed": True} for u in (*fast, *brown)}
+        after = {u.uid: {"pass": True, "completed": True} for u in brown}
+        lines = "\n".join(grid_record.compare_counting(before, after))
+        self.assertIn("**`fast10us`**: no point is graded, so no comparison is made. "
+                      "The baseline passed counting at 3 of 99.", lines)
+        self.assertIn("**`brownout`** went from 99 of 99 to 99 of 99", lines)
+        self.assertNotIn("coverage gap", lines)
+        for u in fast:
+            self.assertNotIn(u.uid, lines)
 
     def test_grid_comparison_reports_lost_convergence_of_a_failing_point(self):
         a, b = run.grid_units("brownout")[:2]
@@ -180,11 +196,11 @@ class GridRecordTests(unittest.TestCase):
                            "solver_message": "no solver message in stderr"}}
         lines = "\n".join(grid_record.compare_counting(before, after))
         self.assertIn(f"`{aborted.uid}`: convergence loss.", lines)
-        for u in (absent, cut):
-            self.assertIn(f"`{u.uid}`: coverage gap.", lines)
-            self.assertNotIn(f"`{u.uid}`: convergence loss", lines)
+        self.assertIn(f"`{cut.uid}`: coverage gap.", lines)
+        self.assertNotIn(f"`{cut.uid}`: convergence loss", lines)
+        self.assertNotIn(absent.uid, lines)  # never graded: counted, not listed
         self.assertIn("fail in the solver now: 1.", lines)
-        self.assertIn("no finished run or solver failure now: 2.", lines)
+        self.assertIn("no finished run or solver failure now: 1.", lines)
 
     def test_submission_allocates_after_the_highest_existing_job_number(self):
         for name in ("job0", "job9r1", "job10"):
