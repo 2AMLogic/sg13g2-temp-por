@@ -58,7 +58,7 @@ class BenchTests(unittest.TestCase):
                                  "z-100us-0p12Vpus", "z-10ms-12Vps", "vl-3us-0p12Vpus",
                                  "vl-1ms-0p12Vpus"})
         self.assertEqual(run.VC, 1.2)
-        self.assertEqual(len(run.CONTROL_WAVES), len(run.WAVES) - 6)  # not the 5 ramps nor the sweep
+        self.assertCountEqual(run.CONTROL_WAVES, set(run.WAVES) - {*run.supply.RAMPS, "qs-sweep"})
 
     def test_the_added_dips_reach_their_bottoms_and_the_section_3_dips_do_not_reach_zero(self):
         for wid, w in run.WAVES.items():
@@ -75,7 +75,7 @@ class BenchTests(unittest.TestCase):
     def test_the_fine_step_ends_after_the_first_200us_of_a_slow_return(self):
         for wid, w in run.WAVES.items():
             back = next((s for s in w.segments if s.name == "return"), None)
-            if back is None or w.kind == "sweep":  # the sweep's "return" is its descent
+            if back is None or wid == "qs-sweep":  # the sweep's "return" is its descent
                 continue
             self.assertIsNotNone(w.fine, wid)
             start, end, step = w.fine[-1]

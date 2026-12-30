@@ -139,7 +139,7 @@ class Wave:
         return getattr(self.stim, name)
 
 
-def _dip(wid: str, kind: str, bottom: float, hold: float, *, fall_edge: float = supply.EDGE_S,
+def _dip(wid: str, bottom: float, hold: float, *, fall_edge: float = supply.EDGE_S,
          return_edge: float | None = None, return_rate: float | None = None,
          scored: bool = True) -> supply.Stimulus:
     """`supply.dip` for any bottom from 0 V up, with a continuous hold (no
@@ -158,7 +158,7 @@ def _dip(wid: str, kind: str, bottom: float, hold: float, *, fall_edge: float = 
         tr.points.append((tr.t, tr.points[-1][1]))
     back = tr.to(VC, rate=return_rate, edge=return_edge, name="return")
     tr.hold(supply.HOLD_S)
-    return supply.Stimulus(wid, kind, VC, tuple(tr.points), tuple(tr.segments), 1e-6, scored,
+    return supply.Stimulus(wid, VC, tuple(tr.points), tuple(tr.segments), 1e-6, scored,
                            bottom, hold, (fall.t0 - supply.WINDOW_PAD_S, back.t1 + supply.WINDOW_PAD_S,
                                           fall_edge / 10))
 
@@ -166,12 +166,12 @@ def _dip(wid: str, kind: str, bottom: float, hold: float, *, fall_edge: float = 
 def added_waveforms() -> list[supply.Stimulus]:
     """The waveforms the section 3 catalogue lacks: 0 V dips of several lengths
     and returns, and 0.40 V holds other than the 100 us of `4c-step`."""
-    out = [_dip(f"z-{us(h)}-100ns", "restart", 0.0, h, return_edge=supply.EDGE_S)
+    out = [_dip(f"z-{us(h)}-100ns", 0.0, h, return_edge=supply.EDGE_S)
            for h in (1e-6, 3e-6, 100e-6)]
-    out += [_dip(f"z-{us(h)}-0p12Vpus", "restart", 0.0, h, return_rate=supply.RATE_FAST)
+    out += [_dip(f"z-{us(h)}-0p12Vpus", 0.0, h, return_rate=supply.RATE_FAST)
             for h in (1e-6, 100e-6)]
-    out += [_dip("z-10ms-12Vps", "restart", 0.0, 10e-3, return_rate=supply.RATE_SLOW)]
-    out += [_dip(f"vl-{us(h)}-0p12Vpus", "valid-low", supply.VALID_V, h, return_rate=supply.RATE_FAST)
+    out += [_dip("z-10ms-12Vps", 0.0, 10e-3, return_rate=supply.RATE_SLOW)]
+    out += [_dip(f"vl-{us(h)}-0p12Vpus", supply.VALID_V, h, return_rate=supply.RATE_FAST)
             for h in (3e-6, 1e-3)]
     return out
 
@@ -205,7 +205,7 @@ def catalogue() -> list[Wave]:
             else:
                 fine = ((start, end, step),)
             t_rec = back.t1
-        elif s.kind != "sweep":  # the quasi-static sweep never returns: no recovery to time
+        elif s.wid != "qs-sweep":  # the quasi-static sweep never returns: no recovery to time
             end = segs["resume"].t1 if "resume" in segs else segs["ramp"].t1
             t_rec = end
             if s.max_step < ORDINARY_STEP and not slow:
@@ -216,7 +216,7 @@ def catalogue() -> list[Wave]:
 
 WAVES = {w.wid: w for w in catalogue()}
 #: Waveforms the nostartup copy runs on: every dip and restart, not the plain ramps.
-CONTROL_WAVES = tuple(wid for wid, w in WAVES.items() if w.kind not in ("ramp", "sweep"))
+CONTROL_WAVES = tuple(wid for wid in WAVES if wid not in supply.RAMPS and wid != "qs-sweep")
 VARIANTS_WAVE = ("full", "nostartup")
 
 
