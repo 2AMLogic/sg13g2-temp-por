@@ -220,8 +220,8 @@ class BenchTests(unittest.TestCase):
         text = run.NETLIST.read_text()
         full = run.dut_netlist("full", text)
         cut = run.dut_netlist("nocap", text)
-        self.assertEqual(set(full) - set(cut), {"XCF flt vss cap_cmim w=45u l=45u m=1",
-                                               "XC2 vdd c2 cap_cmim w=36u l=36u m=1",
+        self.assertEqual(set(full) - set(cut), {"XCF flt vss cap_cmim w=38u l=38u m=1",
+                                               "XC2 vdd c2 cap_cmim w=70.71u l=70.71u m=2",
                                                "XPS flt rst_i c2 vdd sg13_lv_pmos w=4u l=0.5u ng=1 m=1"})
         self.assertFalse(set(cut) - set(full))
         plain = run.dut_netlist("nohys", text)
@@ -292,21 +292,29 @@ class BenchTests(unittest.TestCase):
         self.assertEqual(parts["XRB2"][:2], ["rb2", "vss"])
         self.assertEqual(parts["XNSW"], ["rb2", "cmp_b", "vss", "vss"])
 
-    def test_second_stage_switches_where_the_mirror_outputs_balance(self):
-        """CSP copies P1 on the OTA output over CSN, a copy of NB on the tail's
-        bias: the stage decides at oa = na, where P2 and NR carry equal currents."""
+    def test_second_stage_is_gated_by_the_pair_output_and_stays_narrow(self):
+        """CSP copies P1 on the OTA output over a narrow CSN that the same output
+        gates (#83). The gating makes the 0.40 V step; at the export's earlier
+        2 µm, and at 1 µm, the gated device made the pin chatter at 125 °C."""
         devices = {f[0]: f for ln in run.NETLIST.read_text().splitlines()
                    if (f := ln.split()) and f[0].startswith("X")}
         size = lambda name: devices[name][5:]
         self.assertEqual(devices["XCSP"][1:5], ["cmp_b", "oa", "vdd", "vdd"])
-        self.assertEqual(devices["XCSN"][1:5], ["cmp_b", "nb", "vss", "vss"])
+        self.assertEqual(devices["XCSN"][1:5], ["cmp_b", "oa", "vss", "vss"])
         self.assertEqual(size("XCSP"), size("XP1"))
         self.assertEqual(size("XCSP"), size("XP2"))
-        self.assertEqual(size("XCSN"), size("XNB"))
-        self.assertEqual(devices["XCSN"][2], devices["XNT"][2])
+        self.assertEqual(size("XCSN"), ["sg13_lv_nmos", "w=0.5u", "l=2u", "ng=1", "m=1"])
         self.assertEqual(devices["XCSP"][2], devices["XP2"][1])
         self.assertNotIn("XIANA", devices)
         self.assertNotIn("XIAPA", devices)
+
+    def test_every_mim_device_is_within_the_drc_area_limit(self):
+        """MIM.g allows 5625 µm² per device."""
+        for line in run.NETLIST.read_text().splitlines():
+            if " cap_cmim " not in line:
+                continue
+            size = dict(f.split("=") for f in line.split() if "=" in f)
+            self.assertLessEqual(float(size["w"].rstrip("u")) * float(size["l"].rstrip("u")), 5625, line)
 
     def test_probe_half_rail_crossing_on_a_supply_edge(self):
         # The rail alone can move the threshold across a constant signal.
@@ -664,7 +672,8 @@ class BenchTests(unittest.TestCase):
 
     def test_grid_merges_every_record_measured_on_the_export(self):
         grid, _ = self._probe()
-        sha = hashlib.sha256(run.NETLIST.read_bytes()).hexdigest()
+        # The export these records measured, before #83 adopted the clamp.
+        sha = hashlib.sha256((compare.CANDIDATES / "export_975cc744.spice").read_bytes()).hexdigest()
         latest, source = grid.merged(sha)
         names = grid.records_on(sha)
         self.assertLess(names.index("2026-12-28-switched-coupling"),
@@ -1527,8 +1536,9 @@ class BenchTests(unittest.TestCase):
                             compare.from_campaign({}, {}, "corrected", cand)
 
     def test_candidate_campaign_borrowing_verifies_the_fixed_offset_rerun(self):
+        earlier = (compare.CANDIDATES / "export_975cc744.spice").read_bytes()
         with tempfile.TemporaryDirectory() as tmp, mock.patch.object(compare, "CANDIDATES", Path(tmp)):
-            (Path(tmp) / "export.spice").write_bytes(run.NETLIST.read_bytes())
+            (Path(tmp) / "export.spice").write_bytes(earlier)
             results = {}
             self.assertEqual(compare.from_campaign(results, {}, "2026-12-28-fault-floor", "export"), 1)
         name = compare.uid("export", "bcs", -40, 1.08)
