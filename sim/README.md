@@ -91,7 +91,8 @@ them under `records/` with the transcripts and the probed netlists, after
 checking each deck's digest and transcript against the report. Each step is
 timed with the point's measured falling trip.
 `--wide` probes the 1.08 V slow-corner and 1.32 V dip set (`WIDE_POINTS`) instead;
-pass it to all three commands. The
+pass it to all three commands. `--all` probes the points of all 99 `full`
+campaign units the same way. The
 full campaign scores rows 4a to 4c; the probe locates the lowest step that
 still supports valid low and shows why a point misses.
 
@@ -167,3 +168,9 @@ for the local backend. Local submissions save the launch-time version from
 grades that report again, `check OUT` regrades the latest attempt of each
 unit and exits with a failure status if any unit fails, `record OUT ID`
 appends `records/ID*`, and `local OUT WAVE STEP` runs one deck here.
+
+`python3 sim/clock-gen/slowramp.py long OUT UID BUDGET_S` runs one of the
+100 ms ramp's solver-variant units (or its `fast10us` control) here with its
+own wall-time budget, sampling its progress while it runs; `long-record OUT
+ID` records the `tight` slow-ramp attempt beside its two controls (issue #84).
+A unit killed at its budget is not a completion.

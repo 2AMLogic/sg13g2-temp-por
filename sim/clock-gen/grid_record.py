@@ -19,6 +19,7 @@ import json
 import re
 import tarfile
 from collections import defaultdict
+from collections.abc import Mapping
 from datetime import datetime
 from pathlib import Path
 
@@ -200,6 +201,16 @@ def no_waveform_results(wave: str, jobs: list[dict]) -> str:
     return "No grid units were requested."
 
 
+# ngspice messages that mean the solver itself gave up. A run cut short by a
+# time budget, or with no message, is a coverage gap.
+SOLVER_FAILURES = ("timestep too small", "singular matrix", "iteration limit", "doanalyses")
+
+
+def solver_failed(r: dict) -> bool:
+    message = (r.get("solver_message") or "").lower()
+    return not r.get("completed") and any(word in message for word in SOLVER_FAILURES)
+
+
 def compare_counting(before: dict, after: dict) -> list[str]:
     lines = []
     for wave in ("fast10us", "brownout"):
@@ -216,13 +227,19 @@ def compare_counting(before: dict, after: dict) -> list[str]:
             lines.append("")
         stopped = [uid for uid in uids if before.get(uid, {}).get("completed")
                    and not after.get(uid, {}).get("completed")]
-        lines += [f"Points that reached their stop time before and have no finished run now: {len(stopped)}.", ""]
-        for uid in stopped:
-            then = "passed counting" if before[uid].get("pass") else "failed: " + reason(before[uid])
-            now = reason(after[uid]) if uid in after else "no selected grade"
-            lines.append(f"- `{uid}`: convergence loss. Now: {now}. Baseline finished and {then}")
-        if stopped:
-            lines.append("")
+        aborted = [uid for uid in stopped if solver_failed(after.get(uid, {}))]
+        gaps = [uid for uid in stopped if uid not in aborted]
+        for found, label, heading in (
+                (aborted, "convergence loss", "Points that reached their stop time before and fail in the solver now"),
+                (gaps, "coverage gap",
+                 "Points that reached their stop time before with no finished run or solver failure now")):
+            lines += [f"{heading}: {len(found)}.", ""]
+            for uid in found:
+                then = "passed counting" if before[uid].get("pass") else "failed: " + reason(before[uid])
+                now = reason(after[uid]) if uid in after else "no selected grade"
+                lines.append(f"- `{uid}`: {label}. Now: {now}. Baseline finished and {then}")
+            if found:
+                lines.append("")
         both = [uid for uid in uids if before.get(uid, {}).get("completed")
                 and after.get(uid, {}).get("completed")]
         for kind, label in (("overlap", "overlap"), ("dead_time", "dead-time")):
@@ -341,11 +358,11 @@ def markdown(results: dict, record_id: str, jobs: list[dict],
     return "\n".join(lines)
 
 
-def tar_gz(path: Path, files: dict[str, Path]) -> None:
+def tar_gz(path: Path, files: Mapping[str, Path | bytes]) -> None:
     buffer = io.BytesIO()
     with tarfile.open(fileobj=buffer, mode="w") as tar:
         for name, source in sorted(files.items()):
-            data = source.read_bytes()
+            data = source if isinstance(source, bytes) else source.read_bytes()
             info = tarfile.TarInfo(name)
             info.size = len(data)
             tar.addfile(info, io.BytesIO(data))

@@ -215,6 +215,16 @@ grid's `fast10us_max_tt_27_120` as a control against the baseline.
   supply.
 - Nothing completed. All 99 `slow100ms` points stay not run.
 
+### A longer budget for the tighter tolerances (issue #84)
+
+The record is `sim/clock-gen/records/2026-12-29-tt-slow-ramp-long-budget.md`:
+the same tighter tolerances, run as one corner on a shared worker with 9000 s
+of wall time. It **did not complete**: killed at the budget with its last
+progress line at 68.8 of 101.1 ms (VDD 0.825 V), no `Timestep too small`
+reported, and no waveform. The rate had fallen to about 2 ms of ramp per
+1000 s, so the rest would take hours (an extrapolation). A fleet deck gets
+3300 s, so all 99 `slow100ms` points stay not run.
+
 ### Three supply waveforms at tt (issue #88)
 
 The record is `sim/clock-gen/records/2026-12-28-tt-three-waveforms.md`
@@ -398,8 +408,13 @@ same six decks gives the same averages to the microvolt.
   covers eight whole cancellation sequences. The reducer verified 51 chop
   rises on the real clock and 49 on the matched clock through 1.01 ms, on
   the fleet's waveforms and again on the local repeat.
-- The frequencies lie inside the 100 to 400 kHz chop range of the #89 sweep,
-  but that sweep used the first-cut core netlist.
+- The frequencies lie inside the 100 to 400 kHz chop range. On the current
+  core netlist (`e084f255`) ideal clocks at 100 and 400 kHz move the PTAT error
+  by -0.21 to +0.44 K against 200 kHz, `tt`, 1.20 V, -40/27/125 C
+  ([record](../sim/temp-core/records/2026-12-29-tt-chop-sweep-resized.md),
+  issue #84). These shifts are **unverified**: the fleet values behind them
+  have no evidence tying each transcript to its deck (see the record's
+  correction). The grid record's note on the #89 sweep predates it.
 
 ### The phase overlap at 125 C (issue #90)
 
@@ -444,7 +459,8 @@ Those five overlapping points on each waveform and the unfinished
   still relies on dynamic storage. Its hold margin depends on leakage,
   capacitance and chop period, including the bench’s 10 fF shunt.
 - The 100 ms supply ramp has not completed at any point, at either step or
-  with any of the solver variants above. It is a failure, not a measurement.
+  with any of the solver variants above or with the longer budget. It is a
+  failure, not a measurement.
 - `chop` changes at `osc` falling edges and the phases at `chop` rising
   edges, a few ns after the crossing; the core's ideal clocks change all four
   at one instant.

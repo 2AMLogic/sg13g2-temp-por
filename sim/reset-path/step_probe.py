@@ -5,7 +5,8 @@
     python3 sim/reset-path/step_probe.py summary OUT/ID
     python3 sim/reset-path/step_probe.py record OUT/ID [RECORD_ID] [--netlist NAME=FILE ...]
 
-`--wide` probes WIDE_POINTS instead (all three commands).
+`--wide` probes WIDE_POINTS instead, and `--all` every point of the full
+campaign (all three commands).
 
 At each point of POINTS one deck starts from the released state and runs
 the 1 µs dip with its recovery, the 3 µs fault at 0.60 V, and then four
@@ -74,6 +75,9 @@ WIDE_POINTS = {
     "res_wcs_125_132": "resistor and capacitor worst case, 125 °C, 1.32 V",
     "sf_125_132": "slow NMOS, fast PMOS, 125 °C, 1.32 V",
 }
+#: The --all set: the points of the campaign's `full` units.
+ALL_POINTS = {u.uid.removeprefix("full_"): "one of the full campaign's points"
+              for u in run.units() if u.group == "full"}
 STEPS = (0.40, 0.45, 0.50, 0.55)
 NODES = ("vsense", "oa", "na", "tail", "nb", "cmp_b", "cmp", "flt", "rst_i")
 DELAYS_US = (0.125, 0.5, 1.0, 2.0, 3.125, 5.0, 10.0, 30.0, 80.0)
@@ -406,10 +410,13 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--netlist", action="append", default=[], metavar="NAME=FILE",
                         help="a candidate subcircuit to probe beside the export, at every point")
     parser.add_argument("--note", help="what the record supersedes, printed in its head")
-    parser.add_argument("--wide", action="store_true",
+    which = parser.add_mutually_exclusive_group()
+    which.add_argument("--all", action="store_true", dest="everywhere",
+                       help="probe ALL_POINTS instead; pass it to all three commands")
+    which.add_argument("--wide", action="store_true",
                         help="probe WIDE_POINTS instead of POINTS; pass it to submit, summary and record alike")
     a = parser.parse_args(argv)
-    points = WIDE_POINTS if a.wide else POINTS
+    points = ALL_POINTS if a.everywhere else WIDE_POINTS if a.wide else POINTS
     if a.command == "record":
         candidates = {}
         for item in a.netlist:

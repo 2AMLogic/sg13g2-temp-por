@@ -400,6 +400,15 @@ class BenchTests(unittest.TestCase):
         self.assertEqual(seen, [step_probe.WIDE_POINTS, default])
         self.assertEqual(step_probe.POINTS, default)
 
+    def test_step_probe_all_selection_is_the_campaigns_full_points(self):
+        _, step_probe = self._probe()
+        seen = []
+        with patch.object(step_probe, "summary", lambda directory, points: seen.append(points) or 0):
+            step_probe.main(["summary", "out", "--all"])
+        self.assertEqual(seen, [step_probe.ALL_POINTS])
+        self.assertEqual({f"full_{n}" for n in step_probe.ALL_POINTS},
+                         {u.uid for u in run.units() if u.group == "full"})
+
     def test_step_probe_resolves_the_whole_dip_recovery(self):
         _, step_probe = self._probe()
         _, windows, marks = step_probe.wave(1.2)
