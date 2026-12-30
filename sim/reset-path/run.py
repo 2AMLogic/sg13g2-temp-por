@@ -129,8 +129,7 @@ def corners() -> list[str]:
 
 class Unit(NamedTuple):
     uid: str
-    group: str     # batch job it belongs to
-    variant: str
+    variant: str   # circuit it simulates, and the batch job group it runs in
     corner: str
     temp: int
     vdd: float
@@ -138,7 +137,7 @@ class Unit(NamedTuple):
 
 def unit(variant: str, corner: str, temp: int, vdd: float) -> Unit:
     uid = f"{variant}_{corner}_{str(temp).replace('-', 'm')}_{round(vdd * 100)}"
-    return Unit(uid, variant, variant, corner, temp, vdd)
+    return Unit(uid, variant, corner, temp, vdd)
 
 
 def units() -> list[Unit]:
@@ -766,7 +765,7 @@ def submit(out: Path, pattern: str, backend: str = "batch", units_per_job: int |
     groups: dict[str, list[Unit]] = {}
     for u in units():
         if re.search(pattern, u.uid):
-            groups.setdefault(u.group, []).append(u)
+            groups.setdefault(u.variant, []).append(u)
     if not groups:
         print(f"No reset-path units match {pattern!r}", file=sys.stderr)
         return 2

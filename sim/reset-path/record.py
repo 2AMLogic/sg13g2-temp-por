@@ -146,7 +146,7 @@ def collect(out_dir: Path, *, netlist: str | None = None) -> tuple[dict, dict, d
             by_id = {}
             for entry in report.get("units", []):
                 by_id.setdefault(entry["id"], []).append(entry)
-            for u in (u for u in units if u.group == group and u.uid in by_id and not results[u]):
+            for u in (u for u in units if u.variant == group and u.uid in by_id and not results[u]):
                 entries = by_id[u.uid]
                 entry = entries[0]
                 data = find_stdout(directory, u)
