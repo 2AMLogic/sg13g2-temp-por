@@ -1338,6 +1338,82 @@ parasitic is included.
 **Next.** Make the leading netlist the export (schematic and SPICE), check the
 MIM limits, and run the full campaign on it.
 
+### The 125 °C regressions come from the gated `CSN` (#83, eleventh increment)
+
+The export is unchanged (`975cc744…`). The split-C2 candidate's campaign
+showed hysteresis under 50 mV and a chattering pin at `ff`/`fs`, 125 °C.
+`sweep_probe.py` runs the campaign's `trips` bench alone, which reproduces
+both (about ten seconds a deck). The chatter is marginal: it appeared with the
+campaign's saved vectors and breakpoint clocks, and not in a deck without them.
+
+- Returning `CSN` to the export's device (2 µm, gate `nb`) removes both
+  ([sweep](../sim/reset-path/records/2026-12-30-sweep-csn-gate-removed-rescored.md)),
+  but the 0.40 V step then misses at 6 of 19 points
+  ([step](../sim/reset-path/records/2026-12-30-step-csn-gate-removed.md)). The
+  `oa` gating is what makes the step.
+- Keeping the gate on `oa` and narrowing the device to 0.7 or 0.5 µm removes
+  both and keeps the step, dip and fault
+  ([sweep](../sim/reset-path/records/2026-12-30-sweep-csn-resize-rescored.md),
+  [step](../sim/reset-path/records/2026-12-30-step-csn-resize.md)). Lengthening
+  `XRB2` instead widens the hysteresis but leaves the chatter. With the campaign's
+  interval scoring, hysteresis at `fs`, 125 °C is inconclusive at three
+  points of the `rb_hy4` variant and one of `rb_inv4`'s (its other three
+  chatter), not outside the 50 mV limit.
+
+At the points of all 99 `full` units, with the 0.5 µm device:
+
+| Check | Export | Candidate |
+|---|---|---|
+| 0.40 V step misses | 60 | 0 (slowest 2.705 µs) |
+| 1 µs dip / 3 µs fault misses | 0 / 0 | 0 / 0 |
+| Not one release and one assertion | 0 | 0 |
+| Paired hysteresis, midpoint (mV) | 62.25 to 88.87 | 57.40 to 92.77 |
+| Largest released current (µA) | 13.20 | 22.14 |
+
+([step](../sim/reset-path/records/2026-12-30-step-csn05-all-points.md),
+[sweep](../sim/reset-path/records/2026-12-30-sweep-csn05-all-points-rescored.md).) The
+candidate is `sim/reset-path/candidates/clamp_inv_p12n8_rf550_c2_2x70p7_cf38_csn05`
+(`_export.sch` and `_export.spice`, netlisted with `klt netlist`; the plain
+`.spice` is the device-identical file the probes read). Pre-layout area is
+about 7,800 µm² above the export's.
+
+**Full campaign on the candidate**
+([record](../sim/reset-path/records/2026-12-30-csn05-campaign.md), all 99
+`full`, 33 `nocap` and 33 `nohys` units):
+
+| Proposed target, within / outside / unscored of 99 | Export | Candidate |
+|---|---|---|
+| Rising trips (three), row 3, paired hysteresis, released high | 99 / 0 / 0 | 99 / 0 / 0 |
+| 1 µs dip; both 3 µs faults; both cold ramps | 99 / 0 / 0 | 99 / 0 / 0 |
+| 0.40 V step | 39 / 60 / 0 | 99 / 0 / 0 |
+| 4d, 12 V/s recovery from 0.4 V | 87 / 0 / 12 | 99 / 0 / 0 |
+| 4d, 12 V/s startup | 0 / 0 / 99 | 0 / 0 / 99 |
+| 4d, each fast return (0.60 V, trip − 50 mV) | 0 / 99 / 0 | 0 / 99 / 0 |
+| 4d, 100 µs paused startup | 0 / 1 / 98 | 0 / 61 / 38 |
+| 4d, 10 µs paused startup | 0 / 99 / 0 | 0 / 99 / 0 |
+
+All 33 `nocap` controls start released and falsely assert on the dip. The
+candidate's falling decision spans 0.894 to 0.924 V (export 0.901 to 0.927 V)
+and its paired hysteresis midpoints 57.40 to 92.77 mV (export 62.25 to 88.87 mV). Its
+released current spans 4.84 to 22.14 µA (export 4.83 to 13.20 µA), above
+10 µA at 18 units (export 6). The fast returns release early with either
+netlist. The 100 µs paused startup is mostly unscored on the export: 60 of the
+candidate's 61 misses were unscored there, so they are newly resolved units,
+not shown to be a regression, and the other one already missed on the export.
+
+**Next.** Adopt the candidate as `design/por_reset.sch` / `.spice`, update the
+bench tests that pin the old devices (`CSN` on `nb`, the capacitor sizes), and
+rerun the campaign on the adopted export. Show the comparator, filter and pin
+waveforms through the step and dip.
+
+**Cost and open points.** The released current rises by about 9 µA, mostly
+the multiplied `IBN`/`IBP` pair (the `b_inv2` variant of the gate-removed sweep
+reads 15 µA, and fails the dip at 2 points). The proposed 10 µA bound, which
+the export also exceeds, gets further away. `CSN` no longer copies `NB`, so
+the comparator's decision no longer rests on the mirror balance that issue #82
+relied on; the trips over temperature must be read from the full campaign.
+
+
 ## Output at 0.4 V
 
 `ON` is 100 µm / 0.15 µm (W / L = 667) so that it can hold `RST_N` low at

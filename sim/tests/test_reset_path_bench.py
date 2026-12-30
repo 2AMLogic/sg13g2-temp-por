@@ -373,6 +373,155 @@ class BenchTests(unittest.TestCase):
         with self.assertRaises(SystemExit):
             width.table("")
 
+    def _sweep_probe(self):
+        _, step_probe = self._probe()
+        sys.modules["step_probe"] = step_probe
+        self.addCleanup(sys.modules.pop, "step_probe", None)
+        return _load("reset_path_sweep_probe", "sweep_probe.py")
+
+    @staticmethod
+    def _sweep_run(probe, directory, netlists, points, values=""):
+        """A finished batch directory holding each deck's own transcript."""
+        units = []
+        for key, (_, _, text) in probe.decks(probe.load(netlists), points).items():
+            marker = next(line[5:] for line in text.splitlines() if line.startswith("echo sweep_probe_complete"))
+            data = f"Circuit: * por_reset sweep probe {key.lower()}\n{values}{marker}\n".encode()
+            (directory / "artifacts" / key).mkdir(parents=True, exist_ok=True)
+            (directory / "artifacts" / key / "stdout.bin").write_bytes(data)
+            units.append({"id": key, "status": "pass", "deck_sha256": hashlib.sha256(text.encode()).hexdigest()})
+        (directory / "report.json").write_text(json.dumps({
+            "units": units, "passed": len(units),
+            "environment": {"max_workers": 1, "remote": {"job_id": "j", "instance_type": "i"}}}))
+        return units
+
+    def test_sweep_probe_scores_hysteresis_as_the_campaign_does(self):
+        probe = self._sweep_probe()
+        # The midpoint is under 50 mV and the interval straddles it.
+        text = ("vrise = 9.48960e-01\nvrise_lo = 9.48450e-01\nvrise_hi = 9.51180e-01\n"
+                "m_vfall = 9.00000e-01\nm_vrise_sweep = 9.90000e-01\n"
+                "m_cmp_cycle = 1.00000e+00\nm_pin_cycle = 1.00000e+00\n")
+        got = probe.scores(text)
+        self.assertAlmostEqual(got["hyst"], 0.04896)
+        self.assertIsNone(got["within"])
+        self.assertIs(got["cycle"], True)
+        row = probe.table({"sweep_tt_27_120_x": text}, ["x"], ("tt_27_120",))[-1].split("|")
+        self.assertEqual([c.strip() for c in row[7:10]], ["0", "1 (tt_27_120)", "48.96 / 48.96"])
+
+    def test_sweep_probe_record_binds_transcripts_and_archives_each_netlist(self):
+        probe = self._sweep_probe()
+        points = ("tt_27_120",)
+        source = run.NETLIST.read_text()
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            netlists = {}
+            for label in ("a", "b"):
+                (tmp / label).mkdir()
+                netlists[label] = tmp / label / "por_reset.spice"
+                netlists[label].write_text(f"{source}* {label}\n")
+            out = tmp / "rec"
+            units = self._sweep_run(probe, out, netlists, points)
+            stale = {k: (out / "artifacts" / k / "stdout.bin").read_bytes()
+                     for k in (u["id"] for u in units)}
+            with mock.patch.object(probe, "HERE", tmp):
+                # A new deck's report with the previous deck's transcript.
+                netlists["a"].write_text(f"{source}* changed\n")
+                self._sweep_run(probe, out, netlists, points)
+                key = "sweep_tt_27_120_a"
+                (out / "artifacts" / key / "stdout.bin").write_bytes(stale[key])
+                with self.assertRaisesRegex(SystemExit, "completed output of this deck"):
+                    probe.record(out, netlists, points, None)
+                units = self._sweep_run(probe, out, netlists, points)
+                report = json.loads((out / "report.json").read_text())
+                report["units"][0]["stdout_sha256"] = "0" * 64
+                (out / "report.json").write_text(json.dumps(report))
+                with self.assertRaisesRegex(SystemExit, "stdout digest"):
+                    probe.record(out, netlists, points, None)
+                self._sweep_run(probe, out, netlists, points)
+                self.assertEqual(probe.record(out, netlists, points, None), 0)
+            markdown = (tmp / "records" / "rec.md").read_text()
+            for label, path in netlists.items():
+                archived = (tmp / "records" / "rec" / f"{label}.spice").read_bytes()
+                self.assertEqual(archived, path.read_bytes())
+                self.assertIn(f"`{hashlib.sha256(archived).hexdigest()}`, archived as `rec/{label}.spice`", markdown)
+
+    def test_sweep_probe_archives_the_netlist_bytes_that_generated_the_decks(self):
+        probe = self._sweep_probe()
+        points = ("tt_27_120",)
+        source = run.NETLIST.read_text()
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            netlist = tmp / "por_reset.spice"
+            netlist.write_text(f"{source}* ran\n")
+            ran = netlist.read_bytes()
+            out = tmp / "rec"
+            self._sweep_run(probe, out, {"a": netlist}, points)
+            decks = probe.decks
+
+            def edited_after_generation(*args):
+                made = decks(*args)
+                netlist.write_text(f"{source}* saved later\n")
+                return made
+
+            with mock.patch.object(probe, "HERE", tmp), \
+                    mock.patch.object(probe, "decks", edited_after_generation):
+                self.assertEqual(probe.record(out, {"a": netlist}, points, None), 0)
+            self.assertEqual((tmp / "records" / "rec" / "a.spice").read_bytes(), ran)
+
+    def test_sweep_probe_table_and_record_verify_units_alike(self):
+        probe = self._sweep_probe()
+        points = ("tt_27_120",)
+        netlists = {"CSN05": run.NETLIST}
+        key = "sweep_tt_27_120_CSN05"
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "rec"
+            units = self._sweep_run(probe, out, netlists, points)
+            report = json.loads((out / "report.json").read_text())
+            expected = probe.decks(probe.load(netlists), points)
+
+            def cells():
+                (out / "report.json").write_text(json.dumps(report))
+                streams, problems = probe.collect(out, expected, report)
+                row = probe.table(streams, ["CSN05"], points, set(problems))[-1].split("|")
+                return [c.strip() for c in row[3:5]]
+
+            # A mixed-case label, with the title as ngspice prints it.
+            self.assertEqual(cells(), ["0", "0"])
+            for field, value in (("status", "error"), ("stdout_sha256", "0" * 64)):
+                report["units"] = [dict(u, **{field: value}) if u["id"] == key else u for u in units]
+                self.assertEqual(cells(), ["0", "1"])
+                with mock.patch.object(probe, "HERE", Path(tmp)), self.assertRaisesRegex(SystemExit, key):
+                    probe.record(out, netlists, points, None)
+
+    def test_sweep_probe_table_rejects_repeated_report_entries_in_either_order(self):
+        probe = self._sweep_probe()
+        points = ("tt_27_120",)
+        netlists = {"a": run.NETLIST}
+        key = "sweep_tt_27_120_a"
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "rec"
+            units = self._sweep_run(probe, out, netlists, points, "m_pin_cycle = 0\n")
+            report = json.loads((out / "report.json").read_text())
+            expected = probe.decks(probe.load(netlists), points)
+            good = next(u for u in units if u["id"] == key)
+            others = [u for u in units if u["id"] != key]
+            for pair in ([good, dict(good, status="error")], [dict(good, status="error"), good], [good, good]):
+                streams, problems = probe.collect(out, expected, dict(report, units=others + pair))
+                self.assertNotIn(key, streams)
+                self.assertEqual(problems, {key: "2 report entries for this unit"})
+
+    def test_sweep_probe_deck_keeps_the_campaign_preamble_past_a_control_comment(self):
+        probe = self._sweep_probe()
+        source = run.NETLIST.read_text()
+        comment = "* The testbench supplies the .control section."
+        self.assertIn("\n.ends", source)
+        commented = f"{source}{comment}\n"
+        plain, got = (probe.deck("fs_125_132", n, "k").splitlines() for n in (source, commented))
+        self.assertIn(comment, got)
+        self.assertTrue(any(line.startswith(".save ") for line in got))
+        # Only the comment and the fingerprint that covers it differ.
+        self.assertEqual([x for x in got if x != comment and not x.startswith("echo ")],
+                         [x for x in plain if not x.startswith("echo ")])
+
     def test_step_probe_deadline_starts_at_the_samples_crossing_of_the_generated_edge(self):
         _, step_probe = self._probe()
         text = step_probe.deck("ss_m40_120", run.NETLIST.read_text())
