@@ -3,6 +3,7 @@
 
     python3 sim/clock-gen/run.py generate                 # testbench/ circuit bodies
     python3 sim/clock-gen/run.py local OUT WAVE STEP      # one deck, here (ngspice -b)
+    python3 sim/clock-gen/run.py local OUT UID            # a specific grid point or probe
     python3 sim/clock-gen/run.py submit OUT [REGEX]       # matching decks through klt sim
     python3 sim/clock-gen/run.py collect OUT              # grade what a submit brought back
     python3 sim/clock-gen/run.py check OUT                # regrade; failure status if a unit fails
@@ -196,6 +197,8 @@ class Unit(NamedTuple):
 
     @property
     def tmax(self) -> float:
+        if self.variant == "fullwindow":
+            return self.tick_s
         return (SLOW_STEPS if self.wave == "slow100ms" else STEPS)[self.step]
 
     @property
@@ -255,7 +258,11 @@ EXTRA_SIGNALS = {"probe": PROBE_SIGNALS, "latches": LATCH_SIGNALS}
 SLOW_RAMP_UNITS = tuple(Unit(w, "max", v, CORNER, TEMP, VDD, GRID_HOLD_S if w == "fast10us" else None)
                         for v in SOLVER_VARIANTS for w in (("slow100ms",) if v == "probe" else ("slow100ms", "fast10us")))
 OVERLAP_UNITS = tuple(Unit("fast10us", "max", "latches", c, t, VDD, GRID_HOLD_S) for c, t in (("ff", 125), ("tt", 27)))
-KNOWN_UNITS = ALL_UNITS + GRID_UNITS + SLOW_RAMP_UNITS + OVERLAP_UNITS
+# Supplement the 20 ns grid at the six hot supplies/corners in #135. The
+# tick-sized maximum step resolves the entire pre-dip and recovered windows.
+FULL_WINDOW_UNITS = tuple(u._replace(variant="fullwindow") for u in GRID_UNITS
+                          if u.wave in ("fast10us", "brownout") and u.corner in ("ff", "bcs") and u.temp == 125)
+KNOWN_UNITS = ALL_UNITS + GRID_UNITS + SLOW_RAMP_UNITS + OVERLAP_UNITS + FULL_WINDOW_UNITS
 
 
 # ---------------------------------------------------------------------------
@@ -314,6 +321,8 @@ def tick_lines(u: Unit) -> list[str]:
     parameter) ends each train at its window's end; without it the train runs
     to the stop time and forces fine steps on everything that follows.
     """
+    if u.tmax <= u.tick_s:
+        return []  # the transient itself already bounds every sample gap
     lines = []
     tick = u.tick_s
     pulses = round(TIMING_S / (2 * tick))
@@ -930,7 +939,7 @@ def convergence(a: dict, b: dict, windows) -> dict:
             out["conditions"].append(f"{field} unavailable")
         elif values[0] != values[1]:
             out["conditions"].append(f"{field} differs")
-    for field in ("pdk_install_sha256", "cpu_model", "backend"):
+    for field in ("pdk_install_sha256", "osdi_sha256", "cpu_model", "backend"):
         if a.get(field) != b.get(field):
             out["conditions"].append(f"{field} differs")
     for field in ("tmax_s", "tick_s"):
@@ -1113,13 +1122,30 @@ def sha256_of(path: Path) -> str | None:
     return hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else None
 
 
+def local_model_inputs() -> dict:
+    """Identify the compiled compact models that the local deck loads."""
+    identity: dict = {"pdk_version": pdk_version()}
+    root = os.environ.get("PDK_ROOT")
+    if root:
+        osdi = Path(root) / "ihp-sg13g2" / "libs.tech" / "ngspice" / "osdi"
+        hashes = {}
+        for name in OSDI:
+            path = osdi / f"{name}.osdi"
+            try:
+                hashes[path.name] = sha256_of(path)
+            except OSError:
+                hashes[path.name] = None   # keep ngspice's own diagnostic for an unreadable model
+        identity["osdi_sha256"] = hashes
+    return identity
+
+
 def run_inputs(u: Unit, netlist: str) -> dict:
     """Freeze the source identities and run conditions when generating a deck."""
     return {"netlist_sha256": hashlib.sha256(netlist.encode()).hexdigest(),
             "core_netlist_sha256": hashlib.sha256(CORE_NETLIST.read_bytes()).hexdigest(),
             "load_sha256": hashlib.sha256("\n".join(load_lines()).encode()).hexdigest(),
             "temperature_c": u.temp, "corner": u.corner, "vdd": u.vdd, "hold_s": u.hold_s,
-            "timing_span_s": TIMING_S,
+            "timing_span_s": max(hi - lo for lo, hi in u.windows.values()) if u.variant == "fullwindow" else TIMING_S,
             "tmax_s": u.tmax, "tick_s": u.tick_s,
             "windows_s": {k: list(v) for k, v in u.windows.items()},
             "supply": [list(point) for point in u.supply]}
@@ -1237,6 +1263,7 @@ def run_local(out: Path, u: Unit, budget_s: float | None = None, started=None) -
     deck_path = directory / f"{u.uid}.spice"
     netlist = netlist_text(u)
     sources = run_inputs(u, netlist)
+    models = local_model_inputs()
     deck_path.write_text(deck(u, f"{u.uid}.raw", text=netlist))
     t0 = time.monotonic()
     with (directory / "stdout.txt").open("w") as so, (directory / "stderr.txt").open("w") as se:
@@ -1252,7 +1279,7 @@ def run_local(out: Path, u: Unit, budget_s: float | None = None, started=None) -
     wall = time.monotonic() - t0
     result = base_result(u, deck_path, (directory / "stdout.txt").read_text(errors="replace"),
                          (directory / "stderr.txt").read_text(errors="replace"), code, wall, sources=sources)
-    result.update(ngspice_version=ngspice_version(), pdk_version=pdk_version())
+    result.update(ngspice_version=ngspice_version(), **models)
     verdict = check_result(result, directory / f"{u.uid}.raw")
     write_json(directory / "verdict.json", verdict)
     write_json(directory / "result.json", result)
@@ -1273,7 +1300,7 @@ def attempt_dirs(out: Path) -> dict[str, Path]:
 
 
 def submit(out: Path, pattern: str = "", backend: str = "batch",
-           candidates: tuple[Unit, ...] = ALL_UNITS) -> int:
+           candidates: tuple[Unit, ...] = ALL_UNITS, *, submit_only: bool = False) -> int:
     """Write every matching deck and run the list through klt sim."""
     units = [u for u in candidates if re.search(pattern, u.uid)]
     if not units:
@@ -1289,7 +1316,7 @@ def submit(out: Path, pattern: str = "", backend: str = "batch",
         decks.mkdir(parents=True)
     except FileExistsError:
         raise SystemExit(busy) from None
-    local_inputs = {"pdk_version": pdk_version()} if backend == "local" else {}
+    local_inputs = local_model_inputs() if backend == "local" else {}
     entries, sources = [], {}
     for u in units:
         netlist = netlist_text(u)
@@ -1303,8 +1330,11 @@ def submit(out: Path, pattern: str = "", backend: str = "batch",
                          "decks": entries, "options": {"max_workers": WORKERS}})
     extra = (["--wait-for-capacity", os.environ.get("KLT_BATCH_CAPACITY_WAIT_S", CAPACITY_WAIT_S)]
              if backend == "batch" else ["--max-workers", "2"])
+    if submit_only:
+        extra.append("--submit-only")
+    report = out / ("receipt.json" if submit_only else "report.json")
     cmd = ["klt", "sim", str(request), "--backend", backend if backend == "batch" else "local-parallel",
-           *extra, "-o", str(out / "artifacts"), "--report-out", str(out / "report.json"),
+           *extra, "-o", str(out / "artifacts"), "--report-out", str(report),
            "--format", "json"]
     print(f"klt sim started ({len(units)} units, {backend})", flush=True)
     with (out / "stdout.json").open("w") as so, (out / "stderr.log").open("w") as se:
@@ -1418,6 +1448,8 @@ def collect(out: Path) -> dict[str, dict]:
             result["completed"] = False
             result["problems"] = problems + result["problems"]
         version = sent.get("pdk_version") if local else pdk.get("version")
+        if local and "osdi_sha256" in sent:
+            result["osdi_sha256"] = sent["osdi_sha256"]
         result.update(backend=backend, job_id=remote.get("job_id"),
                       instance_type=remote.get("instance_type"), cpu_model=worker.get("cpu_model"),
                       pdk_version=version or "unknown", pdk_install_sha256=pdk.get("sha256"),
@@ -1530,11 +1562,12 @@ def main(argv: list[str]) -> int:
         for name, text in generated().items():
             (BENCH / name).write_text(text)
         return 0
-    if argv[:1] == ["local"] and len(argv) == 4:
+    if argv[:1] == ["local"] and len(argv) in (3, 4):
         out = Path(argv[1]).resolve()
-        u = Unit(argv[2], argv[3])
-        if u not in ALL_UNITS:
-            print(f"unknown unit: {u.uid}", file=sys.stderr)
+        uid = "_".join(argv[2:])
+        u = next((candidate for candidate in KNOWN_UNITS if candidate.uid == uid), None)
+        if u is None:
+            print(f"unknown unit: {uid}", file=sys.stderr)
             return 2
         r = run_local(out, u)
         print(summary(r))

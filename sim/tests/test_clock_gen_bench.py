@@ -1036,6 +1036,11 @@ class ProvenanceTests(unittest.TestCase):
             pdk.mkdir(parents=True)
             marker = pdk / ".fetched-version"
             marker.write_text("0.3.0\n")
+            models = pdk / "libs.tech/ngspice/osdi"
+            models.mkdir(parents=True)
+            for model in run.OSDI:
+                (models / f"{model}.osdi").write_bytes(model.encode())
+            expected = {p.name: run.sha256_of(p) for p in models.iterdir()}
             units = [run.Unit("fast10us", step) for step in ("max", "half")]
 
             def launch(cmd, **kwargs):
@@ -1051,12 +1056,18 @@ class ProvenanceTests(unittest.TestCase):
                 with mock.patch.object(run.subprocess, "call", side_effect=launch):
                     self.assertEqual(run.submit(out, "^fast10us", "local"), 0)
                 marker.write_text("0.4.0\n")
+                (models / "psp103.osdi").write_bytes(b"recompiled")
                 results = run.collect(out)
             for r in results.values():
                 self.assertTrue(r["pass"], r["problems"])
                 self.assertEqual(r["pdk_version"], "0.3.0")
+                self.assertEqual(r["osdi_sha256"], expected)
             comparison = run.convergence(*(results[u.uid] for u in units), ["steady"])
             self.assertTrue(comparison["within"], comparison)
+            changed = {**results[units[1].uid], "osdi_sha256": {p.name: run.sha256_of(p) for p in models.iterdir()}}
+            comparison = run.convergence(results[units[0].uid], changed, ["steady"])
+            self.assertIsNone(comparison["within"])
+            self.assertIn("osdi_sha256 differs", comparison["conditions"])
 
     def test_identities_come_from_the_submit_not_the_checkout(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """The 99-point clock_gen grid (issue #90), on the batch fleet.
 
-    python3 sim/clock-gen/grid.py submit OUT WAVE [REGEX]  # one klt sim job per CHUNK units
+    python3 sim/clock-gen/grid.py submit OUT WAVE [REGEX] [--submit-only]
+    python3 sim/clock-gen/grid.py timing OUT WAVE [REGEX] [--submit-only]
     python3 sim/clock-gen/grid.py collect OUT              # grade every job under OUT
-    python3 sim/clock-gen/grid.py record OUT ID            # append records/ID*
+    python3 sim/clock-gen/grid.py record OUT ID [BASELINE] # append records/ID* and compare counting
 
 Grid, supply scaling and hold are declared in run.py (`grid_units`).
 """
@@ -31,19 +32,23 @@ run = _load("clock_gen_run_grid", HERE / "run.py")
 CHUNK = {"fast10us": 33, "brownout": 25, "slow100ms": 8}
 
 
-def submit(out: Path, wave: str, pattern: str = "") -> int:
-    units = [u for u in run.grid_units(wave) if re.search(pattern, u.uid)]
+def submit(out: Path, wave: str, pattern: str = "", *, full_window: bool = False,
+           submit_only: bool = False) -> int:
+    candidates = run.FULL_WINDOW_UNITS if full_window else run.grid_units(wave)
+    units = [u for u in candidates if u.wave == wave and re.search(pattern, u.uid)]
     if not units:
         print(f"no grid units match {pattern!r}", file=sys.stderr)
         return 2
-    size = CHUNK[wave]
+    # A whole-window deck can take most of the job ceiling, so it gets its own job.
+    size = 1 if full_window else CHUNK[wave]
     chunks = [tuple(units[i:i + size]) for i in range(0, len(units), size)]
-    base = out / wave
+    base = out / (f"fullwindow-{wave}" if full_window else wave)
     existing = [int(m[1]) for path in base.glob("job*") if (m := re.match(r"job(\d+)", path.name))]
     first = max(existing, default=-1) + 1
     with ThreadPoolExecutor(len(chunks)) as pool:
-        codes = list(pool.map(lambda n, c: run.submit(base / f"job{first + n}", candidates=c),
-                              range(len(chunks)), chunks))
+        jobs = [pool.submit(run.submit, base / f"job{n}", candidates=chunk, submit_only=submit_only)
+                for n, chunk in enumerate(chunks, start=first)]
+        codes = [job.result() for job in jobs]
     print("klt exit codes", codes)
     return max(codes)
 
@@ -64,13 +69,17 @@ def collect(out: Path) -> int:
 
 
 def main(argv: list[str]) -> int:
-    if argv[:1] == ["submit"] and len(argv) in (3, 4):
-        return submit(Path(argv[1]).resolve(), argv[2], argv[3] if len(argv) == 4 else "")
+    submit_only = argv[:1] in (["submit"], ["timing"]) and "--submit-only" in argv
+    if submit_only:
+        argv = [a for a in argv if a != "--submit-only"]
+    if argv[:1] in (["submit"], ["timing"]) and len(argv) in (3, 4):
+        return submit(Path(argv[1]).resolve(), argv[2], argv[3] if len(argv) == 4 else "",
+                      full_window=argv[0] == "timing", submit_only=submit_only)
     if argv[:1] == ["collect"] and len(argv) == 2:
         return collect(Path(argv[1]).resolve())
-    if argv[:1] == ["record"] and len(argv) == 3:
+    if argv[:1] == ["record"] and len(argv) in (3, 4):
         grid_record = _load("clock_gen_grid_record", HERE / "grid_record.py")
-        grid_record.write_record(Path(argv[1]).resolve(), argv[2])
+        grid_record.write_record(Path(argv[1]).resolve(), *argv[2:])
         return 0
     print(__doc__, file=sys.stderr)
     return 2

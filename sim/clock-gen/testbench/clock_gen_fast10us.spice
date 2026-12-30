@@ -106,17 +106,17 @@ XR1MP1 r1m chop R1Ma vdd sg13_lv_pmos w=0.6u l=1u ng=1 m=1
 XR1MP2 R1Ma r1d vdd vdd sg13_lv_pmos w=0.6u l=1u ng=1 m=1
 XR1MN1 r1m r1d R1Mb vss sg13_lv_nmos w=0.3u l=1u ng=1 m=1
 XR1MN2 R1Mb chopb vss vss sg13_lv_nmos w=0.3u l=1u ng=1 m=1
-XR1MC r1m vss cap_cmim w=4.5e-6 l=4.5e-6 m=1
+XR1MC r1m vss cap_cmim w=9e-6 l=9e-6 m=1
 XR2MP1 r2m chop R2Ma vdd sg13_lv_pmos w=0.6u l=1u ng=1 m=1
 XR2MP2 R2Ma r1q vdd vdd sg13_lv_pmos w=0.6u l=1u ng=1 m=1
 XR2MN1 r2m r1q R2Mb vss sg13_lv_nmos w=0.3u l=1u ng=1 m=1
 XR2MN2 R2Mb chopb vss vss sg13_lv_nmos w=0.3u l=1u ng=1 m=1
-XR2MC r2m vss cap_cmim w=4.5e-6 l=4.5e-6 m=1
+XR2MC r2m vss cap_cmim w=9e-6 l=9e-6 m=1
 XR3MP1 r3m chop R3Ma vdd sg13_lv_pmos w=0.6u l=1u ng=1 m=1
 XR3MP2 R3Ma r2q vdd vdd sg13_lv_pmos w=0.6u l=1u ng=1 m=1
 XR3MN1 r3m r2q R3Mb vss sg13_lv_nmos w=0.3u l=1u ng=1 m=1
 XR3MN2 R3Mb chopb vss vss sg13_lv_nmos w=0.3u l=1u ng=1 m=1
-XR3MC r3m vss cap_cmim w=4.5e-6 l=4.5e-6 m=1
+XR3MC r3m vss cap_cmim w=9e-6 l=9e-6 m=1
 XNR1P1 r1da r2q vdd vdd sg13_lv_pmos w=1u l=0.5u ng=1 m=1
 XNR1P2 r1d r1q r1da vdd sg13_lv_pmos w=1u l=0.5u ng=1 m=1
 XNR1N1 r1d r1q vss vss sg13_lv_nmos w=0.5u l=0.5u ng=1 m=1
@@ -125,17 +125,17 @@ XR1SP1 r1q chopb R1Sa vdd sg13_lv_pmos w=0.6u l=1u ng=1 m=1
 XR1SP2 R1Sa r1m vdd vdd sg13_lv_pmos w=0.6u l=1u ng=1 m=1
 XR1SN1 r1q r1m R1Sb vss sg13_lv_nmos w=0.3u l=1u ng=1 m=1
 XR1SN2 R1Sb chop vss vss sg13_lv_nmos w=0.3u l=1u ng=1 m=1
-XR1SC r1q vss cap_cmim w=4.5e-6 l=4.5e-6 m=1
+XR1SC r1q vss cap_cmim w=9e-6 l=9e-6 m=1
 XR2SP1 r2q chopb R2Sa vdd sg13_lv_pmos w=0.6u l=1u ng=1 m=1
 XR2SP2 R2Sa r2m vdd vdd sg13_lv_pmos w=0.6u l=1u ng=1 m=1
 XR2SN1 r2q r2m R2Sb vss sg13_lv_nmos w=0.3u l=1u ng=1 m=1
 XR2SN2 R2Sb chop vss vss sg13_lv_nmos w=0.3u l=1u ng=1 m=1
-XR2SC r2q vss cap_cmim w=4.5e-6 l=4.5e-6 m=1
+XR2SC r2q vss cap_cmim w=9e-6 l=9e-6 m=1
 XR3SP1 r3q chopb R3Sa vdd sg13_lv_pmos w=0.6u l=1u ng=1 m=1
 XR3SP2 R3Sa r3m vdd vdd sg13_lv_pmos w=0.6u l=1u ng=1 m=1
 XR3SN1 r3q r3m R3Sb vss sg13_lv_nmos w=0.3u l=1u ng=1 m=1
 XR3SN2 R3Sb chop vss vss sg13_lv_nmos w=0.3u l=1u ng=1 m=1
-XR3SC r3q vss cap_cmim w=4.5e-6 l=4.5e-6 m=1
+XR3SC r3q vss cap_cmim w=9e-6 l=9e-6 m=1
 XP1AP p1a r1q vdd vdd sg13_lv_pmos w=1u l=0.13u ng=1 m=1
 XP1AN p1a r1q vss vss sg13_lv_nmos w=0.5u l=0.13u ng=1 m=1
 XP1BP p1 p1a vdd vdd sg13_lv_pmos w=2u l=0.13u ng=1 m=1

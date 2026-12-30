@@ -1,0 +1,22 @@
+{
+  "A": {
+    "pdk_commit": "5cccb161f7492697cfa52eb14dc03beb00bdca9e",
+    "compiler": "v24.0.1mob",
+    "osdi_sha256": {
+      "mosvar.osdi": "25e64a374ab523dbfeb7ffed75dcb8b086ee10f06120a9074bd68b92d7b0fb41",
+      "psp103.osdi": "2e4299c4683997e26469410dc1ab36b02ced924b1ac0972d6c4eae360e1fc796",
+      "psp103_nqs.osdi": "839b164483205601c09032951f6c41d3580f15e506dc40a7202950d3afbdfc7d",
+      "r3_cmc.osdi": "4fead17bc2e9cbfe3df6f106e9dbd6f2cdcd48c002af9c56c2ca0b0712fce350"
+    }
+  },
+  "B": {
+    "pdk_commit": "5cccb161f7492697cfa52eb14dc03beb00bdca9e",
+    "compiler": "osdi_0.4-153-g2e066436",
+    "osdi_sha256": {
+      "mosvar.osdi": "ee3c66f633bd979bf07354b51f5cc7fdd4de75732907f75b38fd2820457c23ff",
+      "psp103.osdi": "85cec3566d96ab28814897f94f3ef5dddb35155bb5d53a92ae4c0a3d68c109b7",
+      "psp103_nqs.osdi": "c76c1cf8e00fe2386ef4766cf465ac61929a82c7f593e93a72cb97e922ce1c09",
+      "r3_cmc.osdi": "640cf131fee1c0ff27b792b432d8d52e4f5ba8b5b104f5501b37f6da48ee891c"
+    }
+  }
+}
