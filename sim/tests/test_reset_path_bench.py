@@ -567,7 +567,7 @@ class BenchTests(unittest.TestCase):
             step_probe.main(["summary", "out", "--all"])
         self.assertEqual(seen, [step_probe.ALL_POINTS])
         self.assertEqual({f"full_{n}" for n in step_probe.ALL_POINTS},
-                         {u.uid for u in run.units() if u.group == "full"})
+                         {u.uid for u in run.units() if u.variant == "full"})
 
     def test_step_probe_table_counts_each_netlist_over_every_binding_point(self):
         _, step_probe = self._probe()
@@ -2019,7 +2019,7 @@ Rsense vsense vdd 100k
                                             for uid in ("full_tt_27_108", "full_tt_27_120", "full_tt_27_132")])
 
     def test_submit_caps_default_and_requested_slices_at_whole_worker_waves(self):
-        controls = [u for u in run.units() if u.group == "nocap"]
+        controls = [u for u in run.units() if u.variant == "nocap"]
         # One wave fits at 3420 s. Even an oversized request is capped at eight workers.
         for count, ceiling, flags, sizes in (
             (33, 3600, [], [6, 7, 6, 7, 7]),

@@ -86,7 +86,7 @@ BINDING_POINTS = {
 }
 #: The --all set: the points of the campaign's `full` units.
 ALL_POINTS = {u.uid.removeprefix("full_"): "one of the full campaign's points"
-              for u in run.units() if u.group == "full"}
+              for u in run.units() if u.variant == "full"}
 STEPS = (0.40, 0.45, 0.50, 0.55)
 NODES = ("vsense", "oa", "na", "tail", "nb", "cmp_b", "cmp", "flt", "rst_i")
 DELAYS_US = (0.125, 0.5, 1.0, 2.0, 3.125, 5.0, 10.0, 30.0, 80.0)
