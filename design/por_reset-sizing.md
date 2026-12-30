@@ -1227,6 +1227,62 @@ from 42 to 48 µm. A passing netlist then needs the 99-unit grid, the `nocap`
 controls, its own falling trips, rows 2 and 3, both cold ramps, row 4d, supply
 current, and a re-simulation with the multiplied devices drawn as laid out.
 
+### `RF` 600-640 µm with `C2` 50-54 µm (#83, ninth increment)
+
+The export is unchanged (`975cc744…`). Nine `clamp_inv_p12n8` variants and the
+export ran at the same 16 points, 160 of 160 decks passed
+([record](../sim/reset-path/records/2026-12-30-step-c2-wide.md)). This is the
+sweep the eighth increment proposed. Columns are read as in the table above.
+
+| `RF`, `C2` side (µm) | Dip failures | 0.40 V step misses | Slowest 0.40 V step (µs) | Highest pin from the deadline, 0.40 V (V) |
+|---|---:|---:|---:|---:|
+| export (1044, 36) | 0 | 11 | 36.519 | 0.4003 |
+| 600, 50 | 1 | 0 | 2.863 | 0.0016 |
+| 600, 52 | 1 | 0 | 2.947 | 0.0483 |
+| 600, 54 | 0 | 0 | 2.990 | 0.1707 |
+| 620, 50 | 1 | 0 | 2.938 | 0.0292 |
+| 620, 52 | 0 | 1 | 3.022 | 0.2598 |
+| 620, 54 | 0 | 1 | 3.061 | 0.3447 |
+| 640, 50 | 0 | 1 | 3.012 | 0.2325 |
+| 640, 52 | 0 | 3 | 3.097 | 0.3811 |
+| 640, 54 | 0 | 3 | 3.133 | 0.3960 |
+
+- `k_rf600_c2_54` (`sim/reset-path/candidates/clamp_inv_p12n8_rf600_c2_54.spice`)
+  is the first probed netlist that keeps the dip and meets the 0.40 V step at
+  all 16 points.
+- Its margins are small. The slowest step is 2.990 µs against 3 µs
+  (`wcs`, −40 °C, 1.20 V), with the pin at up to 171 mV from the deadline
+  against 200 mV. The dip fails at `bcs`, −40 °C, 1.08 V with a side of 52 µm
+  and `RF` 600 µm, so the passing netlist is also close to that edge. No
+  mismatch or layout parasitic is included in either margin.
+- Relative to the export it adds 1620 µm² of `C2` plate (1296 to 2916 µm²) and
+  removes 444 µm² of `RF` body. With the roughly 170 µm² of added devices
+  estimated for `clamp_inv_p12n8_rf850`, the net is about 1350 µm².
+
+**At the points of all 99 `full` units.** The export and `k_rf600_c2_54` then
+ran on the same decks at every campaign point, 198 of 198 decks passed
+([record](../sim/reset-path/records/2026-12-30-step-all-points.md), made with
+`step_probe.py --all`).
+
+| Netlist | Dip failures | 0.40 V step misses | Slowest 0.40 V step (µs) | Smallest dip margin (V) | Highest pin from the deadline, 0.40 V (V) |
+|---|---:|---:|---:|---:|---:|
+| export | 0 of 99 | 60 of 99 | 36.519 | +0.285 | 0.4008 |
+| `k_rf600_c2_54` | 3 of 99 | 0 of 99 | 2.990 | −0.600 | 0.1707 |
+
+- The export's 60 step misses are the same number the full campaign counts.
+- `k_rf600_c2_54` meets the 0.40 V step at all 99 points but **fails the 1 µs
+  dip** at `res_bcs_m40_108`, `res_bcs_m40_120` and `res_bcs_27_108`. None of
+  the three is among the 16 probed points, so that set does not bound the dip.
+  Add them to it before the next sweep.
+- So no probed netlist meets both targets over the grid, and the export is
+  unchanged.
+
+**Next (untested).** The dip fails where resistor and capacitor are both low and
+the step is slowest at `wcs`, where both are high. The dip improves and the step
+slows as the `C2` side grows, and at `RF` 600 µm the step has only 0.010 µs
+left, so `RF` below 600 µm with a side of 56 µm or more is the direction to
+probe. If that closes no window, the delay needs to depend less on R·C.
+
 ## Output at 0.4 V
 
 `ON` is 100 µm / 0.15 µm (W / L = 667) so that it can hold `RST_N` low at
