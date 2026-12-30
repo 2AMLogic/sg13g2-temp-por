@@ -22,8 +22,8 @@ The launcher also warned that the job's serial upper bound (82620 s) exceeds the
 fleet's 3600 s whole-job ceiling. A bound is not a measured run time, but the job
 may be stopped before every deck finishes.
 
-A later retry of the hot-corner brown-out points alone (8 decks, job
-`klt-sim-3963e3752918`) is reported in the PR thread.
+A later retry of the hot-corner brown-out points alone (8 decks, including the
+resistor and HBT corner variants): job `klt-sim-3963e3752918` was refused, `batch_client_interrupted`.
 
 ## Capacitor size sweep
 
