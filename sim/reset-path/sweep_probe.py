@@ -19,6 +19,7 @@ import argparse
 import gzip
 import hashlib
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -26,6 +27,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 sys.path.insert(0, str(ROOT / "sim"))
+import record as campaign  # noqa: E402
 import run  # noqa: E402
 import step_probe  # noqa: E402
 
@@ -34,6 +36,8 @@ import step_probe  # noqa: E402
 POINTS = ("ff_125_108", "ff_125_120", "ff_125_132", "fs_125_108", "fs_125_120",
           "fs_125_132", "tt_125_120", "tt_125_132", "tt_27_120")
 UNIT_TIMEOUT_S = 1800
+#: A label names an archived netlist file and part of a unit key.
+LABEL = re.compile(r"[A-Za-z0-9_.-]+")
 
 
 def control(vc: float) -> list[str]:
@@ -59,7 +63,11 @@ def deck(name: str, netlist: str, key: str) -> str:
              ".control", *control(vc),
              *[f"let recoveries_{i} = const.rec{i}" for i in range(len(run.RECOVERY))],
              f"print {' '.join(f'recoveries_{i}' for i in range(len(run.RECOVERY)))}",
-             f"echo sweep_probe_complete {key}", ".endc", ".end", ""]
+             ]
+    # As in run.deck: klt reports can omit the stdout digest, so the completion
+    # line binds the transcript to every input of the deck that printed it.
+    fingerprint = hashlib.sha256("\n".join(lines).encode()).hexdigest()
+    lines += [f"echo sweep_probe_complete {key} {fingerprint}", ".endc", ".end", ""]
     return "\n".join(lines)
 
 
@@ -94,43 +102,50 @@ def submit(directory: Path, netlists: dict[str, Path], points) -> int:
 
 
 def scores(text: str) -> dict:
-    """Row 3 counts, paired hysteresis (V) and supply currents (A) of one
-    transcript; None where the deck printed no value."""
-    v = {k: step_probe.value(text, k) for k in (
-        "m_cmp_edges", "m_pin_edges", "m_cmp_cycle", "m_pin_cycle", "m_vfall", "m_vrise_sweep",
-        "m_idd", "m_idd_peak_rise", "m_idd_peak_fall")}
-    cycle = v["m_cmp_cycle"] == 1 and v["m_pin_cycle"] == 1
-    paired = cycle and v["m_vfall"] is not None and v["m_vrise_sweep"] is not None
-    peaks = [v[k] for k in ("m_idd_peak_rise", "m_idd_peak_fall") if v[k] is not None]
-    return {"complete": "sweep_probe_complete" in text, "cycle": cycle,
-            "edges": (v["m_cmp_edges"], v["m_pin_edges"]),
-            "hyst": v["m_vrise_sweep"] - v["m_vfall"] if paired else None,
-            "vfall": v["m_vfall"] if paired else None,
-            "idd": v["m_idd"], "peak": max(peaks) if len(peaks) == 2 else None}
+    """One verified transcript through the campaign's own scorers: the pin
+    cycle, paired hysteresis (the falling trip against the bisected loaded-pin
+    rising trip) and supply currents (A). A score of None is inconclusive."""
+    v = campaign.parse(text)
+    interval = campaign.hysteresis_interval(v)
+    peaks = [v[k] for k in ("m_idd_peak_rise", "m_idd_peak_fall") if k in v]
+    return {"cycle": campaign.sweep_score(v),
+            "hyst": campaign.hysteresis(v),
+            "within": campaign.interval_within(interval, campaign.HYS_MIN, campaign.HYS_MAX),
+            "idd": v.get("m_idd"), "peak": max(peaks) if len(peaks) == 2 else None}
 
 
-def transcript(directory: Path, key: str) -> str:
+def transcript(directory: Path, key: str, text: str) -> str | None:
+    """The unit's stdout, only if it is the completed output of deck `text`."""
     path = directory / "artifacts" / key / "stdout.bin"
-    return path.read_text(errors="replace") if path.is_file() else ""
+    if not path.is_file():
+        return None
+    out = path.read_bytes().decode("utf-8", errors="replace")
+    lines = out.splitlines()
+    marker = next(line[5:] for line in text.splitlines() if line.startswith("echo sweep_probe_complete "))
+    return out if f"Circuit: * por_reset sweep probe {key}" in lines and marker in lines else None
 
 
-def table(directory: Path, netlists: dict[str, Path], points) -> list[str]:
-    """One row per netlist. A unit without a complete transcript is counted
-    as missing and enters no extreme."""
-    out = ["| Netlist | Points | Missing | Not one release and one assertion | Hysteresis outside 50-150 mV "
-           "| Hysteresis min / max (mV) | Largest released current (µA) | Largest peak current (µA) |",
-           "|---|---:|---:|---|---|---:|---:|---:|"]
-    for label in ["export", *netlists]:
-        rows = {n: scores(transcript(directory, f"sweep_{n}_{label}")) for n in points}
-        done = {n: r for n, r in rows.items() if r["complete"]}
-        chatter = [n for n, r in done.items() if not r["cycle"]]
-        hyst = {n: r["hyst"] * 1e3 for n, r in done.items() if r["hyst"] is not None}
-        bad = [n for n, h in hyst.items() if not 50 <= h <= 150]
+def table(streams: dict[str, str | None], labels, points) -> list[str]:
+    """One row per netlist. A unit without a verified transcript is counted
+    as missing and enters no count or extreme."""
+    out = ["| Netlist | Points | Missing | Not one release and one assertion | Release and assertion unscored "
+           "| Hysteresis outside 50-150 mV | Hysteresis inconclusive or unmeasured "
+           "| Hysteresis midpoint min / max (mV) | Largest released current (µA) | Largest peak current (µA) |",
+           "|---|---:|---:|---|---|---|---|---:|---:|---:|"]
+    for label in labels:
+        done = {n: scores(streams[key]) for n in points
+                if streams.get(key := f"sweep_{n}_{label}") is not None}
+        hyst = [r["hyst"] * 1e3 for r in done.values() if r["hyst"] is not None]
         idd = [r["idd"] * 1e6 for r in done.values() if r["idd"] is not None]
         peak = [r["peak"] * 1e6 for r in done.values() if r["peak"] is not None]
-        names = lambda ns: f"{len(ns)}" + (f" ({', '.join(ns)})" if 0 < len(ns) <= 6 else "")
-        out.append(f"| `{label}` | {len(rows)} | {len(rows) - len(done)} | {names(chatter)} | {names(bad)} | "
-                   f"{f'{min(hyst.values()):.2f} / {max(hyst.values()):.2f}' if hyst else 'n/a'} | "
+
+        def names(field: str, score: bool | None) -> str:
+            ns = [n for n, r in done.items() if r[field] is score]
+            return f"{len(ns)}" + (f" ({', '.join(ns)})" if 0 < len(ns) <= 6 else "")
+
+        out.append(f"| `{label}` | {len(points)} | {len(points) - len(done)} | {names('cycle', False)} | "
+                   f"{names('cycle', None)} | {names('within', False)} | {names('within', None)} | "
+                   f"{f'{min(hyst):.2f} / {max(hyst):.2f}' if hyst else 'n/a'} | "
                    f"{f'{max(idd):.2f}' if idd else 'n/a'} | {f'{max(peak):.2f}' if peak else 'n/a'} |")
     return out
 
@@ -144,38 +159,45 @@ def record(directory: Path, netlists: dict[str, Path], points, note: str | None)
     report = json.loads((directory / "report.json").read_text())
     expected = decks(netlists, points)
     units = {u["id"]: u for u in report["units"]}
-    if sorted(units) != sorted(expected):
+    if len(report["units"]) != len(units) or sorted(units) != sorted(expected):
         raise SystemExit("report units differ from the decks these netlists and points generate")
     streams = {}
     for key, (_, _, text) in expected.items():
         entry = units[key]
         if entry.get("deck_sha256") != hashlib.sha256(text.encode()).hexdigest():
             raise SystemExit(f"{key}: submitted deck differs from the one these sources generate")
-        out = transcript(directory, key)
-        if entry.get("status") != "pass" or f"sweep_probe_complete {key}" not in out.splitlines():
-            raise SystemExit(f"{key}: status {entry.get('status')}, or an incomplete transcript")
+        out = transcript(directory, key, text)
+        if entry.get("status") != "pass" or out is None:
+            raise SystemExit(f"{key}: status {entry.get('status')}, or a transcript that is not "
+                             "the completed output of this deck")
+        digest = entry.get("stdout_sha256")
+        if digest and hashlib.sha256((directory / "artifacts" / key / "stdout.bin").read_bytes()).hexdigest() != digest:
+            raise SystemExit(f"{key}: transcript differs from the report's stdout digest")
         streams[key] = out
     remote = report["environment"]["remote"]
     sources = {"export": run.NETLIST, **netlists}
+    # One member per label: candidates from different directories can share a basename.
+    members = {label: (f"{label}.spice", path, path.read_bytes()) for label, path in sources.items()}
     lines = [f"# Record {record_id}: por_reset quasi-static sweep probe (issue #83)", "",
              f"Batch job `{remote['job_id']}`, {remote['instance_type']}, pool of "
              f"{report['environment']['max_workers']}, {report['passed']} of {len(units)} decks passed in "
              f"{remote.get('elapsed_seconds')} s. Each deck runs the paired 12 V/s ramp and sweep of "
              "campaign's `full` deck with only its `trips` bench (ideal 0.75 V reference, section 1 load). Characterization only: nothing here is graded against a ratified bound.", "",
              *([note, ""] if note else []), "## Netlists", "",
-             *[f"- `{label}`: SHA-256 `{hashlib.sha256(path.read_bytes()).hexdigest()}` "
-               f"(`{path.relative_to(ROOT) if path.is_relative_to(ROOT) else path.name}`)"
-               for label, path in sources.items()],
-             "", "## Netlists over the probed points", "", *table(directory, netlists, points), "",
-             "Points: " + ", ".join(f"`{n}`" for n in points) + ". Released current is the average "
+             *[f"- `{label}`: SHA-256 `{hashlib.sha256(data).hexdigest()}`, archived as "
+               f"`{record_id}/{member}` (from `{path.relative_to(ROOT) if path.is_relative_to(ROOT) else path.name}`)"
+               for label, (member, path, data) in members.items()],
+             "", "## Netlists over the probed points", "", *table(streams, sources, points), "",
+             "Points: " + ", ".join(f"`{n}`" for n in points) + ". Paired hysteresis and the pin cycle are "
+             "scored as the campaign scores them; an inconclusive interval straddles a limit. Released current is the average "
              "0.5 to 1.5 ms before the downward sweep; peak current is the largest over ramp, hold, "
              "sweep and bottom hold. Per-unit values are in `stdout.json.gz`."]
     bundle.mkdir(parents=True)
     (bundle / "report.json.gz").write_bytes(gzip.compress((directory / "report.json").read_bytes(), mtime=0))
     (bundle / "stdout.json.gz").write_bytes(
         gzip.compress(json.dumps(streams, sort_keys=True).encode(), mtime=0))
-    for path in netlists.values():
-        (bundle / path.name).write_bytes(path.read_bytes())
+    for member, _, data in members.values():
+        (bundle / member).write_bytes(data)
     md.write_text("\n".join(lines) + "\n")
     print(f"wrote records/{record_id}.md")
     return 0
@@ -196,13 +218,15 @@ def main(argv: list[str]) -> int:
     netlists = {}
     for item in a.netlist:
         label, _, file = item.partition("=")
-        if not label or not file or label == "export":
-            parser.error(f"--netlist expects NAME=FILE: {item!r}")
+        if not LABEL.fullmatch(label) or not file or label == "export" or label in netlists:
+            parser.error(f"--netlist expects a unique NAME=FILE: {item!r}")
         netlists[label] = Path(file).resolve()
     if a.command == "submit":
         return submit(a.directory.resolve(), netlists, points)
     if a.command == "table":
-        print("\n".join(table(a.directory, netlists, points)))
+        streams = {key: transcript(a.directory, key, text)
+                   for key, (_, _, text) in decks(netlists, points).items()}
+        print("\n".join(table(streams, ["export", *netlists], points)))
         return 0
     return record(a.directory.resolve(), netlists, points, a.note)
 

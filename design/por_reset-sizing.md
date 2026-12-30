@@ -1347,15 +1347,18 @@ both (about ten seconds a deck). The chatter is marginal: it appeared with the
 campaign's saved vectors and breakpoint clocks, and not in a deck without them.
 
 - Returning `CSN` to the export's device (2 µm, gate `nb`) removes both
-  ([sweep](../sim/reset-path/records/2026-12-30-sweep-csn-gate-removed.md)),
+  ([sweep](../sim/reset-path/records/2026-12-30-sweep-csn-gate-removed-rescored.md)),
   but the 0.40 V step then misses at 6 of 19 points
   ([step](../sim/reset-path/records/2026-12-30-step-csn-gate-removed.md)). The
   `oa` gating is what makes the step.
 - Keeping the gate on `oa` and narrowing the device to 0.7 or 0.5 µm removes
   both and keeps the step, dip and fault
-  ([sweep](../sim/reset-path/records/2026-12-30-sweep-csn-resize.md),
+  ([sweep](../sim/reset-path/records/2026-12-30-sweep-csn-resize-rescored.md),
   [step](../sim/reset-path/records/2026-12-30-step-csn-resize.md)). Lengthening
-  `XRB2` instead widens the hysteresis but leaves the chatter.
+  `XRB2` instead widens the hysteresis but leaves the chatter. With the campaign's
+  interval scoring, hysteresis at `fs`, 125 °C is inconclusive at three
+  points of the `rb_hy4` variant and one of `rb_inv4`'s (its other three
+  chatter), not outside the 50 mV limit.
 
 At the points of all 99 `full` units, with the 0.5 µm device:
 
@@ -1364,11 +1367,11 @@ At the points of all 99 `full` units, with the 0.5 µm device:
 | 0.40 V step misses | 60 | 0 (slowest 2.705 µs) |
 | 1 µs dip / 3 µs fault misses | 0 / 0 | 0 / 0 |
 | Not one release and one assertion | 0 | 0 |
-| Paired hysteresis (mV) | 62.97 to 89.23 | 57.69 to 92.64 |
+| Paired hysteresis, midpoint (mV) | 62.25 to 88.87 | 57.40 to 92.77 |
 | Largest released current (µA) | 13.20 | 22.14 |
 
 ([step](../sim/reset-path/records/2026-12-30-step-csn05-all-points.md),
-[sweep](../sim/reset-path/records/2026-12-30-sweep-csn05-all-points.md).) The
+[sweep](../sim/reset-path/records/2026-12-30-sweep-csn05-all-points-rescored.md).) The
 candidate is `sim/reset-path/candidates/clamp_inv_p12n8_rf550_c2_2x70p7_cf38_csn05`
 (`_export.sch` and `_export.spice`, netlisted with `klt netlist`; the plain
 `.spice` is the device-identical file the probes read). Pre-layout area is
@@ -1391,11 +1394,12 @@ about 7,800 µm² above the export's.
 
 All 33 `nocap` controls start released and falsely assert on the dip. The
 candidate's falling decision spans 0.894 to 0.924 V (export 0.901 to 0.927 V)
-and its paired hysteresis 57.69 to 92.64 mV (export 62.97 to 89.23 mV). Its
+and its paired hysteresis midpoints 57.40 to 92.77 mV (export 62.25 to 88.87 mV). Its
 released current spans 4.84 to 22.14 µA (export 4.83 to 13.20 µA), above
 10 µA at 18 units (export 6). The fast returns release early with either
-netlist. The 100 µs paused startup is mostly unscored on the export, so its 61
-candidate misses are newly resolved units, not shown to be a regression.
+netlist. The 100 µs paused startup is mostly unscored on the export: 60 of the
+candidate's 61 misses were unscored there, so they are newly resolved units,
+not shown to be a regression, and the other one already missed on the export.
 
 **Next.** Adopt the candidate as `design/por_reset.sch` / `.spice`, update the
 bench tests that pin the old devices (`CSN` on `nb`, the capacitor sizes), and
