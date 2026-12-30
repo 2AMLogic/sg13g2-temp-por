@@ -59,7 +59,6 @@ class Stimulus:
     """One section 3 waveform: its PWL points and what it declares."""
 
     wid: str
-    kind: str                       # ramp | sweep | rect | fault | recovery | valid-low
     vc: float                       # corner supply
     points: tuple[tuple[float, float], ...]
     segments: tuple[Segment, ...]
@@ -109,8 +108,7 @@ def ramp(ramp_id: str, vc: float) -> Stimulus:
     tr = _Trace()
     tr.to(vc, rate=ramp_rate(ramp_id), name="ramp")
     tr.hold(HOLD_S)
-    return Stimulus(ramp_id, "ramp", vc, tuple(tr.points), tuple(tr.segments),
-                    _ramp_step(ramp_id))
+    return Stimulus(ramp_id, vc, tuple(tr.points), tuple(tr.segments), _ramp_step(ramp_id))
 
 
 def quasi_static(vc: float) -> Stimulus:
@@ -120,10 +118,10 @@ def quasi_static(vc: float) -> Stimulus:
     tr.hold(HOLD_S)
     tr.to(VALID_V, rate=RATE_SLOW, name="return")
     tr.hold(HOLD_S)
-    return Stimulus("qs-sweep", "sweep", vc, tuple(tr.points), tuple(tr.segments), 1e-6)
+    return Stimulus("qs-sweep", vc, tuple(tr.points), tuple(tr.segments), 1e-6)
 
 
-def dip(wid: str, kind: str, vc: float, bottom: float, hold: float, *,
+def dip(wid: str, vc: float, bottom: float, hold: float, *,
         fall_edge: float = EDGE_S, return_edge: float | None = None,
         return_rate: float | None = None, scored: bool = True) -> Stimulus:
     """A released start, one dip to ``bottom`` for ``hold`` s, and recovery.
@@ -144,7 +142,7 @@ def dip(wid: str, kind: str, vc: float, bottom: float, hold: float, *,
     back = tr.to(vc, rate=return_rate, edge=return_edge, name="return")
     tr.hold(HOLD_S)
     window = (fall.t0 - WINDOW_PAD_S, back.t1 + WINDOW_PAD_S, fall_edge / 10)
-    return Stimulus(wid, kind, vc, tuple(tr.points), tuple(tr.segments), 1e-6, scored,
+    return Stimulus(wid, vc, tuple(tr.points), tuple(tr.segments), 1e-6, scored,
                     bottom, hold, window)
 
 
@@ -155,13 +153,13 @@ def cold_pause(ramp_id: str, vc: float) -> Stimulus:
     tr.hold(PAUSE_S)
     tr.to(vc, rate=ramp_rate(ramp_id), name="resume")
     tr.hold(HOLD_S)
-    return Stimulus(f"4c-cold-{ramp_id}", "valid-low", vc, tuple(tr.points),
+    return Stimulus(f"4c-cold-{ramp_id}", vc, tuple(tr.points),
                     tuple(tr.segments), _ramp_step(ramp_id))
 
 
 def valid_low_step(vc: float) -> Stimulus:
     """4c from released: 100 ns fall to 0.4 V, 100 us, recover at 12 V/s."""
-    return dip("4c-step", "valid-low", vc, VALID_V, PAUSE_S, return_rate=RATE_SLOW)
+    return dip("4c-step", vc, VALID_V, PAUSE_S, return_rate=RATE_SLOW)
 
 
 def _us(seconds: float) -> str:
@@ -173,17 +171,16 @@ def catalogue(vc: float, vfall: float) -> list[Stimulus]:
     overdrive = vfall - OVERDRIVE_V
     out = [ramp(r, vc) for r in RAMPS] + [quasi_static(vc)]
     for edge, scored in ((100e-9, True), (10e-9, True), (1e-9, False)):
-        out.append(dip(f"4a-{edge * 1e9:g}ns", "rect", vc, IMMUNITY_V, 1e-6,
+        out.append(dip(f"4a-{edge * 1e9:g}ns", vc, IMMUNITY_V, 1e-6,
                        fall_edge=edge, return_edge=edge, scored=scored))
     for hold in (3e-6, 100e-6):
         for label, bottom in (("od", overdrive), ("0p60", IMMUNITY_V)):
-            out.append(dip(f"4b-{label}-{_us(hold)}", "fault", vc, bottom, hold,
-                           return_edge=EDGE_S))
+            out.append(dip(f"4b-{label}-{_us(hold)}", vc, bottom, hold, return_edge=EDGE_S))
     for label, bottom in (("0p60", IMMUNITY_V), ("od", overdrive), ("0p30", RESTART_V)):
         for hold in (1e-6, 3e-6, 100e-6):
             for rlabel, rate in (("12Vps", RATE_SLOW), ("0p12Vpus", RATE_FAST)):
-                out.append(dip(f"rr-{label}-{_us(hold)}-{rlabel}", "recovery", vc, bottom,
-                               hold, return_rate=rate))
+                out.append(dip(f"rr-{label}-{_us(hold)}-{rlabel}", vc, bottom, hold,
+                               return_rate=rate))
     out += [cold_pause(r, vc) for r in RAMPS] + [valid_low_step(vc)]
     return out
 
