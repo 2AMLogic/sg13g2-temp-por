@@ -13,16 +13,13 @@ incomparable with every other record under ``sim/``. So the pins recorded in
   reports (an ``open_pdks`` hash for volare/ciel installs; ``"unknown"`` for
   a PDK install that records no revision, which is itself reported as a
   drift).
-- **ngspice_min_major** -- a floor, not an exact match. Newer is allowed
-  (and recorded); older is refused.
+- **ngspice_min_major** -- a floor, not an exact match. Newer is allowed;
+  older is refused.
 - **python_min** -- a floor.
 
-A drift is fatal by default -- the CLI should refuse to simulate rather than
-record a partial or incomparable result -- with an explicit
+A drift is fatal by default -- the CLI refuses to simulate -- with an explicit
 ``--allow-toolchain-drift`` override for the deliberate case (validating the
-repo against a newer PDK), which must be recorded verbatim in the record's
-Environment section so a drifted record can never be mistaken for a pinned
-one.
+repo against a newer PDK).
 
 EXTENSION POINT: none expected. Add a new pin key here only if a future
 block genuinely needs to pin something beyond PDK/ngspice/python (e.g. an
@@ -61,14 +58,6 @@ class Drift:
     pinned: str
     found: str
     detail: str
-
-    def as_dict(self) -> dict:
-        return {
-            "tool": self.tool,
-            "pinned": self.pinned,
-            "found": self.found,
-            "detail": self.detail,
-        }
 
     def __str__(self) -> str:  # pragma: no cover - trivial
         return f"{self.tool}: {self.detail} (pinned {self.pinned}, found {self.found})"
@@ -237,18 +226,6 @@ def check(
     return drifts
 
 
-def summary(drifts: list[Drift], pins: dict, allowed: bool = False) -> dict:
-    """The block recorded in a record's ``environment.toolchain``."""
-    pins = validate_pins(pins)
-    return {
-        "pins": dict(pins),
-        "pinned": bool(pins),
-        "conforms": not drifts,
-        "drift_allowed": bool(allowed),
-        "drift": [d.as_dict() for d in drifts],
-    }
-
-
 def format_drifts(drifts: list[Drift]) -> str:
     """The loud, actionable message printed before refusing to simulate."""
     lines = [
@@ -262,8 +239,7 @@ def format_drifts(drifts: list[Drift]) -> str:
         "Nothing was simulated. A record taken against a drifted toolchain is not",
         "comparable with the existing records under sim/, so the run is refused",
         "rather than banked as evidence. Either install the pinned versions, or",
-        "re-validate deliberately with --allow-toolchain-drift, which records the",
-        "drift in the record's Environment section, then update",
+        "re-validate deliberately with --allow-toolchain-drift, then update",
         "sim/toolchain.json in the same change.",
     ]
     return "\n".join(lines)

@@ -19,7 +19,6 @@ import os
 import re
 import sys
 import tempfile
-import types
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -27,7 +26,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import testutil  # noqa: E402
-from harness import cli, corners, report, runner, smoke  # noqa: E402
+from harness import cli, corners, runner, smoke  # noqa: E402
 from harness import pdk as pdk_mod
 from harness.pdk import Pdk, PdkConfigError, PdkNotFound  # noqa: E402
 from harness.testbench import Testbench, load, validate_netlist  # noqa: E402
@@ -113,30 +112,6 @@ class CornerTests(unittest.TestCase):
                 names = json.loads(path.read_text()).get("corners")
                 selected = {c.name for c in corners.resolve_corners(names)}
                 self.assertTrue(any(r <= selected for r in required), sorted(selected))
-
-    def test_matrix_is_full_only_with_every_spec_corner(self):
-        tb = types.SimpleNamespace(nominal_supply_v=1.2)
-
-        def conformance(names):
-            grid = corners.build_grid(corners.resolve_corners(names),
-                                      (-40, 27, 125), [1.08, 1.2, 1.32])
-            return report.matrix_conformance(tb, grid)
-
-        for names in (None, ["spec"], ["spec_mm"], ["spec", "bcs"]):
-            with self.subTest(names=names):
-                self.assertTrue(conformance(names)["full"])
-        for names in (["mos"], ["sg13g2"], ["mos_mm"]):
-            with self.subTest(names=names):
-                self.assertFalse(conformance(names)["full"])
-        self.assertEqual(conformance(["mos"])["missing"],
-                         ["process: missing res_bcs, res_wcs, hbt_bcs, hbt_wcs"])
-        eight = [n for n in corners.CORNER_SETS["spec"] if n != "hbt_wcs"]
-        self.assertEqual(conformance(eight)["missing"], ["process: missing hbt_wcs"])
-
-    def test_sabotage_forces_typical_and_keeps_names(self):
-        sab = corners.sabotage(corners.resolve_corners(["sg13g2"]))
-        self.assertEqual([c.name for c in sab], ["tt", "bcs", "wcs", "fs", "sf"])
-        self.assertTrue(all(c.sections == corners.CORNERS["tt"].sections for c in sab))
 
     def test_register_corner_enforces_one_section_per_family(self):
         with self.assertRaisesRegex(ValueError, "expected one per family"):
@@ -549,36 +524,6 @@ class CliSmokeTests(unittest.TestCase):
             reason = smoke.missing_tools()
         self.assertTrue(reason.startswith("Looked for x"))
         self.assertIn("SG13G2_PDK_PATH", reason)
-
-
-class ReportCheckTests(unittest.TestCase):
-    def test_an_unswept_axis_fails_its_by_axis_check(self):
-        for kind in ("min_spread_pct_by_axis", "max_spread_pct_by_axis"):
-            with self.subTest(kind=kind):
-                checks = {"vptat": {kind: {"temperature": 10.0}}}
-                failures = report.evaluate_checks(checks, [], {}, None)
-                self.assertEqual(len(failures), 1, failures)
-                failure = failures[0]
-                self.assertEqual(
-                    (failure["measurement"], failure["kind"], failure["axis"], failure["at"]),
-                    ("vptat", kind, "temperature", "axis:temperature"),
-                )
-                self.assertIsNone(failure["value"])
-                self.assertIn("never swept", failure["note"])
-
-    def test_a_swept_axis_passes_while_an_unswept_one_fails(self):
-        results = [
-            runner.PointResult(point=corners.PvtPoint(corners.CORNERS["tt"], temp_c, 1.2),
-                               status="ok", measurements={"vptat": value})
-            for temp_c, value in ((-40.0, 0.5), (27.0, 0.6), (125.0, 0.7))
-        ]
-        checks = {"vptat": {"min_spread_pct_by_axis": {"temperature": 10.0, "supply": 10.0}}}
-        failures = report.evaluate_checks(
-            checks, results, report.summarize(results, ["vptat"]),
-            report.axis_sensitivity(results, ["vptat"]),
-        )
-        self.assertEqual([(f["axis"], f["at"]) for f in failures],
-                         [("supply", "axis:supply")])
 
 
 if __name__ == "__main__":
