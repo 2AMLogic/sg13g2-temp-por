@@ -175,3 +175,9 @@ one `klt sim` job (`--backend local` runs it here), from the node voltages
 joins them and grades them as an unsplit run. A segment may not cut a steady
 window. The method is checked on `fast10us`; the 100 ms ramp has not been
 completed with it (see `clock-gen/records/2026-12-30-slow-ramp-chain.md`).
+
+`python3 sim/clock-gen/slowramp.py long OUT UID BUDGET_S` runs one of the
+100 ms ramp's solver-variant units (or its `fast10us` control) here with its
+own wall-time budget, sampling its progress while it runs; `long-record OUT
+ID` records the `tight` slow-ramp attempt beside its two controls (issue #84).
+A unit killed at its budget is not a completion.
