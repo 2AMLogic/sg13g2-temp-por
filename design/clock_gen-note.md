@@ -136,6 +136,10 @@ side between 4.5 and 9 µm for the smallest one that holds at `ff`/`bcs`
 limit. Until then the revision trades a hot-corner overlap failure for a
 dead-time miss.
 
+The sweep has not been run, so no smaller size is ruled out. A later fleet
+submission launched only one of seven grid jobs (25 of 198 decks), with no
+grades yet: [launch record](../sim/clock-gen/records/2026-12-30-9um-grid-launch.md).
+
 ## Start-up of the original generator
 
 The ring has a DC operating point (with the unequal first stage its five node
