@@ -1,4 +1,4 @@
-# `por_reset` — reset path (issues #25, #82 and #83)
+# `por_reset` — reset path (issues #25, #82, #83 and #162)
 
 Divider, comparator with hysteresis, deglitch filter and push-pull `RST_N`
 driver on `sg13_lv` devices, for the 1.2 V core rail. The schematic combines
@@ -8,17 +8,18 @@ increment. The [single-corner probe](../sim/reset-path/dip_probe.py) holds
 the 1 µs dip at eighteen fast resistor-and-capacitor points where the earlier
 export asserted, asserts the 0.60 V fault 0.20 to 0.45 µs sooner at the seven
 points of the cold-start record, and meets the step deadline at TT. The
-campaign records below cover all 99 `full` units; the released-to-0.4 V
-step still misses its deadline at most of them, and *Complete grid and the
-0.4 V step floor* traces why. The fourth increment corrects the bench's
+earlier campaign covered all 99 `full` units. Its released-to-0.4 V step
+missed the deadline at most points, as traced in *Complete grid and the
+0.4 V step floor*. The fourth increment corrects the bench's
 fault bottom, which had left six units unscored, and probes a second stage
 gated by the pair output for the step (*Fault bottom at seven digits…*).
 No spec row is claimed.
 
-**The current circuit** is the one adopted in *Adopted clamp netlist* at the
-end of this note (`b3add643…`). It meets the 0.40 V step at all 99 `full`
-units. The sections between here and there are the history that led to it,
-and their device values and statements about "the export" are of their date.
+**The current circuit** adds a resistor and bypass switch to the comparator
+buffer pull-up and resizes the bias resistor, buffer pull-down and pin
+pull-down. The [fault-return sizing and measurements](#fault-return-delay-and-released-current-162)
+compare it with the step-passing #83 export. Earlier sections use the device
+values and export names from their respective campaigns.
 
 Schematic: `por_reset.sch`; netlist: `por_reset.spice` (regenerate or check
 from `design/`):
@@ -1461,7 +1462,7 @@ path does.
 
 ## Supply current
 
-**The adopted circuit draws 4.84 to 22.14 µA released over the campaign,
+**The #83 circuit drew 4.84 to 22.14 µA released over its campaign,
 above the proposed 10 µA at 18 of 99 units** (earlier export: 4.83 to
 13.20 µA, 6 units). The breakdown below is the first cut's.
 
@@ -2316,3 +2317,100 @@ netlists, each against its own measured falling trip. The step asserts in
 
 **Open.** The released current over the proposed 10 µA, the early fast
 returns, mismatch and layout parasitics.
+
+## Fault-return delay and released current (#162)
+
+When a fault asserts reset, `rst_i` goes high and turns off the PMOS bypass
+`PBYP`. On recovery the pull-up current for `IAPB` must pass through
+`RCHG` before it can charge `flt` through `RF`. As the filter releases reset,
+`rst_i` falls and `PBYP` reconnects the pull-up to VDD. The bypass is already
+on at the start of an immunity dip. The comparator pull-down can discharge
+the filter through `RF` on a sustained fault.
+
+| Device | #83 export | #162 export | Role |
+|---|---:|---:|---|
+| `RCHG`, W/L (µm) | — | 0.5/3800 | Limits filter charging while asserted |
+| `PBYP`, W/L (µm) | — | 6/0.5 | Bypasses `RCHG` while released |
+| `RBIAS`, W/L (µm) | 0.5/1303.2 | 0.5/2050 | Reduces bias-branch and mirrored tail current |
+| `IANB`, W/L (µm) | 20/0.5 | 7/0.5 | Reduces off-state current at the comparator buffer |
+| `ON`, W/L (µm) | 100/0.15 × 2 | 12/2 × 1 | Reduces released pin-driver leakage while retaining the 0.4 V sink |
+
+Both exports use the same `m_idd` measurement in the quasi-static trip bench.
+The supply rises at 12 V/s and holds at the corner voltage for 2 ms. The
+reported current is the average current drawn from the supply between 0.5
+and 1.5 ms into that hold. The 10 µA screen here covers the reset path alone. Proposed row 6
+applies to the combined macro at `tt`, 25 °C and 1.20 V, with a separate
+proposed extension to 81 points.
+
+The baseline export at `f768649` hashes to
+`b3add64369bbc5186b0242e63c549ae9b7a0babe3284775d14b05a468e6df00f`.
+Regenerating its 165 decks reproduced every archived deck hash and completion
+marker. The #162 export hashes to
+`4491616d446fee1ee442415dd9dd973a821b40eaf0405d7673bb3aea081cb6e8`.
+The campaign used ngspice 47, IHP Open PDK 0.3.0 at `5cccb161`, an ideal
+0.75 V reference and a 10 pF pin load with a 100 kΩ pull-up. It used
+`run.py local` across hosted runners. The no-pull-up bench removes the
+resistor for its startup and recovery measurements.
+[Baseline campaign](../sim/reset-path/records/2026-12-30-csn05-campaign.md) ·
+[Simulation run](https://github.com/2AMLogic/sg13g2-temp-por/actions/runs/52787640072)
+
+| Released reset-path current | #83 export | #162 export |
+|---|---:|---:|
+| Range across 99 full units (µA) | 4.840–22.144 | 3.661–9.123 |
+| Worst unit in both exports | `full_bcs_125_132` | `full_bcs_125_132` |
+| Units above 10 µA | 18 | 0 |
+| `tt`, 27 °C, 1.20 V (µA) | 6.454 | 4.814 |
+
+Every paired unit drew less current. The reduction ranged from 1.179 µA at
+`full_wcs_m40_108` to 13.020 µA at `full_bcs_125_132`. The worst unit has
+0.877 µA of headroom against the reset-path screen.
+[All 99 paired current readings](../sim/reset-path/records/2026-12-30-reset-release-current.csv)
+
+For each fast return, the 100 ns 10–90% rise takes 125 ns from the fault
+bottom to the held rail. The release scorer allows the sample's rising-trip
+crossing anywhere on that edge. It also widens each pin-event interval by a
+measured time step on either side. The early limit uses the earliest possible
+departure from 0.20 V, and the late limit uses the latest possible arrival at
+half-rail. A second release or a relapse fails the timing check.
+
+The quasi-static rising brackets lay at least 104.980 mV above both fault
+bottoms and at least 91.718 mV below the held supply on every unit. The
+largest measured step in either fast-return window was 9.901 ns. The two
+fast returns passed at all 99 points, each with a single release. The table
+rounds the extreme interval endpoints outward to 0.001 µs.
+
+| Return | Leaving 0.20 V after crossing (µs) | Reaching half-rail after crossing (µs) |
+|---|---:|---:|
+| 0.60 V fault, 100 ns | 2.480–7.627 | 2.485–7.636 |
+| Falling trip − 50 mV fault, 100 ns | 1.948–8.036 | 1.961–8.049 |
+| 0.40 V step, 12 V/s | 7.532–18.748 | 7.537–18.755 |
+
+The trip-relative fault was the limiting fast return at both ends.
+`full_res_wcs_125_132` had 0.949 µs of headroom above the 1 µs floor.
+`full_ff_125_108` reached half-rail with 991.951 µs to spare. On the #83
+export even the latest possible departures from 0.20 V were 0.487 µs for
+the 0.60 V fault and 0.474 µs for the trip-relative fault.
+
+All 99 units retained the three rising-trip checks, one release and one
+assertion on the quasi-static sweep, and 54.86–99.72 mV of paired
+hysteresis. All 99 stayed high through the 1 µs dip and 10 µs recovery.
+On every unit the trip-relative fault reached its own falling trip minus
+50 mV. The measured bottoms were 0.010–1.004 µV below that level, consistent
+with the deck's guarded microvolt rounding. Including one time step of
+uncertainty, the smallest margins against the 3 µs assertion deadline were
+0.220 µs for the 0.60 V fault, 0.130 µs for the trip-relative fault and
+0.140 µs for the 0.40 V step. Each pin stayed low until recovery. Both cold
+low holds and released high without a pull-up passed at every point.
+At 1.20 V, all 33 capacitor-removed controls started the 1 µs dip released
+and falsely asserted. The archive also contains all 33 hysteresis-disabled
+controls. Deck hashes and completion markers matched all 165 final units.
+Four units used the campaign's existing solver retry settings.
+[Per-unit measurements and transcripts](../sim/reset-path/records/2026-12-30-reset-release.md) ·
+[Grid, limiting margins and exceptions](../sim/reset-path/records/2026-12-30-reset-release-grid.md)
+
+The separate row 4d startup checks still leave two gaps. The 12 V/s startup
+timing was unscored on all 99 units. The 100 µs paused startup passed on 93
+and released early on six, at `res_wcs` and `wcs`, −40 °C, across all three
+rails. All 99 passed the 10 µs paused startup timing. These are schematic
+corner results with an ideal reference. Mismatch and extracted parasitics
+remain open.
