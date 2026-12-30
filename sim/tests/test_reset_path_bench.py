@@ -1150,7 +1150,7 @@ class BenchTests(unittest.TestCase):
         self.assertEqual(jobs, {"full": {"job": None, "instance": None, "pool": None,
                                          "elapsed_s": None, "state": None}})
         md = record.markdown(results, unfinished, backends, "t", jobs=jobs)
-        self.assertIn("- Job `full`: on this host, pool of None, None s.", md)
+        self.assertIn("- Job `full`: ngspice.", md)
         self.assertIn("PARTIAL RECORD: 1 of 165 units have results", md)
         self.assertIn(f"error (engine_error): 1 unit(s): `{bad.uid}`", md)
 
@@ -1250,7 +1250,7 @@ class BenchTests(unittest.TestCase):
             # A unit that passed can still carry an aborted analysis: it is named with ngspice's line.
             self.assertIn(f"- `{second.uid}`: 1 abort line(s), the first: {trouble}; "
                           "tran simulation(s) aborted; no rung completed it", md)
-            self.assertIn("- Job `full/100`: on this host, pool of None, None s.", md)
+            self.assertIn("- Job `full/100`: ngspice.", md)
             self.assertLess(md.index("- Job `full/99`"), md.index("- Job `full/100`"))
             self.assertIn("- `full/101` submission: batch_no_capacity (3 launch attempts). "
                           "Diagnostic in `slices/full-101-stderr.log.gz`.", md)

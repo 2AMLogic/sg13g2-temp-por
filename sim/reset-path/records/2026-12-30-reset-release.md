@@ -8,106 +8,106 @@ Characterization against proposed spec rows 2–4. Schematic devices, ideal refe
 - Each transient starts discharged (`uic`). The standard pin load is 10 pF to ground and 100 kΩ to the ideal supply. The no-pull-up bench retains the capacitor.
 - Campaign grid: nine §4 corners plus bcs/wcs, −40/27/125 °C and 1.08/1.20/1.32 V. Negative controls use 1.20 V. Tables list the units with verified output.
 - ngspice via `klt sim`: full (local-parallel), nocap (local-parallel), nohys (local-parallel)
-- Job `full/00`: local ngspice, pool of 2.
-- Job `full/01`: local ngspice, pool of 2.
-- Job `full/02`: local ngspice, pool of 2.
-- Job `full/03`: local ngspice, pool of 2.
-- Job `full/04`: local ngspice, pool of 2.
-- Job `full/05`: local ngspice, pool of 2.
-- Job `full/06`: local ngspice, pool of 2.
-- Job `full/07`: local ngspice, pool of 2.
-- Job `full/08`: local ngspice, pool of 2.
-- Job `full/09`: local ngspice, pool of 2.
-- Job `full/10`: local ngspice, pool of 2.
-- Job `full/11`: local ngspice, pool of 2.
-- Job `full/12`: local ngspice, pool of 2.
-- Job `full/13`: local ngspice, pool of 2.
-- Job `full/14`: local ngspice, pool of 2.
-- Job `full/15`: local ngspice, pool of 2.
-- Job `full/16`: local ngspice, pool of 2.
-- Job `full/17`: local ngspice, pool of 2.
-- Job `full/18`: local ngspice, pool of 2.
-- Job `full/19`: local ngspice, pool of 2.
-- Job `full/20`: local ngspice, pool of 2.
-- Job `full/21`: local ngspice, pool of 2.
-- Job `full/22`: local ngspice, pool of 2.
-- Job `full/23`: local ngspice, pool of 2.
-- Job `full/24`: local ngspice, pool of 2.
-- Job `full/25`: local ngspice, pool of 2.
-- Job `full/26`: local ngspice, pool of 2.
-- Job `full/27`: local ngspice, pool of 2.
-- Job `full/28`: local ngspice, pool of 2.
-- Job `full/29`: local ngspice, pool of 2.
-- Job `full/30`: local ngspice, pool of 2.
-- Job `full/31`: local ngspice, pool of 2.
-- Job `full/32`: local ngspice, pool of 2.
-- Job `full/33`: local ngspice, pool of 2.
-- Job `full/34`: local ngspice, pool of 2.
-- Job `full/35`: local ngspice, pool of 2.
-- Job `full/36`: local ngspice, pool of 2.
-- Job `full/37`: local ngspice, pool of 2.
-- Job `full/38`: local ngspice, pool of 2.
-- Job `full/39`: local ngspice, pool of 2.
-- Job `full/40`: local ngspice, pool of 2.
-- Job `full/41`: local ngspice, pool of 2.
-- Job `full/42`: local ngspice, pool of 2.
-- Job `full/43`: local ngspice, pool of 2.
-- Job `full/44`: local ngspice, pool of 2.
-- Job `full/45`: local ngspice, pool of 2.
-- Job `full/46`: local ngspice, pool of 2.
-- Job `full/47`: local ngspice, pool of 2.
-- Job `full/48`: local ngspice, pool of 2.
-- Job `full/49`: local ngspice, pool of 2.
-- Job `nocap/50`: local ngspice, pool of 2.
-- Job `nocap/51`: local ngspice, pool of 2.
-- Job `nocap/52`: local ngspice, pool of 2.
-- Job `nocap/53`: local ngspice, pool of 2.
-- Job `nocap/54`: local ngspice, pool of 2.
-- Job `nocap/55`: local ngspice, pool of 2.
-- Job `nocap/56`: local ngspice, pool of 2.
-- Job `nocap/57`: local ngspice, pool of 2.
-- Job `nocap/58`: local ngspice, pool of 2.
-- Job `nocap/59`: local ngspice, pool of 2.
-- Job `nocap/60`: local ngspice, pool of 2.
-- Job `nocap/61`: local ngspice, pool of 2.
-- Job `nocap/62`: local ngspice, pool of 2.
-- Job `nocap/63`: local ngspice, pool of 2.
-- Job `nocap/64`: local ngspice, pool of 2.
-- Job `nocap/65`: local ngspice, pool of 2.
-- Job `nocap/66`: local ngspice, pool of 2.
-- Job `nohys/00`: local ngspice, pool of 2.
-- Job `nohys/01`: local ngspice, pool of 2.
-- Job `nohys/02`: local ngspice, pool of 2.
-- Job `nohys/03`: local ngspice, pool of 2.
-- Job `nohys/04`: local ngspice, pool of 2.
-- Job `nohys/05`: local ngspice, pool of 2.
-- Job `nohys/06`: local ngspice, pool of 2.
-- Job `nohys/07`: local ngspice, pool of 2.
-- Job `nohys/08`: local ngspice, pool of 2.
-- Job `nohys/09`: local ngspice, pool of 2.
-- Job `nohys/10`: local ngspice, pool of 2.
-- Job `nohys/11`: local ngspice, pool of 2.
-- Job `nohys/12`: local ngspice, pool of 2.
-- Job `nohys/13`: local ngspice, pool of 2.
-- Job `nohys/14`: local ngspice, pool of 2.
-- Job `nohys/15`: local ngspice, pool of 2.
-- Job `nohys/16`: local ngspice, pool of 2.
-- Job `nohys/17`: local ngspice, pool of 2.
-- Job `nohys/18`: local ngspice, pool of 2.
-- Job `nohys/19`: local ngspice, pool of 2.
-- Job `nohys/20`: local ngspice, pool of 2.
-- Job `nohys/21`: local ngspice, pool of 2.
-- Job `nohys/22`: local ngspice, pool of 2.
-- Job `nohys/23`: local ngspice, pool of 2.
-- Job `nohys/24`: local ngspice, pool of 2.
-- Job `nohys/25`: local ngspice, pool of 2.
-- Job `nohys/26`: local ngspice, pool of 2.
-- Job `nohys/27`: local ngspice, pool of 2.
-- Job `nohys/28`: local ngspice, pool of 2.
-- Job `nohys/29`: local ngspice, pool of 2.
-- Job `nohys/30`: local ngspice, pool of 2.
-- Job `nohys/31`: local ngspice, pool of 2.
-- Job `nohys/32`: local ngspice, pool of 2.
+- Job `full/00`: ngspice, pool of 2.
+- Job `full/01`: ngspice, pool of 2.
+- Job `full/02`: ngspice, pool of 2.
+- Job `full/03`: ngspice, pool of 2.
+- Job `full/04`: ngspice, pool of 2.
+- Job `full/05`: ngspice, pool of 2.
+- Job `full/06`: ngspice, pool of 2.
+- Job `full/07`: ngspice, pool of 2.
+- Job `full/08`: ngspice, pool of 2.
+- Job `full/09`: ngspice, pool of 2.
+- Job `full/10`: ngspice, pool of 2.
+- Job `full/11`: ngspice, pool of 2.
+- Job `full/12`: ngspice, pool of 2.
+- Job `full/13`: ngspice, pool of 2.
+- Job `full/14`: ngspice, pool of 2.
+- Job `full/15`: ngspice, pool of 2.
+- Job `full/16`: ngspice, pool of 2.
+- Job `full/17`: ngspice, pool of 2.
+- Job `full/18`: ngspice, pool of 2.
+- Job `full/19`: ngspice, pool of 2.
+- Job `full/20`: ngspice, pool of 2.
+- Job `full/21`: ngspice, pool of 2.
+- Job `full/22`: ngspice, pool of 2.
+- Job `full/23`: ngspice, pool of 2.
+- Job `full/24`: ngspice, pool of 2.
+- Job `full/25`: ngspice, pool of 2.
+- Job `full/26`: ngspice, pool of 2.
+- Job `full/27`: ngspice, pool of 2.
+- Job `full/28`: ngspice, pool of 2.
+- Job `full/29`: ngspice, pool of 2.
+- Job `full/30`: ngspice, pool of 2.
+- Job `full/31`: ngspice, pool of 2.
+- Job `full/32`: ngspice, pool of 2.
+- Job `full/33`: ngspice, pool of 2.
+- Job `full/34`: ngspice, pool of 2.
+- Job `full/35`: ngspice, pool of 2.
+- Job `full/36`: ngspice, pool of 2.
+- Job `full/37`: ngspice, pool of 2.
+- Job `full/38`: ngspice, pool of 2.
+- Job `full/39`: ngspice, pool of 2.
+- Job `full/40`: ngspice, pool of 2.
+- Job `full/41`: ngspice, pool of 2.
+- Job `full/42`: ngspice, pool of 2.
+- Job `full/43`: ngspice, pool of 2.
+- Job `full/44`: ngspice, pool of 2.
+- Job `full/45`: ngspice, pool of 2.
+- Job `full/46`: ngspice, pool of 2.
+- Job `full/47`: ngspice, pool of 2.
+- Job `full/48`: ngspice, pool of 2.
+- Job `full/49`: ngspice, pool of 2.
+- Job `nocap/50`: ngspice, pool of 2.
+- Job `nocap/51`: ngspice, pool of 2.
+- Job `nocap/52`: ngspice, pool of 2.
+- Job `nocap/53`: ngspice, pool of 2.
+- Job `nocap/54`: ngspice, pool of 2.
+- Job `nocap/55`: ngspice, pool of 2.
+- Job `nocap/56`: ngspice, pool of 2.
+- Job `nocap/57`: ngspice, pool of 2.
+- Job `nocap/58`: ngspice, pool of 2.
+- Job `nocap/59`: ngspice, pool of 2.
+- Job `nocap/60`: ngspice, pool of 2.
+- Job `nocap/61`: ngspice, pool of 2.
+- Job `nocap/62`: ngspice, pool of 2.
+- Job `nocap/63`: ngspice, pool of 2.
+- Job `nocap/64`: ngspice, pool of 2.
+- Job `nocap/65`: ngspice, pool of 2.
+- Job `nocap/66`: ngspice, pool of 2.
+- Job `nohys/00`: ngspice, pool of 2.
+- Job `nohys/01`: ngspice, pool of 2.
+- Job `nohys/02`: ngspice, pool of 2.
+- Job `nohys/03`: ngspice, pool of 2.
+- Job `nohys/04`: ngspice, pool of 2.
+- Job `nohys/05`: ngspice, pool of 2.
+- Job `nohys/06`: ngspice, pool of 2.
+- Job `nohys/07`: ngspice, pool of 2.
+- Job `nohys/08`: ngspice, pool of 2.
+- Job `nohys/09`: ngspice, pool of 2.
+- Job `nohys/10`: ngspice, pool of 2.
+- Job `nohys/11`: ngspice, pool of 2.
+- Job `nohys/12`: ngspice, pool of 2.
+- Job `nohys/13`: ngspice, pool of 2.
+- Job `nohys/14`: ngspice, pool of 2.
+- Job `nohys/15`: ngspice, pool of 2.
+- Job `nohys/16`: ngspice, pool of 2.
+- Job `nohys/17`: ngspice, pool of 2.
+- Job `nohys/18`: ngspice, pool of 2.
+- Job `nohys/19`: ngspice, pool of 2.
+- Job `nohys/20`: ngspice, pool of 2.
+- Job `nohys/21`: ngspice, pool of 2.
+- Job `nohys/22`: ngspice, pool of 2.
+- Job `nohys/23`: ngspice, pool of 2.
+- Job `nohys/24`: ngspice, pool of 2.
+- Job `nohys/25`: ngspice, pool of 2.
+- Job `nohys/26`: ngspice, pool of 2.
+- Job `nohys/27`: ngspice, pool of 2.
+- Job `nohys/28`: ngspice, pool of 2.
+- Job `nohys/29`: ngspice, pool of 2.
+- Job `nohys/30`: ngspice, pool of 2.
+- Job `nohys/31`: ngspice, pool of 2.
+- Job `nohys/32`: ngspice, pool of 2.
 
 ## Campaign coverage
 

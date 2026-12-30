@@ -672,9 +672,14 @@ def job_lines(jobs: dict) -> list[str]:
     """One line per job that returned a report."""
     out = []
     for label, facts in jobs.items():
-        runner = f"{facts['job']}, {facts['instance']}" if facts["job"] else "local ngspice"
-        elapsed = f", {facts['elapsed_s']} s" if facts["elapsed_s"] is not None else ""
-        out.append(f"- Job `{label}`: {runner}, pool of {facts['pool']}{elapsed}.")
+        details = [facts["job"] or "ngspice"]
+        if facts["instance"]:
+            details.append(facts["instance"])
+        if facts["pool"] is not None:
+            details.append(f"pool of {facts['pool']}")
+        if facts["elapsed_s"] is not None:
+            details.append(f"{facts['elapsed_s']} s")
+        out.append(f"- Job `{label}`: {', '.join(details)}.")
     return out
 
 
