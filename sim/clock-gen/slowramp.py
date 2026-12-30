@@ -5,6 +5,8 @@
     python3 sim/clock-gen/slowramp.py collect OUT     # grade every job under OUT
     python3 sim/clock-gen/slowramp.py probe OUT       # what the probe's waveform shows at its last point
     python3 sim/clock-gen/slowramp.py record OUT ID   # append records/ID*
+    python3 sim/clock-gen/slowramp.py long OUT UID BUDGET_S  # one unit here, with its own wall-time budget (issue #84)
+    python3 sim/clock-gen/slowramp.py long-record OUT ID     # append records/ID* (long-budget run)
 
 Written down before the run (run.py `SOLVER_VARIANTS`, `SLOW_RAMP_UNITS`):
 
@@ -27,10 +29,14 @@ import gzip
 import hashlib
 import importlib.util
 import json
+import os
 import re
 import struct
 import sys
 import tarfile
+import tempfile
+import threading
+import time
 from bisect import bisect_left
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -199,8 +205,8 @@ def progress_s(out: Path, uid: str) -> float | None:
     transcript = directory / "stdout.txt" if directory else None
     if transcript is None or not transcript.is_file():
         return None
-    found = re.findall(r"Reference value :\s*(-?[0-9.e+-]+)", transcript.read_text(errors="replace"))
-    return float(found[-1]) if found else None
+    found = progress_values(transcript.read_bytes())
+    return found[-1] if found else None
 
 
 def slow_outcome(r: dict | None, progress: float | None = None) -> dict:
@@ -208,8 +214,10 @@ def slow_outcome(r: dict | None, progress: float | None = None) -> dict:
     if r is None:
         return {"state": "not returned", "text": "not returned"}
     t = r.get("tlast")
-    vdd = None if t is None else run.supply_at(Unit_supply(r), t)
-    reached = None if progress is None else run.supply_at(Unit_supply(r), progress)
+    # Older solver-variant results may lack the saved supply points.
+    supply = r.get("supply") or run.unit_of(r).supply
+    vdd = None if t is None else run.supply_at(supply, t)
+    reached = None if progress is None else run.supply_at(supply, progress)
     if r.get("completed") and r.get("exit", 0) == 0:
         state = "completed" if r.get("pass") else "completed, not passing"
     elif "killed at the" in (r.get("solver_message") or ""):
@@ -225,11 +233,6 @@ def slow_outcome(r: dict | None, progress: float | None = None) -> dict:
             "points": r.get("points"), "pass": r.get("pass"), "n_problems": r.get("n_problems"),
             "f_osc_hz": r.get("f_osc_hz"), "f_chop_hz": r.get("f_chop_hz"), "iclk_a": r.get("iclk_a"),
             "startup_s": (r.get("startup") or {}).get("startup_s"), "text": text}
-
-
-def Unit_supply(r: dict):  # noqa: N802
-    return run.Unit(r["wave"], r["step"], r.get("variant", "full"), r.get("corner") or run.CORNER,
-                    r.get("temperature_c", run.TEMP), r.get("vdd", run.VDD), r.get("hold_s")).supply
 
 
 def variants_of(results: dict) -> list[str]:
@@ -465,6 +468,258 @@ def write_record(out: Path, record_id: str) -> None:
     document.write_text(text)
 
 
+# ---------------------------------------------------------------------------
+# One unit with a longer wall-time budget than a fleet deck gets (issue #84)
+# ---------------------------------------------------------------------------
+
+LONG_SLOW = "tight_slow100ms_max"
+LONG_CONTROLS = ("baseline_fast10us_max_tt_27_120", "tight_fast10us_max_tt_27_120")
+SAMPLE_S = 300.0
+# what the three attempts of one record must share
+LONG_IDENTITY = ("netlist_sha256", "load_sha256", "core_netlist_sha256", "ngspice_version", "pdk_version")
+
+
+def progress_values(transcript: bytes) -> list[float]:
+    """The time points of the complete progress lines. A line is complete when
+    something follows its number; a killed or running process may leave the
+    last one cut off mid-number."""
+    return [float(x) for x in re.findall(rb"Reference value :\s*(-?[0-9]+(?:\.[0-9]+)?(?:e[-+]?[0-9]+)?)(?=\s)",
+                                         transcript)]
+
+
+def sample_progress(directory: Path, start: float, stop: threading.Event) -> None:
+    """Append (elapsed wall time, last reported transient time) to
+    progress.jsonl while the run goes on: a killed run leaves no waveform."""
+    while not stop.wait(SAMPLE_S):
+        transcript = directory / "stdout.txt"
+        if not transcript.is_file():
+            continue
+        with transcript.open("rb") as fh:
+            fh.seek(max(0, transcript.stat().st_size - 2000))
+            found = progress_values(fh.read())
+        if found:
+            with (directory / "progress.jsonl").open("a") as fh:
+                fh.write(json.dumps({"elapsed_s": round(time.monotonic() - start),
+                                     "time_s": found[-1]}) + "\n")
+
+
+def run_long(out: Path, uid: str, budget_s: float) -> int:
+    u = next((x for x in run.SLOW_RAMP_UNITS if x.uid == uid), None)
+    if u is None or "PDK_ROOT" not in os.environ:
+        print(f"unknown unit {uid!r}, or PDK_ROOT is not set", file=sys.stderr)
+        return 2
+    stop = threading.Event()
+    start = time.monotonic()
+    samplers = []
+
+    def watch(directory: Path) -> None:
+        samplers.append(threading.Thread(target=sample_progress, args=(directory, start, stop), daemon=True))
+        samplers[-1].start()
+
+    try:
+        r = run.run_local(out, u, budget_s, watch)
+    finally:
+        stop.set()
+        for thread in samplers:
+            thread.join()
+    print(run.summary(r))
+    return 0 if r["pass"] else 1
+
+
+def long_outcome(r: dict, progress: float | None, budget_s: float) -> str:
+    if r.get("exit") == 124:
+        if progress is None:
+            return f"killed at the {budget_s:g} s budget; the transcript reports no time point"
+        vdd = run.supply_at(r["supply"], progress)
+        return (f"killed at the {budget_s:g} s budget: the transcript's last progress line is at "
+                f"{progress * 1e3:.3f} ms of {r['stop_s'] * 1e3:.1f} ms (VDD {vdd:.3f} V); "
+                "no waveform was written")
+    return slow_outcome(r, progress)["text"]
+
+
+def long_markdown(results: dict, samples: list[dict], progress: float | None, budget_s: float,
+                  record_id: str, note: str = "") -> str:
+    r = results[LONG_SLOW]
+    if not r.get("stop_s") or not r.get("supply"):
+        raise SystemExit(f"{LONG_SLOW} lacks the saved stop_s or supply points")
+    done = bool(r.get("completed") and r.get("exit", 0) == 0)
+    outcome = long_outcome(r, progress, budget_s)
+    if not done:
+        headline = f"NOT COMPLETED at tt: {outcome}. All 99 `slow100ms` grid points stay not run."
+    else:
+        headline = (f"{'COMPLETED' if r.get('pass') else 'REACHED THE STOP TIME, NOT PASSING'} at tt. "
+                    "The 99 `slow100ms` grid points are not run by this record.")
+    lines = [f"# The 100 ms ramp at tt with a longer run budget, {record_id}", "",
+             f"> **{headline}**", "",
+             *([note.rstrip(), ""] if note else []),
+             "Schematic level, from a discharged rail (`uic`; no external clock, reset, `.ic`, `.nodeset` or forced "
+             "bias), with the core's switch-gate load, `tt`, 27 C, 1.20 V. **Mismatch was not sampled**; no layout "
+             "parasitics. No spec row or bound is graded. The circuit is unchanged.", "",
+             "## What is new in this attempt", "",
+             f"The deck is `{LONG_SLOW}`: the `tight` solver setting of "
+             "`2026-12-29-tt-slow-ramp-solver-variants`, which was still integrating when the fleet's "
+             f"{run.UNIT_TIMEOUT_S:g} s per-deck timeout killed it at 53.29 ms. This attempt has a budget of "
+             f"{budget_s:g} s of wall time, one ngspice process with one thread, run as a single corner on a "
+             "shared worker (`slowramp.py long`), not on the fleet.", "",
+             f"As saved with the attempt: `.options {r.get('solver')}`, maximum step {num(r.get('tmax_s'), 1e9)} ns, "
+             f"stop {r['stop_s'] * 1e3:.1f} ms.", "",
+             "## Inputs", "",
+             f"- Generator `design/clock_gen.spice` SHA-256 `{r.get('netlist_sha256')}`.",
+             f"- Core netlist `design/ptat_ctat_core.spice` SHA-256 (load sizes) `{r.get('core_netlist_sha256')}`.",
+             f"- Switch-gate load SHA-256 `{r.get('load_sha256')}`.",
+             f"- ngspice `{r.get('ngspice_version')}`, IHP-Open-PDK `{r.get('pdk_version')}`.", "",
+             "## Outcome", "", f"`{LONG_SLOW}`: {outcome}.", ""]
+    if done:
+        lines += [f"Counting {'pass' if r.get('pass') else 'FAIL'}; f_osc {num(r.get('f_osc_hz'), 1e-3)} kHz, "
+                  f"f_chop {num(r.get('f_chop_hz'), 1e-3)} kHz, I_gen {num(r.get('iclk_a'), 1e6, 3)} uA, overlap "
+                  f"{num(worst(r, 'overlap'), 1e9)} ns, dead time {num(worst(r, 'dead'), 1e9)} ns.",
+                  *[f"- {p}" for p in (r.get("problems") or [])[:12]], ""]
+    if samples:
+        lines += ["## Progress against wall time", "",
+                  "Sampled from the transcript's progress lines during the run.", "",
+                  "| wall (s) | transient time (ms) | VDD (V) | ms per 1000 s since the previous row |",
+                  "|---|---|---|---|"]
+        previous = None
+        for p in samples:
+            rate = ("-" if previous is None or p["elapsed_s"] - previous["elapsed_s"] < 60 else
+                    f"{(p['time_s'] - previous['time_s']) * 1e6 / (p['elapsed_s'] - previous['elapsed_s']):.1f}")
+            lines.append(f"| {p['elapsed_s']} | {p['time_s'] * 1e3:.2f} | "
+                         f"{run.supply_at(r['supply'], p['time_s']):.3f} | {rate} |")
+            previous = p
+        lines.append("")
+    if not done and len(samples) > 1:
+        a, b = samples[-2], samples[-1]
+        rate = (b["time_s"] - a["time_s"]) / max(1, b["elapsed_s"] - a["elapsed_s"])
+        if rate > 0:
+            left = r["stop_s"] - b["time_s"]
+            lines += [f"At the last sampled rate the remaining {left * 1e3:.1f} ms would take another "
+                      f"{left / rate:.0f} s. That is an extrapolation, not a measurement.", ""]
+    if not done and r.get("exit") == 124:
+        lines += ["Why it stopped: the run budget, not the solver; no `Timestep too small` had been reported. "
+                  "The ramp is slow to simulate because the clocks run for most of it, at a rising frequency, "
+                  "and every cycle's edges are resolved.", ""]
+    baseline = results.get(LONG_CONTROLS[0])
+    controls = [results.get(uid) for uid in LONG_CONTROLS]
+    graded = all(c is not None and c.get("pass") for c in controls)
+    within = moves(controls[1], baseline)["within"] if graded else None
+    if within:
+        verdict = "Both controls pass, and `tight` stays within the tolerances."
+    elif within is None:
+        verdict = "**The controls do not show whether `tight` stays within the tolerances**: see the table."
+    else:
+        verdict = "**`tight` moves the control outside the tolerances.**"
+    over = [uid for uid, c in zip(LONG_CONTROLS, controls)
+            if c is not None and c.get("iclk_a") is not None and c["iclk_a"] > run.CURRENT_BUDGET_A]
+    measured = sum(c is not None and c.get("iclk_a") is not None for c in controls)
+    budget = f"{run.CURRENT_BUDGET_A * 1e6:.1f} uA budget"
+    if len(over) == len(LONG_CONTROLS):
+        current = f"The current in both is over the {budget}: the recorded miss stands."
+    else:
+        current = (f"The current is over the {budget} in {len(over)} of the {measured} controls that report it "
+                   f"({len(LONG_CONTROLS)} are expected).")
+    saved = "; ".join(
+        f"`{uid}`: `.options {c.get('solver')}`, maximum step {num(c.get('tmax_s'), 1e9)} ns"
+        for uid, c in zip(LONG_CONTROLS, controls) if c is not None)
+    lines += ["## `fast10us` control on the same inputs", "",
+              f"A changed setting counts only if f_osc stays within {run.FREQ_TOL:.0%}, I_gen within "
+              f"{run.CURRENT_TOL:.0%}, and overlap and dead time within {run.TIMING_TOL_S * 1e9:g} ns of the "
+              "baseline (`run.py`, `slowramp.moves()`). Both decks were rerun here on the netlists above.", "",
+              f"As saved with each control: {saved}.", "",
+              "| deck | counting | f_osc (kHz) | I_gen (uA) | overlap (ns) | dead (ns) | df/f | dI/I | d overlap (ns) "
+              "| d dead (ns) | within the tolerances |", "|---|---|---|---|---|---|---|---|---|---|---|"]
+    for uid in LONG_CONTROLS:
+        c = results.get(uid)
+        if c is None:
+            lines.append(f"| `{uid}` | not run | - | - | - | - | - | - | - | - | - |")
+            continue
+        m = moves(c, baseline)
+        lines.append(f"| `{uid}` | {'pass' if c.get('pass') else 'FAIL'} | {num(c.get('f_osc_hz'), 1e-3)} | "
+                     f"{num(c.get('iclk_a'), 1e6, 3)} | {num(worst(c, 'overlap'), 1e9)} | "
+                     f"{num(worst(c, 'dead'), 1e9)} | {num(m['f_rel'], 100, 2)}% | {num(m['i_rel'], 100, 2)}% | "
+                     f"{num(m['overlap_delta_s'], 1e9)} | {num(m['dead_delta_s'], 1e9)} | "
+                     f"{'-' if m['within'] is None else 'yes' if m['within'] else '**no**'} |")
+    lines += ["", f"{verdict} {current}", "", "## The 99 `slow100ms` grid points", "",
+              "All 99 are **not run**. "
+              + ("The `tt` attempt did not complete within " + f"{budget_s:g} s, " if not done else
+                 f"The `tt` unit took {num(r.get('wall_s'), 1, 0)} s, ")
+              + f"and a fleet deck is killed at {run.UNIT_TIMEOUT_S:g} s (job ceiling 3600 s), so the grid is "
+              "deferred on the strength of this one `tt`, 27 C, 1.20 V unit. The run time at the other grid points "
+              "is unmeasured. An unsubmitted unit is not a pass.", "", "## Reproducing", "", "```sh",
+              "export PDK_ROOT=...   # an IHP-Open-PDK install",
+              *[f"python3 sim/clock-gen/slowramp.py long sim/clock-gen/_build/long {uid} 1800"
+                for uid in LONG_CONTROLS],
+              f"python3 sim/clock-gen/slowramp.py long sim/clock-gen/_build/long {LONG_SLOW} {budget_s:g}",
+              f"python3 sim/clock-gen/slowramp.py long-record sim/clock-gen/_build/long {record_id}", "```", "",
+              f"Decks, logs, graded results and progress samples are in [`{record_id}/`]({record_id}/).", ""]
+    return "\n".join(lines)
+
+
+def write_long_record(out: Path, record_id: str) -> None:
+    if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]*", record_id):
+        raise SystemExit(f"invalid record ID: {record_id}")
+    target = HERE / "records" / record_id
+    document = HERE / "records" / f"{record_id}.md"
+    if target.exists() or document.exists():
+        raise SystemExit(f"record {record_id} already exists; records are append-only")
+    found = run.completed_attempts(out)
+    missing = [uid for uid in (LONG_SLOW, *LONG_CONTROLS) if uid not in found]
+    if missing:
+        raise SystemExit(f"no finished attempt of {missing} under {out}")
+    results = {uid: r for uid, (_, r) in found.items()}
+    directory = found[LONG_SLOW][0]
+    budget_s = json.loads((directory / "budget.json").read_text())["budget_s"]
+    differing = [key for key in LONG_IDENTITY
+                 if len({r.get(key) for r in results.values()}) != 1
+                 or results[LONG_SLOW].get(key) in (None, "", "unknown")]
+    if differing:
+        raise SystemExit(f"the selected attempts under {out} differ in, or lack, {differing}; "
+                         "rerun the controls on the slow unit's inputs")
+    # the `tight` control only speaks for the slow unit if both ran on one setting
+    solvers = {results[uid].get("solver") for uid in (LONG_SLOW, LONG_CONTROLS[1])}
+    if len(solvers) != 1 or not all(solvers):
+        raise SystemExit(f"{LONG_SLOW} and {LONG_CONTROLS[1]} under {out} differ in, or lack, their "
+                         "saved solver options; rerun the control on the slow unit's setting")
+    # Archive the same bytes we check and use to render the report.
+    decks, logs = {}, {}
+    for uid, (d, result) in found.items():
+        name = f"{uid}.spice"
+        data = (d / name).read_bytes()
+        if hashlib.sha256(data).hexdigest() != result.get("deck_sha256"):
+            raise SystemExit(f"{uid}: deck_sha256 missing or different from the saved result")
+        decks[name] = data
+        for name in ("stdout.txt", "stderr.txt"):
+            logs[f"{uid}.{name}"] = (d / name).read_bytes()
+    progress_file = directory / "progress.jsonl"
+    samples = []
+    if progress_file.is_file():
+        data = progress_file.read_bytes()
+        samples = [json.loads(line) for line in data.splitlines()]
+        logs[f"{LONG_SLOW}.progress.jsonl"] = data
+    reached = progress_values(logs[f"{LONG_SLOW}.stdout.txt"])
+    progress = reached[-1] if reached else None
+    note = out / "NOTE.md"
+    text = long_markdown(results, samples, progress, budget_s, record_id,
+                         note.read_text() if note.is_file() else "")
+
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=target.parent) as tmp:
+        bundle = Path(tmp) / "bundle"
+        bundle.mkdir()
+        (bundle / "units.json.gz").write_bytes(gzip.compress(json.dumps(results).encode(), mtime=0))
+        grid_record.tar_gz(bundle / "decks.tar.gz", decks)
+        grid_record.tar_gz(bundle / "logs.tar.gz", logs)
+        report = Path(tmp) / "report.md"
+        report.write_text(text)
+
+        # Publish the document last without replacing a concurrent writer's file.
+        bundle.rename(target)
+        try:
+            os.link(report, document)
+        except OSError:
+            target.rename(bundle)
+            raise
+
+
 def main(argv: list[str]) -> int:
     if argv[:1] == ["submit"] and len(argv) == 2:
         return submit(Path(argv[1]).resolve())
@@ -486,6 +741,11 @@ def main(argv: list[str]) -> int:
         return 0
     if argv[:1] == ["record"] and len(argv) == 3:
         write_record(Path(argv[1]).resolve(), argv[2])
+        return 0
+    if argv[:1] == ["long"] and len(argv) == 4:
+        return run_long(Path(argv[1]).resolve(), argv[2], float(argv[3]))
+    if argv[:1] == ["long-record"] and len(argv) == 3:
+        write_long_record(Path(argv[1]).resolve(), argv[2])
         return 0
     print(__doc__, file=sys.stderr)
     return 2
