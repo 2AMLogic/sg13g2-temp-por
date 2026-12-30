@@ -439,34 +439,6 @@ def _fmt_tuple(sample: dict) -> str:
     return f"{sample['corner']}/{sample['temp_c']:g} C/{sample['vdd']:.2f} V"
 
 
-def _coverage_from_record(record: dict) -> dict | None:
-    """Coverage for a record: stored metadata, else derived from retained
-    point coordinates (observed-axis product only), else None (unknown).
-    ``matrix.full`` and raw counts are never used to infer completeness."""
-    stored = (record.get("matrix") or {}).get("coverage")
-    if stored is not None:
-        return stored
-    pts = record.get("points") or []
-    try:
-        tuples = {
-            (p["corner"], round(float(p["temp_c"]), 6), round(float(p["vdd"]), 6))
-            for p in pts
-        }
-    except (KeyError, TypeError, ValueError):
-        return None
-    if not tuples:
-        return None
-    expected = {
-        (c, t, v)
-        for c in {x[0] for x in tuples}
-        for t in {x[1] for x in tuples}
-        for v in {x[2] for x in tuples}
-    }
-    cov = _tuple_coverage(tuples, expected)
-    cov["basis"] = "observed-axes"
-    return cov
-
-
 def _point_key(point) -> tuple:
     """Actual PVT identity (process, temperature, supply), never the
     rounded ``corner_id`` artifact name."""
@@ -749,17 +721,13 @@ def write_netlist_snapshot(tb: Testbench, experiment_dir: Path, record_id: str) 
 
 
 def _coverage_line(record: dict) -> str:
-    cov = _coverage_from_record(record)
-    if cov is None:
-        return "Tuple coverage unknown (record predates coverage metadata)."
-    basis = (" over the recorded axes"
-             if cov.get("basis") == "observed-axes" else "")
+    cov = record["matrix"]["coverage"]
     if cov["complete"]:
-        return (f"Full-factorial tuple coverage{basis} "
+        return (f"Full-factorial tuple coverage "
                 f"(process x temperature x supply): all {cov['expected']} "
                 "combinations present.")
     shown = ", ".join(_fmt_tuple(x) for x in cov["absent_samples"])
-    return (f"**Sparse tuple coverage{basis}**: {cov['absent']} of "
+    return (f"**Sparse tuple coverage**: {cov['absent']} of "
             f"{cov['expected']} combinations absent (e.g. {shown}).")
 
 
@@ -822,7 +790,7 @@ def render_markdown(record: dict) -> str:
     # The overall verdict follows the record's own status (build_record), never
     # checks.passed alone: limit checks skip unsuccessful points, so an error
     # record can have an empty failure list.
-    status = record.get("status") or ("pass" if record["checks"]["passed"] else "fail")
+    status = record["status"]
     failures = record["checks"]["failures"]
     if status == "error":
         bad = [p for p in record.get("points", []) if p.get("status") != "ok"]
