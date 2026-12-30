@@ -283,12 +283,15 @@ class BenchTests(unittest.TestCase):
     def test_inverters_and_switch_follow_sg13g2_pin_order(self):
         parts = {f[0]: f[1:5] for ln in run.NETLIST.read_text().splitlines()
                  if (f := ln.split()) and f[0].startswith("X")}
-        for nmos, pmos, drain, gate in (
-            ("XIANB", "XIAPB", "cmp", "cmp_b"),
-            ("XIBN", "XIBP", "rst_i", "flt"), ("XON", "XOP", "rst_n", "rst_i")
+        for nmos, pmos, drain, gate, supply in (
+            ("XIANB", "XIAPB", "cmp", "cmp_b", "pu"),
+            ("XIBN", "XIBP", "rst_i", "flt", "vdd"),
+            ("XON", "XOP", "rst_n", "rst_i", "vdd")
         ):
             self.assertEqual(parts[nmos], [drain, gate, "vss", "vss"])
-            self.assertEqual(parts[pmos], [drain, gate, "vdd", "vdd"])
+            self.assertEqual(parts[pmos], [drain, gate, supply, "vdd"])
+        self.assertEqual(parts["XRCHG"][:3], ["vdd", "pu", "vss"])
+        self.assertEqual(parts["XPBYP"], ["pu", "rst_i", "vdd", "vdd"])
         self.assertEqual(parts["XRB2"][:2], ["rb2", "vss"])
         self.assertEqual(parts["XNSW"], ["rb2", "cmp_b", "vss", "vss"])
 

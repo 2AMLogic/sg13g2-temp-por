@@ -8,7 +8,7 @@ C {devices/iopin.sym} -300 -400 0 0 {name=pin0 lab=vdd}
 C {devices/iopin.sym} -300 -360 0 0 {name=pin1 lab=vss}
 C {devices/ipin.sym} -300 -320 0 0 {name=pin2 lab=vref}
 C {devices/opin.sym} -300 -280 0 0 {name=pin3 lab=rst_n}
-T {Reset path: divider RTP/RB with switched RB2 (hysteresis), NMOS-pair comparator NL/NR with PMOS mirror P1/P2, bias NB/NT/RBIAS, second stage CSP/CSN (PMOS copy of P1 on oa over a narrow NMOS also gated by oa), buffer IANB/IAPB, deglitch RF and CF to VSS with pull-down RPD, coupling capacitor C2 from vdd through switch PS (on when released: gate on rst_i) so a recovering edge lifts the filter node and a falling edge starts its discharge, output IBN/IBP and ON/OP, rail-referenced clamp PK/NK/NKV that discharges flt when vdd falls below it} 0 -480 0 0 0.4 0.4 {}
+T {Reset path: divider RTP/RB with switched RB2 (hysteresis), NMOS-pair comparator NL/NR with PMOS mirror P1/P2, bias NB/NT/RBIAS, second stage CSP/CSN (PMOS copy of P1 on oa over a narrow NMOS also gated by oa), buffer IANB/IAPB with RCHG in the pull-up supply and PBYP across RCHG (on when released), deglitch RF and CF to VSS with pull-down RPD, coupling capacitor C2 from vdd through switch PS (on when released: gate on rst_i) so a recovering edge lifts the filter node and a falling edge starts its discharge, output IBN/IBP and ON/OP, rail-referenced clamp PK/NK/NKV that discharges flt when vdd falls below it} 0 -480 0 0 0.4 0.4 {}
 C {sg13g2_pr/rppd.sym} 0 0 0 0 {name=RTP
 model=rppd
 w=1u
@@ -119,7 +119,7 @@ C {devices/lab_pin.sym} 320 400 0 0 {name=l34 lab=vss}
 C {sg13g2_pr/rppd.sym} 600 400 0 0 {name=RBIAS
 model=rppd
 w=0.5u
-l=1303.2u
+l=2050u
 body=vss
 b=0
 m=1
@@ -150,7 +150,7 @@ C {devices/lab_pin.sym} 1220 370 0 0 {name=l43 lab=vdd}
 C {devices/lab_pin.sym} 1220 400 0 0 {name=l44 lab=vdd}
 C {sg13g2_pr/sg13_lv_nmos.sym} 1500 400 0 0 {name=IANB
 model=sg13_lv_nmos
-w=20u
+w=7u
 l=0.5u
 ng=1
 m=1
@@ -168,7 +168,7 @@ m=1
 spiceprefix=X}
 C {devices/lab_pin.sym} 1820 430 0 0 {name=l49 lab=cmp}
 C {devices/lab_pin.sym} 1780 400 0 0 {name=l50 lab=cmp_b}
-C {devices/lab_pin.sym} 1820 370 0 0 {name=l51 lab=vdd}
+C {devices/lab_pin.sym} 1820 370 0 0 {name=l51 lab=pu}
 C {devices/lab_pin.sym} 1820 400 0 0 {name=l52 lab=vdd}
 C {sg13g2_pr/rppd.sym} 2100 400 0 0 {name=RF
 model=rppd
@@ -241,10 +241,10 @@ C {devices/lab_pin.sym} 920 770 0 0 {name=l65 lab=vdd}
 C {devices/lab_pin.sym} 920 800 0 0 {name=l66 lab=vdd}
 C {sg13g2_pr/sg13_lv_nmos.sym} 1200 800 0 0 {name=ON
 model=sg13_lv_nmos
-w=100u
-l=0.15u
+w=12u
+l=2u
 ng=1
-m=2
+m=1
 spiceprefix=X}
 C {devices/lab_pin.sym} 1220 770 0 0 {name=l67 lab=rst_n}
 C {devices/lab_pin.sym} 1180 800 0 0 {name=l68 lab=rst_i}
@@ -294,3 +294,24 @@ C {devices/lab_pin.sym} 1520 970 0 0 {name=l89 lab=kx}
 C {devices/lab_pin.sym} 1480 1000 0 0 {name=l90 lab=vdd}
 C {devices/lab_pin.sym} 1520 1030 0 0 {name=l91 lab=vss}
 C {devices/lab_pin.sym} 1520 1000 0 0 {name=l92 lab=vss}
+C {sg13g2_pr/rppd.sym} 1800 1000 0 0 {name=RCHG
+model=rppd
+w=0.5u
+l=3800u
+body=vss
+b=0
+m=1
+spiceprefix=X}
+C {devices/lab_pin.sym} 1800 970 0 0 {name=l93 lab=vdd}
+C {devices/lab_pin.sym} 1800 1030 0 0 {name=l94 lab=pu}
+C {sg13g2_pr/sg13_lv_pmos.sym} 2100 1000 0 0 {name=PBYP
+model=sg13_lv_pmos
+w=6u
+l=0.5u
+ng=1
+m=1
+spiceprefix=X}
+C {devices/lab_pin.sym} 2120 1030 0 0 {name=l95 lab=pu}
+C {devices/lab_pin.sym} 2080 1000 0 0 {name=l96 lab=rst_i}
+C {devices/lab_pin.sym} 2120 970 0 0 {name=l97 lab=vdd}
+C {devices/lab_pin.sym} 2120 1000 0 0 {name=l98 lab=vdd}
