@@ -274,6 +274,19 @@ def _load_config(sim_dir: Path) -> dict:
     return _validate_config(config, sim_dir / CONFIG_FILENAME)
 
 
+def committed_family_libs(families: tuple[str, ...], sim_dir: Path | None = None) -> dict[str, str]:
+    """``families``' corner libraries from the checked-in ``sim/pdk.json`` alone,
+    in the order given, as paths relative to the variant directory.
+
+    For decks whose paths resolve on another host: ``sim/pdk.local.json`` and
+    the environment are not read, so the caller's machine does not change the
+    deck. A family with no ``family_libs`` entry is a ``KeyError``.
+    """
+    config_path = (sim_dir or SIM_DIR) / CONFIG_FILENAME
+    libs = _validate_config(json.loads(config_path.read_text()), config_path)["family_libs"]
+    return {family: libs[family] for family in families}
+
+
 def _require_config(config: dict, key: str, path_hint: Path) -> str:
     value = config.get(key)
     if not value:
