@@ -514,6 +514,161 @@ class SlowRampTests(unittest.TestCase):
         self.assertEqual(slowramp.slow_outcome({**done, "pass": False})["state"], "completed, not passing")
         self.assertEqual(slowramp.slow_outcome(None)["state"], "not returned")
 
+    def test_a_unit_killed_at_its_run_budget_is_not_a_completion(self):
+        u = next(x for x in slowramp.run.SLOW_RAMP_UNITS if x.uid == slowramp.LONG_SLOW)
+
+        def killed(cmd, **kwargs):
+            self.assertEqual(kwargs["timeout"], 12)
+            kwargs["stdout"].write("Reference value :  4.0e-02 Reference value :  5.0e-02 Reference value :  5.1")
+            raise slowramp.run.subprocess.TimeoutExpired(cmd, kwargs["timeout"])
+
+        with tempfile.TemporaryDirectory() as tmp, \
+                patch.object(slowramp.run.subprocess, "call", killed), \
+                patch.object(slowramp.run, "ngspice_version", return_value="47"):
+            r = slowramp.run.run_local(Path(tmp), u, 12)
+        self.assertEqual(r["exit"], 124)
+        self.assertFalse(r["completed"])
+        self.assertFalse(r["pass"])
+        self.assertIn("killed at the 12 s timeout", r["solver_message"])
+        text = slowramp.long_outcome(r, 0.05, 12)
+        self.assertIn("killed at the 12 s budget", text)
+        self.assertIn("50.000 ms of 101.1 ms (VDD 0.600 V)", text)
+        md = slowramp.long_markdown({slowramp.LONG_SLOW: r}, [], 0.05, 12, "t")
+        self.assertIn("NOT COMPLETED at tt", md)
+        self.assertIn("All 99 are **not run**", md)
+
+    def test_each_overlapping_attempt_keeps_its_own_budget(self):
+        u = next(x for x in slowramp.run.SLOW_RAMP_UNITS if x.uid == slowramp.LONG_SLOW)
+        directories = []
+
+        def call(cmd, **kwargs):
+            # a second attempt starts and ends while the first is still running
+            if kwargs["timeout"] == 200:
+                slowramp.run.run_local(Path(tmp), u, 10, directories.append)
+            return 1
+
+        with tempfile.TemporaryDirectory() as tmp, \
+                patch.object(slowramp.run.subprocess, "call", call), \
+                patch.object(slowramp.run, "ngspice_version", return_value="47"):
+            slowramp.run.run_local(Path(tmp), u, 200, directories.append)
+            budgets = [json.loads((d / "budget.json").read_text())["budget_s"] for d in directories]
+        self.assertEqual(budgets, [200, 10])
+
+    def test_progress_is_the_last_complete_line(self):
+        self.assertEqual(slowramp.progress_values(b"Reference value :  6.87785e-02\r"), [6.87785e-02])
+        self.assertEqual(slowramp.progress_values(b"Reference value :  4.0e-02\rReference value :  5.1e-0"),
+                         [4.0e-02])
+
+    def test_long_record_conclusions_follow_the_control_grades(self):
+        good = {"wave": "slow100ms", "step": "max", "exit": 124, "pass": True, "f_osc_hz": 380e3,
+                "iclk_a": 1.1e-6, "stop_s": 0.1011, "supply": [[0, 0], [0.1, 1.2]]}
+        def text(**changed):
+            results = {slowramp.LONG_SLOW: good, slowramp.LONG_CONTROLS[0]: good,
+                       slowramp.LONG_CONTROLS[1]: {**good, **changed}}
+            with patch.object(slowramp, "moves", lambda c, b: {
+                    "within": c["f_osc_hz"] == b["f_osc_hz"], "f_rel": 0, "i_rel": 0,
+                    "overlap_delta_s": 0, "dead_delta_s": 0}), patch.object(slowramp, "worst", return_value=0):
+                return slowramp.long_markdown(results, [], 0.05, 12, "t")
+
+        self.assertIn("stays within the tolerances", text())
+        self.assertIn("The current in both is over", text())
+        moved = text(f_osc_hz=300e3, iclk_a=0.9e-6)
+        self.assertIn("moves the control outside the tolerances", moved)
+        self.assertNotIn("stays within the tolerances", moved)
+        self.assertIn("in 1 of the 2 controls", moved)
+        self.assertIn("do not show", text(**{"pass": False}))
+
+    def test_long_record_refuses_controls_of_other_inputs(self):
+        same = dict.fromkeys(slowramp.LONG_IDENTITY, "a")
+        found = {uid: (Path("."), dict(same)) for uid in (slowramp.LONG_SLOW, *slowramp.LONG_CONTROLS)}
+        found[slowramp.LONG_CONTROLS[1]][1]["core_netlist_sha256"] = "b"
+        with tempfile.TemporaryDirectory() as tmp, \
+                patch.object(slowramp.run, "completed_attempts", return_value=found), \
+                patch.object(slowramp.Path, "read_text", return_value='{"budget_s": 1}'), \
+                patch.object(slowramp.Path, "is_file", return_value=False):
+            with self.assertRaisesRegex(SystemExit, "core_netlist_sha256"):
+                slowramp.write_long_record(Path(tmp), "not-a-committed-record")
+
+    def test_long_record_prints_the_saved_settings_not_the_checkouts(self):
+        r = {"wave": "slow100ms", "step": "max", "exit": 124, "solver": "reltol=1e-4", "tmax_s": 1e-7,
+             "stop_s": 0.1011, "supply": [[0, 0], [0.08, 1.2]]}
+        samples = [{"elapsed_s": 100, "time_s": 0.04}, {"elapsed_s": 200, "time_s": 0.05}]
+        with patch.dict(slowramp.run.SOLVER_VARIANTS, {"tight": "reltol=5e-5"}), \
+                patch.object(slowramp.run, "HOLD_S", 200e-6):
+            md = slowramp.long_markdown({slowramp.LONG_SLOW: r}, samples, 0.05, 12, "t")
+        self.assertIn("`.options reltol=1e-4`, maximum step 100", md)
+        self.assertNotIn("reltol=5e-5", md)
+        self.assertIn("stop 101.1 ms", md)
+        self.assertIn("50.000 ms of 101.1 ms (VDD 0.750 V)", md)
+        self.assertIn("| 100 | 40.00 | 0.600 |", md)
+        self.assertIn("remaining 51.1 ms would take another 511 s", md)
+
+    def test_long_record_checks_decks_and_can_retry_an_incomplete_bundle(self):
+        archive = SIM / "clock-gen" / "records" / "2026-12-29-tt-slow-ramp-long-budget"
+        results = json.loads(gzip.decompress((archive / "units.json.gz").read_bytes()))
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch.object(slowramp, "HERE", root))
+        out = root / "out"
+        with tarfile.open(archive / "decks.tar.gz") as decks, tarfile.open(archive / "logs.tar.gz") as logs:
+            for uid, result in results.items():
+                directory = out / uid
+                directory.mkdir(parents=True)
+                run.write_json(directory / "verdict.json", {"pass": result.pop("pass")})
+                run.write_json(directory / "result.json", result)
+                (directory / f"{uid}.spice").write_bytes(decks.extractfile(f"{uid}.spice").read())
+                for name in ("stdout.txt", "stderr.txt"):
+                    (directory / name).write_bytes(logs.extractfile(f"{uid}.{name}").read())
+        run.write_json(out / slowramp.LONG_SLOW / "budget.json", {"budget_s": 9000})
+        baseline, tight = slowramp.LONG_CONTROLS
+        deck = out / baseline / f"{baseline}.spice"
+        original = deck.read_bytes()
+        deck.write_bytes((out / tight / f"{tight}.spice").read_bytes())
+        with self.assertRaisesRegex(SystemExit, baseline):
+            slowramp.write_long_record(out, "trial")
+        deck.write_bytes(original)
+
+        stderr = out / tight / "stderr.txt"
+        saved = stderr.read_bytes()
+        stderr.unlink()
+        with self.assertRaises(FileNotFoundError):
+            slowramp.write_long_record(out, "trial")
+        stderr.write_bytes(saved)
+        target = root / "records" / "trial"
+        document = target.with_suffix(".md")
+        self.assertFalse(target.exists())
+        self.assertFalse(document.exists())
+        with patch.object(slowramp.os, "link", side_effect=OSError("publication failed")):
+            with self.assertRaisesRegex(OSError, "publication failed"):
+                slowramp.write_long_record(out, "trial")
+        self.assertFalse(target.exists())
+        self.assertFalse(document.exists())
+        slowramp.write_long_record(out, "trial")
+        text = document.read_text()
+        self.assertIn("68.779 ms of 101.1 ms", text)
+        self.assertIn("Both controls pass", text)
+        self.assertEqual((target / "decks.tar.gz").read_bytes(), (archive / "decks.tar.gz").read_bytes())
+        with self.assertRaisesRegex(SystemExit, "append-only"):
+            slowramp.write_long_record(out, "trial")
+
+    def test_long_record_refuses_another_solver_or_unknown_versions(self):
+        same = {**dict.fromkeys(slowramp.LONG_IDENTITY, "a"), "solver": "s"}
+        for key, changed, every, message in (
+                ("solver", "t", False, "solver options"),
+                ("solver", None, True, "solver options"),
+                ("pdk_version", "unknown", True, "pdk_version"),
+                ("ngspice_version", "unknown", True, "ngspice_version")):
+            found = {uid: (Path("."), dict(same))
+                     for uid in (slowramp.LONG_SLOW, *slowramp.LONG_CONTROLS)}
+            for uid, (_, r) in found.items():
+                if every or uid == slowramp.LONG_CONTROLS[1]:
+                    r[key] = changed
+            with self.subTest(key=key, changed=changed), tempfile.TemporaryDirectory() as tmp, \
+                    patch.object(slowramp.run, "completed_attempts", return_value=found), \
+                    patch.object(slowramp.Path, "read_text", return_value='{"budget_s": 1}'), \
+                    patch.object(slowramp.Path, "is_file", return_value=False):
+                with self.assertRaisesRegex(SystemExit, message):
+                    slowramp.write_long_record(Path(tmp), "not-a-committed-record")
+
     def test_trim_raw_keeps_a_valid_file_from_lo_on(self):
         with tempfile.TemporaryDirectory() as tmp:
             raw = Path(tmp) / "x.raw"

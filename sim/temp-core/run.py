@@ -22,6 +22,7 @@ sections come from sim/harness/corners.py.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -345,8 +346,7 @@ def deck(u: Unit, attempt: int = 0) -> str:
     pdk = "$PDK_ROOT/ihp-sg13g2/libs.tech/ngspice"
     corner = resolve_corners([u.corner])[0]
     sections = dict(zip(FAMILIES, corner.sections))
-    lines = [f"* ptat_ctat_core {u.uid}"]
-    lines += [f".lib {pdk}/models/{lib} {sections[fam]}" for fam, lib in FAMILY_LIBS.items()]
+    lines = [f".lib {pdk}/models/{lib} {sections[fam]}" for fam, lib in FAMILY_LIBS.items()]
     lines += [f".temp {u.temp}", f".options {SOLVERS[attempt][0]}",
               body(u.variant, u.wave, u.vdd, attempt, u.chop_s).rstrip("\n")]
     lines += [".control", "set numdgt=10", "set measureprec=10"]
@@ -361,7 +361,15 @@ def deck(u: Unit, attempt: int = 0) -> str:
     tmax = slow if u.wave == "slow100ms" else f"{float(fast[:-1]) * u.chop_s / CHOP_S:.7g}n"
     lines.append(f"tran {tmax} {stop_time(u.wave, u.vdd):.9g} 0 {tmax} uic")
     lines += measurements(u) + [".endc", ".end", ""]
-    return "\n".join(lines)
+    rest = "\n".join(lines)
+    return f"{title(u.uid, rest)}\n{rest}"
+
+
+def title(uid: str, rest: str) -> str:
+    """A deck's first line. ngspice prints it in its transcript, so the digest
+    of the rest of the deck ties a transcript to the netlist and the solver
+    setting that produced it; the unit id alone is reused by every revision."""
+    return f"* ptat_ctat_core {uid} deck {hashlib.sha256(rest.encode()).hexdigest()}"
 
 
 def generated() -> dict[str, str]:
@@ -417,18 +425,24 @@ def submit(out: Path, pattern: str, backend: str = "batch", attempt: int = 0,
     return status
 
 
-def retry(out: Path, campaign: list[Unit] | None = None) -> int:
+def retry(out: Path, campaign: list[Unit] | None = None, verify=None,
+          one_at_a_time: bool = False) -> int:
     """Rerun, here, attempted units of ``campaign`` (the nine-corner grid by
     default) until they finish with the schematic model.
 
     Attempts are counted per unit, from the simulator's own report of a run: a
     unit whose submission failed or was interrupted keeps that solver setting,
     and is resubmitted into a directory of its own. Returns nonzero when a
-    submission leaves a unit without such a report."""
+    submission leaves a unit without such a report.
+
+    ``verify`` decides which outputs count, and must be the recorder's for this
+    campaign (`verify_output` by default). ``one_at_a_time`` submits each
+    pending unit on its own, so that only one simulation runs here at once."""
     from record import (DECK_MISMATCH, NO_DECK_HASH, attempt_dirs, completed, entries,
                         find_stdout, fresh_dir, ran, verify_output)
 
     tried, complete, used = set(), set(), set()
+    verify = verify or verify_output
 
     def inspect(u: Unit, attempt: int, directory: Path) -> None:
         data, rows = find_stdout(directory, u), entries(directory, u)
@@ -443,7 +457,7 @@ def retry(out: Path, campaign: list[Unit] | None = None) -> int:
         if has_deck and saved.read_bytes() != expected.encode():
             raise SystemExit(f"{u.uid} at attempt {attempt}: {saved} differs from the current deck; "
                              "use the matching generator or start a fresh campaign")
-        _, reason = verify_output(expected, data, rows)
+        _, reason = verify(expected, data, rows)
         if reason == DECK_MISMATCH:
             raise SystemExit(f"{u.uid} at attempt {attempt}: {reason}; "
                              "use the matching generator or start a fresh campaign")
@@ -466,18 +480,20 @@ def retry(out: Path, campaign: list[Unit] | None = None) -> int:
         wanted = {uid for uid in pending if (uid, attempt) not in used}
         if not wanted:
             continue
-        directory = fresh_dir(out, attempt)
-        directory.mkdir(parents=True)
-        code = submit(directory, "", "local", attempt, set(wanted), campaign)
-        for uid in [uid for uid in pending if uid in wanted]:
-            inspect(pending[uid], attempt, directory)
-            if uid in complete:
-                del pending[uid]
-        lost = sorted(uid for uid in wanted - complete if (uid, attempt) not in used)
-        if lost:
-            print(f"retry{attempt}: submission left no run evidence (klt exit {code}) "
-                  f"for {lost}; rerun to resume", file=sys.stderr)
-            return code or 1
+        batches = [{uid} for uid in pending if uid in wanted] if one_at_a_time else [wanted]
+        for batch in batches:
+            directory = fresh_dir(out, attempt)
+            directory.mkdir(parents=True)
+            code = submit(directory, "", "local", attempt, set(batch), campaign)
+            for uid in [uid for uid in pending if uid in batch]:
+                inspect(pending[uid], attempt, directory)
+                if uid in complete:
+                    del pending[uid]
+            lost = sorted(uid for uid in batch - complete if (uid, attempt) not in used)
+            if lost:
+                print(f"retry{attempt}: submission left no run evidence (klt exit {code}) "
+                      f"for {lost}; rerun to resume", file=sys.stderr)
+                return code or 1
     print(f"still without a schematic-model result: {sorted(pending) or 'none'}")
     return 0
 
@@ -487,9 +503,10 @@ def sweep_controls(out: Path) -> int:
     on another solver setting (other shunt capacitance, say) is compared with
     the nominal-clock unit of its temperature rerun on that same setting, under
     ``out``/control<attempt>."""
-    from record import collect, collect_controls, needed_controls, unused
+    from record import (collect, collect_controls, needed_controls, unused,
+                        verify_allowing_no_stdout_hash)
 
-    values, _ = collect(out, sweep_units())
+    values, _ = collect(out, sweep_units(), verify_allowing_no_stdout_hash)
     for u, attempt in needed_controls(values):
         if "ptat" not in collect_controls(out, values)[0].get((u.temp, attempt), {}):
             submit(unused(out / f"control{attempt}"), "", "local", attempt, {u.uid}, [u])
@@ -520,8 +537,10 @@ def main(argv: list[str]) -> int:
     if argv[:1] == ["sweep"] and len(argv) == 2:
         return submit(Path(argv[1]).resolve(), "", campaign=sweep_units())
     if argv[:1] == ["sweep-retry"] and len(argv) == 2:
+        from record import verify_allowing_no_stdout_hash
         out = Path(argv[1]).resolve()
-        return retry(out, sweep_units()) or sweep_controls(out)
+        return (retry(out, sweep_units(), verify_allowing_no_stdout_hash, one_at_a_time=True)
+                or sweep_controls(out))
     if argv[:1] == ["sweep-record"] and len(argv) == 3:
         from record import write_sweep_record
         write_sweep_record(Path(argv[1]).resolve(), argv[2])

@@ -61,6 +61,8 @@ def dc_id(net: str, corner: str, temp: int, vdd: float) -> str:
 
 def dc_deck(net: str, corner: str, temp: int, vdd: float) -> str:
     deck = run.deck(run.unit("dc", "full", "fast10us", corner, temp, vdd), DC_SOLVER)
+    # The transient title hashes a different body, even for the fixed netlist.
+    deck = deck.partition("\n")[2]
     if net == "pre":
         new = "\n".join(run.plain(run.NETLIST.read_text()))
         assert new in deck
@@ -71,10 +73,11 @@ def dc_deck(net: str, corner: str, temp: int, vdd: float) -> str:
     head = head.replace("XM1 md1 vg", "Vforce vg 0 0\nXM1 md1 vg")
     setup = "".join(ln + "\n" for ln in control.splitlines()
                     if ln.startswith(("set ", "pre_osdi")))
-    return (head + ".control\n" + setup + "set width=200\nset height=100000\n"
+    body = (head + ".control\n" + setup + "set width=200\nset height=100000\n"
             f"dc v.xdut.vforce 0 {vdd:g} {STEP_V:g}\n"
             "print i(v.xdut.vforce) v(xdut.a) v(xdut.b) v(xdut.alg) v(xdut.atail)\n"
             ".endc\n.end\n")
+    return f"{run.title(dc_id(net, corner, temp, vdd), body)}\n{body}"
 
 
 def parse_dc(text: str) -> list[list[float]]:
@@ -139,7 +142,7 @@ def state_row(out: Path, u, v: dict, streams: dict, refused: str) -> str:
     if "ab" not in v:
         return head + f"did not finish | n/a | n/a | n/a | n/a | {why(out, u, v, streams, refused)} |"
     word = "active" if active(v) else "**inactive**"
-    note = "" if v["evidence"].get("stdout_hash_reported", True) else "accepted on deck hash"
+    note = "" if v["evidence"].get("stdout_hash_reported", True) else "deck hash and circuit title, no stdout hash"
     return (head + f"{word} | {record.model(v)} | {abs(v['iq1']) * 1e6:.3f} | "
             f"{v['ab'] * 1e3:+.2f} | {v['pt']:.3f} | {note} |")
 
