@@ -151,7 +151,14 @@ observed at any of them. All 25 missed the 5 ns dead-time limit (5.41 to
 The three counting non-passes (`sf`/125 °C/1.20 V, `fs`/125 °C/1.08 and 1.20 V)
 did not resolve the `p3` to `p1` handover in the fine-sampled window. They were
 not passes on the 4.5 µm counter either. The other 74 brown-out points, including
-`ff`/125 °C/1.08 V in this campaign, have no grade from it.
+`ff`/125 °C/1.08 V, were not in that job.
+
+A second job ran the three [`bcs`/125 °C brown-out points](../sim/clock-gen/records/2026-12-30-9um-brownout-bcs125.md).
+At 1.08 and 1.20 V they counted, with no observed overlap and 11.76 and 9.34 ns
+dead time. At 1.32 V the run aborted at 17.52 µs (`Timestep too small`,
+`xdut.ro2`, the solver-dependent stop described above), so brown-out at that
+point is still unverified. Across the two jobs, 28 of 99 brown-out points were
+run; the other 71 have no grade from these jobs.
 
 ## Start-up of the original generator
 
