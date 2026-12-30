@@ -290,8 +290,8 @@ exit nonzero. It writes no record (scratch under `sim/<slug>/_build/`).
 
 ## Why extend in place rather than fork this package per block
 
-The five/eight-corner sweep, the deck-composition mechanics, the
-and the toolchain-drift guard are identical work
+The five/eight-corner sweep, the deck-composition mechanics and the
+toolchain-drift guard are identical work
 across every open-PDK analog canary this scaffold produces. A block that
 forks this package and diverges immediately loses the ability to pull a
 future core fix (a `toolchain.py` bug fix, say) without a manual merge. Extending through the documented extension

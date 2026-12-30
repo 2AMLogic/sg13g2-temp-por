@@ -117,7 +117,8 @@ where a candidate that passed those sixteen failed the dip. `table OUT/ID
 
 `python3 sim/reset-path/grid.py [--dut SHA]` merges the latest verified
 result of every `full` unit from all records measured on one export and
-prints the counts against the proposed rows, the per-corner grids of 4a to 4d
+prints the counts against the proposed rows, the released reset-path current range
+and count above 10 µA, the per-corner grids of 4a to 4d
 with the deadline misses in bold, the smallest signed margins with their
 units, and every miss, unscored result and missing run. Scoring is
 `record.py`'s: a fault bottom that stays above the overdrive level is

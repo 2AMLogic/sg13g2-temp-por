@@ -245,6 +245,17 @@ class PdkResolutionTests(unittest.TestCase):
         with self.assertRaisesRegex(PdkConfigError, "missing required key 'model_lib'"):
             pdk_mod.find_pdk(self.sim)
 
+    def test_committed_family_libs_ignore_the_local_override(self):
+        self.write_config()
+        (self.sim / "pdk.local.json").write_text(json.dumps(
+            {"family_libs": {"hbt": "local/hbt.lib", "res": "local/res.lib"}}))
+        with mock.patch.dict(os.environ, {"SG13G2_PDK_PATH": str(self.root / "elsewhere")}):
+            libs = pdk_mod.committed_family_libs(("res", "hbt"), self.sim)
+        self.assertEqual(list(libs.items()),
+                         [("res", FAMILY_LIBS["res"]), ("hbt", FAMILY_LIBS["hbt"])])
+        with self.assertRaises(KeyError):
+            pdk_mod.committed_family_libs(("nope",), self.sim)
+
     def test_single_library_pdk_needs_no_family_libs(self):
         minimal = self.root / "single" / "var"
         (minimal / "lib").mkdir(parents=True)

@@ -283,12 +283,15 @@ class BenchTests(unittest.TestCase):
     def test_inverters_and_switch_follow_sg13g2_pin_order(self):
         parts = {f[0]: f[1:5] for ln in run.NETLIST.read_text().splitlines()
                  if (f := ln.split()) and f[0].startswith("X")}
-        for nmos, pmos, drain, gate in (
-            ("XIANB", "XIAPB", "cmp", "cmp_b"),
-            ("XIBN", "XIBP", "rst_i", "flt"), ("XON", "XOP", "rst_n", "rst_i")
+        for nmos, pmos, drain, gate, supply in (
+            ("XIANB", "XIAPB", "cmp", "cmp_b", "pu"),
+            ("XIBN", "XIBP", "rst_i", "flt", "vdd"),
+            ("XON", "XOP", "rst_n", "rst_i", "vdd")
         ):
             self.assertEqual(parts[nmos], [drain, gate, "vss", "vss"])
-            self.assertEqual(parts[pmos], [drain, gate, "vdd", "vdd"])
+            self.assertEqual(parts[pmos], [drain, gate, supply, "vdd"])
+        self.assertEqual(parts["XRCHG"][:3], ["vdd", "pu", "vss"])
+        self.assertEqual(parts["XPBYP"], ["pu", "rst_i", "vdd", "vdd"])
         self.assertEqual(parts["XRB2"][:2], ["rb2", "vss"])
         self.assertEqual(parts["XNSW"], ["rb2", "cmp_b", "vss", "vss"])
 
@@ -703,6 +706,15 @@ class BenchTests(unittest.TestCase):
         start = run.dips_wave(1.2).marks["rise2"][0]
         v = {"m_rel2_t": start + .424e-6, "m_4b60_vdd": .6}
         self.assertAlmostEqual(grid.after_edge(v, 1.2, "rel2") * 1e6, .424)
+
+    def test_current_screen_counts_only_measured_units_strictly_above_10_ua(self):
+        grid, _ = self._probe()
+        units = [run.unit("full", "tt", 27, vc) for vc in run.SUPPLIES]
+        measurements = [{"m_idd": 10e-6}, {}, {"m_idd": 11e-6}]
+        with patch("builtins.print") as output:
+            grid.report(list(zip(units, measurements)), [], {})
+        output.assert_any_call("Measured `m_idd` at 2 of 99 units. Readings above the 10 µA reset-path screen numbered 1.")
+        output.assert_any_call("Range 10.000 to 11.000 µA. The maximum occurs at `full_tt_27_132`.")
 
     def test_comparator_probe_reads_the_decision_and_the_pair_balance(self):
         sys.modules["run"] = run
@@ -1138,7 +1150,7 @@ class BenchTests(unittest.TestCase):
         self.assertEqual(jobs, {"full": {"job": None, "instance": None, "pool": None,
                                          "elapsed_s": None, "state": None}})
         md = record.markdown(results, unfinished, backends, "t", jobs=jobs)
-        self.assertIn("- Job `full`: on this host, pool of None, None s.", md)
+        self.assertIn("- Job `full`: ngspice.", md)
         self.assertIn("PARTIAL RECORD: 1 of 165 units have results", md)
         self.assertIn(f"error (engine_error): 1 unit(s): `{bad.uid}`", md)
 
@@ -1238,7 +1250,7 @@ class BenchTests(unittest.TestCase):
             # A unit that passed can still carry an aborted analysis: it is named with ngspice's line.
             self.assertIn(f"- `{second.uid}`: 1 abort line(s), the first: {trouble}; "
                           "tran simulation(s) aborted; no rung completed it", md)
-            self.assertIn("- Job `full/100`: on this host, pool of None, None s.", md)
+            self.assertIn("- Job `full/100`: ngspice.", md)
             self.assertLess(md.index("- Job `full/99`"), md.index("- Job `full/100`"))
             self.assertIn("- `full/101` submission: batch_no_capacity (3 launch attempts). "
                           "Diagnostic in `slices/full-101-stderr.log.gz`.", md)
