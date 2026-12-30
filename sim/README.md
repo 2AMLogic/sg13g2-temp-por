@@ -80,6 +80,15 @@ operating-point probe of the output PMOS current against finger width at a 0.4 V
 and a 1.2 V rail; with `RECORD_ID` it appends the table under `records/`. It
 needs `PDK_ROOT` set.
 
+`python3 sim/reset-path/sweep_probe.py submit OUT/ID --netlist NAME=FILE ...`
+covers what the step probe does not: each deck is the campaign's `full` deck
+with only its `trips` bench, so it grades one release and one assertion on the
+12 V/s sweep, paired hysteresis and supply current. `table OUT/ID` prints one
+row per netlist and `record OUT/ID` appends it under `records/`. The default
+points are the 125 °C ones where the split-C2 candidate regressed;
+`--binding` and `--all` select the step probe's sets. Pass the same
+`--netlist` and point options to all three commands.
+
 `python3 sim/reset-path/step_probe.py submit OUT/ID [--netlist NAME=FILE ...]`
 sends one small deck per point to the batch fleet (about ten seconds each on
 a `c7i.4xlarge`): the 1 µs dip, the 3 µs fault at 0.60 V and four
