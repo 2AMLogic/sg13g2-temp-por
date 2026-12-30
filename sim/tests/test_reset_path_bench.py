@@ -409,6 +409,32 @@ class BenchTests(unittest.TestCase):
         self.assertEqual({f"full_{n}" for n in step_probe.ALL_POINTS},
                          {u.uid for u in run.units() if u.group == "full"})
 
+    def test_step_probe_table_counts_each_netlist_over_every_binding_point(self):
+        _, step_probe = self._probe()
+        points = step_probe.BINDING_POINTS
+        self.assertLessEqual(set(step_probe.WIDE_POINTS), set(points))
+        self.assertLessEqual({"res_bcs_m40_108", "res_bcs_m40_120", "res_bcs_27_108"}, set(points))
+        self.assertLessEqual(set(points), set(step_probe.ALL_POINTS))
+        name = "tt_27_120"
+        _, _, marks = step_probe.wave(1.2)
+        entry = step_probe.overdrive_entry(1.2, .4, step_probe.sample_trip(name), marks["step40"])
+
+        def transcript(margin, delay, held):
+            return (f"m_dip_margin = {margin}\nm_fault_pin_min = 1e-4\n"
+                    f"m_step40_low = {entry + delay:.12e}\nm_step40_max_after = {held}\n")
+        self.assertTrue(step_probe.scores(transcript(0.2, 2.9e-6, 0.1), name)["step_ok"])
+        self.assertFalse(step_probe.scores(transcript(0.2, 3.1e-6, 0.1), name)["step_ok"])
+        self.assertFalse(step_probe.scores(transcript(0.2, 2.9e-6, 0.3), name)["step_ok"])
+        self.assertFalse(step_probe.scores(transcript(-0.2, 2.9e-6, 0.1), name)["dip_ok"])
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            path = directory / "artifacts" / step_probe.unit_key(name, "a") / "stdout.bin"
+            path.parent.mkdir(parents=True)
+            path.write_text(transcript(0.2, 2.9e-6, 0.1))
+            rows = step_probe.table(directory, {"a": run.NETLIST}, {name: ""})[2:]
+            self.assertEqual(rows[0], "| `export` | 1 of 1 | 1 of 1 | 1 of 1 | n/a | n/a | n/a |")
+            self.assertEqual(rows[1], "| `a` | 0 of 1 | 0 of 1 | 0 of 1 | 2.900 | 0.200 | 0.1000 |")
+
     def test_step_probe_resolves_the_whole_dip_recovery(self):
         _, step_probe = self._probe()
         _, windows, marks = step_probe.wave(1.2)

@@ -96,6 +96,11 @@ campaign units the same way. The
 full campaign scores rows 4a to 4c; the probe locates the lowest step that
 still supports valid low and shows why a point misses.
 
+`--binding` probes the sixteen `--wide` points and the three `res_bcs` points
+where a candidate that passed those sixteen failed the dip. `table OUT/ID
+--netlist NAME=FILE ...` prints one row per netlist over the chosen points, and
+`record --compact` records that table in place of a block per unit.
+
 `python3 sim/reset-path/grid.py [--dut SHA]` merges the latest verified
 result of every `full` unit from all records measured on one export and
 prints the counts against the proposed rows, the per-corner grids of 4a to 4d

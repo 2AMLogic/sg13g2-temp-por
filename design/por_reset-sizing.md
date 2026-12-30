@@ -1283,6 +1283,61 @@ slows as the `C2` side grows, and at `RF` 600 µm the step has only 0.010 µs
 left, so `RF` below 600 µm with a side of 56 µm or more is the direction to
 probe. If that closes no window, the delay needs to depend less on R·C.
 
+### Larger `C2` with smaller `CF` and `RF` (#83, tenth increment)
+
+The export is unchanged (`975cc744…`). `clamp_inv_p12n8` variants were probed
+at the 16 `--wide` points plus the three `res_bcs` points that failed the dip
+above (`step_probe.py --binding`), in two sweeps: `RF` 450-600 µm with `C2`
+sides of 52-66 µm
+([record](../sim/reset-path/records/2026-12-30-step-low-rf.md), 342 of 342
+decks passed), then `C2` sides of 66-90 µm and `IBN` multipliers 9-12
+([record](../sim/reset-path/records/2026-12-30-step-c2-large.md), 361 of 361).
+
+- Lowering `RF` at a `C2` side of 52-66 µm closes no window: every step meets
+  3 µs at `RF` 450 µm, but the dip fails at 4 to 11 of 19 points.
+- A larger `C2` raises the filter node's dip minimum at little cost in step
+  delay. Several netlists with a side of 80-90 µm pass both at all 19.
+- A smaller `CF` beside the large `C2` shortens the step further.
+
+Four of them then ran at the points of all 99 `full` units, 495 of 495 decks
+passed
+([record](../sim/reset-path/records/2026-12-30-step-c2-large-all-points.md)).
+Each has no dip failure, no 0.40 V step miss and no 3 µs fault that stayed
+above 0.20 V.
+
+| `RF`, `C2` side, `CF` side (µm) | Slowest 0.40 V step (µs) | Lowest filter-node voltage in the dip (V) | Highest pin from the deadline, 0.40 V (V) |
+|---|---:|---:|---:|
+| export (1044, 36, 45), 60 step misses | 36.519 | 0.319 | 0.4008 |
+| 500, 90, 45 | 2.890 | 0.289 | 0.0017 |
+| 550, 90, 38 | 2.592 | 0.267 | 0.0016 |
+| 550, 90, 40 | 2.726 | 0.284 | 0.0016 |
+| 550, 100, 38 | 2.711 | 0.299 | 0.0016 |
+
+- The leading netlist is 550, 100, 38
+  (`sim/reset-path/candidates/clamp_inv_p12n8_rf550_c2_100_cf38.spice`). Its
+  slowest step has 0.289 µs of slack (`res_wcs`, 125 °C, 1.32 V). Its weakest
+  dip is at `res_bcs`, −40 °C, 1.08 V.
+- The filter-node column is the dip's analog margin. In the second sweep,
+  550, 80, 38 failed the dip at minima of 0.233 and 0.265 V, so the dip
+  flips near 0.27 V at those points. That level moves with corner and supply.
+  The leading netlist's 0.299 V is about 0.03 V above it, and the export's
+  0.319 V is higher still.
+- Against the export it adds 8704 µm² of `C2` plate (1296 to 10,000 µm²),
+  removes 581 µm² of `CF` plate and 494 µm² of `RF` body, and with the roughly
+  170 µm² of added devices estimated above is about 7800 µm² larger. That is
+  about a fifth of the proposed 0.04 mm² macro, on top of the current cut. A
+  100 µm MIM plate has not been checked against the PDK's size limits.
+
+**Not measured, so the export stays.** The probe times each candidate with the
+export's falling trips, reads the step from the 3 µs deadline on, and does not
+grade rows 2 and 3, either cold ramp, the trip − 50 mV fault, row 4d, supply
+current or the `nocap` controls. Row 4d needs particular care: `C2` also
+couples the recovering supply into the filter node. No mismatch or layout
+parasitic is included.
+
+**Next.** Make the leading netlist the export (schematic and SPICE), check the
+MIM limits, and run the full campaign on it.
+
 ## Output at 0.4 V
 
 `ON` is 100 µm / 0.15 µm (W / L = 667) so that it can hold `RST_N` low at
