@@ -561,7 +561,7 @@ class SlowRampTests(unittest.TestCase):
 
     def test_long_record_conclusions_follow_the_control_grades(self):
         good = {"wave": "slow100ms", "step": "max", "exit": 124, "pass": True, "f_osc_hz": 380e3,
-                "iclk_a": 1.1e-6}
+                "iclk_a": 1.1e-6, "stop_s": 0.1011, "supply": [[0, 0], [0.1, 1.2]]}
         def text(**changed):
             results = {slowramp.LONG_SLOW: good, slowramp.LONG_CONTROLS[0]: good,
                        slowramp.LONG_CONTROLS[1]: {**good, **changed}}
@@ -590,11 +590,65 @@ class SlowRampTests(unittest.TestCase):
                 slowramp.write_long_record(Path(tmp), "not-a-committed-record")
 
     def test_long_record_prints_the_saved_settings_not_the_checkouts(self):
-        r = {"wave": "slow100ms", "step": "max", "exit": 124, "solver": "reltol=1e-4", "tmax_s": 1e-7}
-        with patch.dict(slowramp.run.SOLVER_VARIANTS, {"tight": "reltol=5e-5"}):
-            md = slowramp.long_markdown({slowramp.LONG_SLOW: r}, [], 0.05, 12, "t")
+        r = {"wave": "slow100ms", "step": "max", "exit": 124, "solver": "reltol=1e-4", "tmax_s": 1e-7,
+             "stop_s": 0.1011, "supply": [[0, 0], [0.08, 1.2]]}
+        samples = [{"elapsed_s": 100, "time_s": 0.04}, {"elapsed_s": 200, "time_s": 0.05}]
+        with patch.dict(slowramp.run.SOLVER_VARIANTS, {"tight": "reltol=5e-5"}), \
+                patch.object(slowramp.run, "HOLD_S", 200e-6):
+            md = slowramp.long_markdown({slowramp.LONG_SLOW: r}, samples, 0.05, 12, "t")
         self.assertIn("`.options reltol=1e-4`, maximum step 100", md)
         self.assertNotIn("reltol=5e-5", md)
+        self.assertIn("stop 101.1 ms", md)
+        self.assertIn("50.000 ms of 101.1 ms (VDD 0.750 V)", md)
+        self.assertIn("| 100 | 40.00 | 0.600 |", md)
+        self.assertIn("remaining 51.1 ms would take another 511 s", md)
+
+    def test_long_record_checks_decks_and_can_retry_an_incomplete_bundle(self):
+        archive = SIM / "clock-gen" / "records" / "2026-12-29-tt-slow-ramp-long-budget"
+        results = json.loads(gzip.decompress((archive / "units.json.gz").read_bytes()))
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch.object(slowramp, "HERE", root))
+        out = root / "out"
+        with tarfile.open(archive / "decks.tar.gz") as decks, tarfile.open(archive / "logs.tar.gz") as logs:
+            for uid, result in results.items():
+                directory = out / uid
+                directory.mkdir(parents=True)
+                run.write_json(directory / "verdict.json", {"pass": result.pop("pass")})
+                run.write_json(directory / "result.json", result)
+                (directory / f"{uid}.spice").write_bytes(decks.extractfile(f"{uid}.spice").read())
+                for name in ("stdout.txt", "stderr.txt"):
+                    (directory / name).write_bytes(logs.extractfile(f"{uid}.{name}").read())
+        run.write_json(out / slowramp.LONG_SLOW / "budget.json", {"budget_s": 9000})
+        baseline, tight = slowramp.LONG_CONTROLS
+        deck = out / baseline / f"{baseline}.spice"
+        original = deck.read_bytes()
+        deck.write_bytes((out / tight / f"{tight}.spice").read_bytes())
+        with self.assertRaisesRegex(SystemExit, baseline):
+            slowramp.write_long_record(out, "trial")
+        deck.write_bytes(original)
+
+        stderr = out / tight / "stderr.txt"
+        saved = stderr.read_bytes()
+        stderr.unlink()
+        with self.assertRaises(FileNotFoundError):
+            slowramp.write_long_record(out, "trial")
+        stderr.write_bytes(saved)
+        target = root / "records" / "trial"
+        document = target.with_suffix(".md")
+        self.assertFalse(target.exists())
+        self.assertFalse(document.exists())
+        with patch.object(slowramp.os, "link", side_effect=OSError("publication failed")):
+            with self.assertRaisesRegex(OSError, "publication failed"):
+                slowramp.write_long_record(out, "trial")
+        self.assertFalse(target.exists())
+        self.assertFalse(document.exists())
+        slowramp.write_long_record(out, "trial")
+        text = document.read_text()
+        self.assertIn("68.779 ms of 101.1 ms", text)
+        self.assertIn("Both controls pass", text)
+        self.assertEqual((target / "decks.tar.gz").read_bytes(), (archive / "decks.tar.gz").read_bytes())
+        with self.assertRaisesRegex(SystemExit, "append-only"):
+            slowramp.write_long_record(out, "trial")
 
     def test_long_record_refuses_another_solver_or_unknown_versions(self):
         same = {**dict.fromkeys(slowramp.LONG_IDENTITY, "a"), "solver": "s"}

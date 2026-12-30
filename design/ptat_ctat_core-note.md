@@ -112,19 +112,22 @@ tying each transcript to its deck (see the record's correction).
 
 | Item | At 1.2 V |
 |---|---|
-| Reference plus this core (`tt`, current netlist, [resize record](../sim/temp-core/records/2026-12-29-buffer-resize.md)) | 11.00 uA at 27 C and 12.05 uA at +125 C. The quoted 25 C point has a diagnostic (`selft=0`) result only: 10.98 uA. |
-| Estimate of the core's share, using that subtotal and the separate reference run | roughly 4.5 to 5 uA at 27 C and 5 uA at +125 C |
+| Reference plus this core (`tt`, current netlist, [resize record](../sim/temp-core/records/2026-12-29-buffer-resize.md)) | **Provisional** values of 10.98 uA at 25 C (diagnostic `selft=0` only), 11.00 uA at 27 C and 12.05 uA at +125 C. |
+| Provisional estimate of the core's share, using that subtotal and the separate reference run | roughly 4.5 to 5 uA at 27 C and 5 uA at +125 C |
 | First cut core alone, for comparison | 6.5 uA at 27 C; 8.4 to 8.5 uA at +125 C |
 | On-die oscillator and phase divider, loaded with the core's switch gates (`tt`, 27 C, [two-step record](../sim/clock-gen/records/2026-12-29-tt-two-steps.md)) | **1.108 uA against a 1.0 uA budget: a miss** (1.098 uA at half the step) |
 | The same over corners, 27 C ([grid record](../sim/clock-gen/records/2026-12-29-grid-99pt.md), `fast10us`) | 0.85 to 1.52 uA; over 1.0 uA at 9 of 11 corners |
 
-Proposed row 6 budgets 10 uA for the whole macro. Reference plus core
-already exceed it at 27 C. Adding 6.35 uA for the released reset path
-(`por_reset-sizing.md`) and 1.108 uA for the clock generator gives an 18.46 uA
-estimate at `tt`, 27 C, 1.20 V: a sum of separate runs, not a measurement of
-the macro, and a miss. The separate reference result (at least 5.8 uA), the
-reset-path current and the clock generator alone already sum to more than
-10 uA. The first cut
+The resize archive has no runner stdout hash for any of the three current
+values. Its circuit titles identify the unit but omit the deck digest, so
+the transcripts cannot be tied to the resized netlist and solver settings.
+
+Proposed row 6 budgets 10 uA for the whole macro. At `tt`, 27 C, 1.20 V,
+adding the provisional 11.00 uA subtotal, 6.35 uA for the released reset path
+(`por_reset-sizing.md`) and 1.108 uA for the clock generator gives a
+**provisional 18.46 uA estimate** from separate runs. Even the separate
+reference result (at least 5.8 uA), reset-path current and clock generator
+alone already sum to more than 10 uA. The first cut
 spent 3 uA on five bias consumers at the full PTAT current and 0.6 to 0.9 uA
 on the RC branch; the second cut runs the buffers at a quarter and a half of
 the reference bias, the cascode sink at a quarter, the startup copy at a half,
@@ -139,8 +142,8 @@ current netlist; the second-cut figures further down are history):
   1.20 V (second cut as merged: -4.93 and -2.03 K). Over the 24 of 27
   `tt`/`ss`/`ff` points that finished: -2.65 to +1.92 K. Three -40 C points
   have no result, so the proposed +/-3 K is not shown at them.
-- Reference plus core plus buffers: 10.98 uA at 25 C (diagnostic model), over
-  the 10 uA of proposed row 6 before the reset path and oscillator: a miss.
+- The provisional 10.98 uA subtotal at 25 C (diagnostic model) exceeds the
+  10 uA of proposed row 6 before adding the reset path and oscillator.
 - **Open fault:** on the `slow100ms` ramp at -40 C and 1.08 V the core locks
   into a high-current state (issue #136). The second cut as merged does the
   same. `fast10us` and brown-out at that point end active.

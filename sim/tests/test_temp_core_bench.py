@@ -619,6 +619,19 @@ class BenchTests(unittest.TestCase):
         self.assertEqual(record.verify_allowing_no_stdout_hash(plain, old[u.uid].encode(), [row])[1],
                          record.UNBOUND)
 
+    def test_sweep_rejects_mixed_circuits_before_parsing_measurements(self):
+        u = run.unit(run.SWEEP_GROUP, "full", "fast10us", "tt", 27, 1.2)
+        deck = run.deck(u)
+        row = {"deck_sha256": hashlib.sha256(deck.encode()).hexdigest(), "status": "pass"}
+        stop = run.stop_time(u.wave, u.vdd)
+        own = f"Circuit: {deck.splitlines()[0]}\n".encode() + _stdout(stop, 0.6)
+        other = f"Circuit: {run.deck(u, 2).splitlines()[0]}\r\n".encode() + _stdout(stop, 0.8)
+        for data in (own + other, other + own):
+            self.assertEqual(record.verify_allowing_no_stdout_hash(deck, data, [row])[1],
+                             record.WRONG_TITLE)
+            hashed = {**row, "stdout_sha256": hashlib.sha256(data).hexdigest()}
+            self.assertEqual(record.verify_output(deck, data, [hashed])[1], record.WRONG_TITLE)
+
     def test_sweep_retry_selects_as_the_recorder_does_one_unit_at_a_time(self):
         units = run.sweep_units()
         failed = {units[0].uid, units[2].uid}

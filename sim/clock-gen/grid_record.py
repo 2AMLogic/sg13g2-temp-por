@@ -19,6 +19,7 @@ import json
 import re
 import tarfile
 from collections import defaultdict
+from collections.abc import Mapping
 from datetime import datetime
 from pathlib import Path
 
@@ -268,11 +269,11 @@ def markdown(results: dict, record_id: str, jobs: list[dict],
     return "\n".join(lines)
 
 
-def tar_gz(path: Path, files: dict[str, Path]) -> None:
+def tar_gz(path: Path, files: Mapping[str, Path | bytes]) -> None:
     buffer = io.BytesIO()
     with tarfile.open(fileobj=buffer, mode="w") as tar:
         for name, source in sorted(files.items()):
-            data = source.read_bytes()
+            data = source if isinstance(source, bytes) else source.read_bytes()
             info = tarfile.TarInfo(name)
             info.size = len(data)
             tar.addfile(info, io.BytesIO(data))

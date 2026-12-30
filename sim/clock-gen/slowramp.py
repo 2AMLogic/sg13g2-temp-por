@@ -34,6 +34,7 @@ import re
 import struct
 import sys
 import tarfile
+import tempfile
 import threading
 import time
 from bisect import bisect_left
@@ -213,8 +214,10 @@ def slow_outcome(r: dict | None, progress: float | None = None) -> dict:
     if r is None:
         return {"state": "not returned", "text": "not returned"}
     t = r.get("tlast")
-    vdd = None if t is None else run.supply_at(Unit_supply(r), t)
-    reached = None if progress is None else run.supply_at(Unit_supply(r), progress)
+    # Older solver-variant results may lack the saved supply points.
+    supply = r.get("supply") or run.unit_of(r).supply
+    vdd = None if t is None else run.supply_at(supply, t)
+    reached = None if progress is None else run.supply_at(supply, progress)
     if r.get("completed") and r.get("exit", 0) == 0:
         state = "completed" if r.get("pass") else "completed, not passing"
     elif "killed at the" in (r.get("solver_message") or ""):
@@ -230,11 +233,6 @@ def slow_outcome(r: dict | None, progress: float | None = None) -> dict:
             "points": r.get("points"), "pass": r.get("pass"), "n_problems": r.get("n_problems"),
             "f_osc_hz": r.get("f_osc_hz"), "f_chop_hz": r.get("f_chop_hz"), "iclk_a": r.get("iclk_a"),
             "startup_s": (r.get("startup") or {}).get("startup_s"), "text": text}
-
-
-def Unit_supply(r: dict):  # noqa: N802
-    return run.Unit(r["wave"], r["step"], r.get("variant", "full"), r.get("corner") or run.CORNER,
-                    r.get("temperature_c", run.TEMP), r.get("vdd", run.VDD), r.get("hold_s")).supply
 
 
 def variants_of(results: dict) -> list[str]:
@@ -532,20 +530,18 @@ def long_outcome(r: dict, progress: float | None, budget_s: float) -> str:
     if r.get("exit") == 124:
         if progress is None:
             return f"killed at the {budget_s:g} s budget; the transcript reports no time point"
-        vdd = run.supply_at(Unit_supply(r), progress)
+        vdd = run.supply_at(r["supply"], progress)
         return (f"killed at the {budget_s:g} s budget: the transcript's last progress line is at "
-                f"{progress * 1e3:.3f} ms of {Unit_supply_stop(r) * 1e3:.1f} ms (VDD {vdd:.3f} V); "
+                f"{progress * 1e3:.3f} ms of {r['stop_s'] * 1e3:.1f} ms (VDD {vdd:.3f} V); "
                 "no waveform was written")
     return slow_outcome(r, progress)["text"]
-
-
-def Unit_supply_stop(r: dict):  # noqa: N802
-    return run.Unit(r["wave"], r["step"]).stop
 
 
 def long_markdown(results: dict, samples: list[dict], progress: float | None, budget_s: float,
                   record_id: str, note: str = "") -> str:
     r = results[LONG_SLOW]
+    if not r.get("stop_s") or not r.get("supply"):
+        raise SystemExit(f"{LONG_SLOW} lacks the saved stop_s or supply points")
     done = bool(r.get("completed") and r.get("exit", 0) == 0)
     outcome = long_outcome(r, progress, budget_s)
     if not done:
@@ -566,7 +562,7 @@ def long_markdown(results: dict, samples: list[dict], progress: float | None, bu
              f"{budget_s:g} s of wall time, one ngspice process with one thread, run as a single corner on a "
              "shared worker (`slowramp.py long`), not on the fleet.", "",
              f"As saved with the attempt: `.options {r.get('solver')}`, maximum step {num(r.get('tmax_s'), 1e9)} ns, "
-             f"stop {Unit_supply_stop(r) * 1e3:.1f} ms.", "",
+             f"stop {r['stop_s'] * 1e3:.1f} ms.", "",
              "## Inputs", "",
              f"- Generator `design/clock_gen.spice` SHA-256 `{r.get('netlist_sha256')}`.",
              f"- Core netlist `design/ptat_ctat_core.spice` SHA-256 (load sizes) `{r.get('core_netlist_sha256')}`.",
@@ -588,14 +584,14 @@ def long_markdown(results: dict, samples: list[dict], progress: float | None, bu
             rate = ("-" if previous is None or p["elapsed_s"] - previous["elapsed_s"] < 60 else
                     f"{(p['time_s'] - previous['time_s']) * 1e6 / (p['elapsed_s'] - previous['elapsed_s']):.1f}")
             lines.append(f"| {p['elapsed_s']} | {p['time_s'] * 1e3:.2f} | "
-                         f"{run.supply_at(Unit_supply(r), p['time_s']):.3f} | {rate} |")
+                         f"{run.supply_at(r['supply'], p['time_s']):.3f} | {rate} |")
             previous = p
         lines.append("")
     if not done and len(samples) > 1:
         a, b = samples[-2], samples[-1]
         rate = (b["time_s"] - a["time_s"]) / max(1, b["elapsed_s"] - a["elapsed_s"])
         if rate > 0:
-            left = Unit_supply_stop(r) - b["time_s"]
+            left = r["stop_s"] - b["time_s"]
             lines += [f"At the last sampled rate the remaining {left * 1e3:.1f} ms would take another "
                       f"{left / rate:.0f} s. That is an extrapolation, not a measurement.", ""]
     if not done and r.get("exit") == 124:
@@ -672,9 +668,6 @@ def write_long_record(out: Path, record_id: str) -> None:
     results = {uid: r for uid, (_, r) in found.items()}
     directory = found[LONG_SLOW][0]
     budget_s = json.loads((directory / "budget.json").read_text())["budget_s"]
-    progress_file = directory / "progress.jsonl"
-    samples = ([json.loads(ln) for ln in progress_file.read_text().splitlines()]
-               if progress_file.is_file() else [])
     differing = [key for key in LONG_IDENTITY
                  if len({r.get(key) for r in results.values()}) != 1
                  or results[LONG_SLOW].get(key) in (None, "", "unknown")]
@@ -686,23 +679,45 @@ def write_long_record(out: Path, record_id: str) -> None:
     if len(solvers) != 1 or not all(solvers):
         raise SystemExit(f"{LONG_SLOW} and {LONG_CONTROLS[1]} under {out} differ in, or lack, their "
                          "saved solver options; rerun the control on the slow unit's setting")
-    reached = progress_values((directory / "stdout.txt").read_bytes())
+    # Archive the same bytes we check and use to render the report.
+    decks, logs = {}, {}
+    for uid, (d, result) in found.items():
+        name = f"{uid}.spice"
+        data = (d / name).read_bytes()
+        if hashlib.sha256(data).hexdigest() != result.get("deck_sha256"):
+            raise SystemExit(f"{uid}: deck_sha256 missing or different from the saved result")
+        decks[name] = data
+        for name in ("stdout.txt", "stderr.txt"):
+            logs[f"{uid}.{name}"] = (d / name).read_bytes()
+    progress_file = directory / "progress.jsonl"
+    samples = []
+    if progress_file.is_file():
+        data = progress_file.read_bytes()
+        samples = [json.loads(line) for line in data.splitlines()]
+        logs[f"{LONG_SLOW}.progress.jsonl"] = data
+    reached = progress_values(logs[f"{LONG_SLOW}.stdout.txt"])
     progress = reached[-1] if reached else None
     note = out / "NOTE.md"
     text = long_markdown(results, samples, progress, budget_s, record_id,
                          note.read_text() if note.is_file() else "")
-    decks, logs = {}, {}
-    for uid, (d, _) in found.items():
-        decks[f"{uid}.spice"] = d / f"{uid}.spice"
-        for name in ("stdout.txt", "stderr.txt"):
-            logs[f"{uid}.{name}"] = d / name
-    if samples:
-        logs[f"{LONG_SLOW}.progress.jsonl"] = progress_file
-    target.mkdir(parents=True)
-    (target / "units.json.gz").write_bytes(gzip.compress(json.dumps(results).encode(), mtime=0))
-    grid_record.tar_gz(target / "decks.tar.gz", decks)
-    grid_record.tar_gz(target / "logs.tar.gz", logs)
-    document.write_text(text)
+
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=target.parent) as tmp:
+        bundle = Path(tmp) / "bundle"
+        bundle.mkdir()
+        (bundle / "units.json.gz").write_bytes(gzip.compress(json.dumps(results).encode(), mtime=0))
+        grid_record.tar_gz(bundle / "decks.tar.gz", decks)
+        grid_record.tar_gz(bundle / "logs.tar.gz", logs)
+        report = Path(tmp) / "report.md"
+        report.write_text(text)
+
+        # Publish the document last without replacing a concurrent writer's file.
+        bundle.rename(target)
+        try:
+            os.link(report, document)
+        except OSError:
+            target.rename(bundle)
+            raise
 
 
 def main(argv: list[str]) -> int:

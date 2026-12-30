@@ -4,10 +4,9 @@
     python3 sim/temp-core/remaining.py OUT RECORD_ID   # append records/ID*
 
 Selection of results is record.py's: a schematic-model result (S) replaces a
-diagnostic one (D, `selft=0` on the reference junctions). Hashing differs in one
-case, ``verify``: the batch runner reports no stdout hash for a deck unit, so
-such an output is accepted on its deck hash alone and marked as such. A stdout
-hash that is reported and differs is still rejected.
+diagnostic one (D, `selft=0` on the reference junctions). When the batch runner
+reports no stdout hash, ``verify`` requires a matching deck hash, a passing
+status and only the expected digest-bearing circuit title in the transcript.
 """
 
 from __future__ import annotations
@@ -258,10 +257,11 @@ def markdown(out: Path, values: dict, streams: dict, record_id: str) -> str:
             f"| `first-cut/ptat_ctat_core-a72ccdf.spice` | first cut, simulated without the reference | `{sha[breakdown.NETLIST]}` |",
             f"| `design/por_vref.spice` | bias | `{sha[run.REF_NETLIST]}` |", "",
             "Solver attempt N is `run.SOLVERS[N]`; attempt 1 sets `selft=0` on the three "
-            "reference junctions (D). An output whose stdout hash the batch runner did not "
-            "report (klayout-tools#11902) was accepted on its deck hash; `selected.json.gz` "
-            "marks it `stdout_hash_reported: false` and gives the hash taken at collection, "
-            "which is not evidence from the runner. Change to the buffer: `BMP1/2` 5u to 2.5u, `BMN1/2` "
+            "reference junctions (D). When the runner omitted the stdout hash "
+            "(klayout-tools#11902), selection required a matching deck hash, a passing "
+            "runner status and only the expected digest-bearing circuit title. "
+            "`selected.json.gz` marks these units `stdout_hash_reported: false` and gives "
+            "the stdout hash taken at collection. The buffer changes were `BMP1/2` 5u to 2.5u, `BMN1/2` "
             "16u to 4u, `BMPO` 10u to 20u; ports unchanged."]
     g = record.Grid(values)
     body = (buffer_table(d) + record.breakdown_table(g, record.first_cut_tt()) + gain_residuals(d)

@@ -33,7 +33,7 @@ MIM_F_PER_M2 = 1.5e-15 * 1e12           # spec row 7: 1.5 fF/um2
 DECK_MISMATCH = "simulated deck differs from the current one"
 NO_DECK_HASH = "no deck hash recorded"
 UNSUCCESSFUL = "no stdout hash, and the runner does not report a successful run"
-WRONG_TITLE = "no stdout hash, and the transcript is of another circuit"
+WRONG_TITLE = "the transcript does not uniquely identify this circuit"
 UNBOUND = "no stdout hash, and the deck's title does not identify its revision"
 
 parse = functools.partial(read_measurements, prefix="m_")
@@ -133,6 +133,13 @@ def entries(directory: Path, u) -> list[dict]:
     return found
 
 
+def circuit_titles(data: bytes) -> set[bytes]:
+    # The measurement reader keeps the last value for each name. A matching
+    # title earlier in a concatenated transcript cannot qualify later values.
+    return {line.removeprefix(b"Circuit:").strip() for line in data.splitlines()
+            if line.startswith(b"Circuit:")}
+
+
 def verify_output(deck: str, data: bytes, rows: list[dict]) -> tuple[dict, str | None]:
     """Hash the expected deck and stdout and match both to one simulator entry."""
     deck_sha = hashlib.sha256(deck.encode()).hexdigest()
@@ -140,6 +147,9 @@ def verify_output(deck: str, data: bytes, rows: list[dict]) -> tuple[dict, str |
     evidence = {"deck": deck, "deck_sha256": deck_sha, "stdout_sha256": stdout_sha}
     if any(e.get("deck_sha256") == deck_sha and e.get("stdout_sha256") == stdout_sha
            for e in rows):
+        titles = circuit_titles(data)
+        if titles and titles != {deck.partition("\n")[0].encode()}:
+            return evidence, WRONG_TITLE
         return evidence, None
     hashes = {e["deck_sha256"] for e in rows if e.get("deck_sha256")}
     if not hashes:
@@ -165,7 +175,7 @@ def verify_allowing_no_stdout_hash(deck: str, data: bytes,
     words = first.split()
     if len(words) < 3 or first != run.title(words[2], rest):
         return evidence, UNBOUND
-    if f"Circuit: {first}".encode() not in (line.rstrip() for line in data.splitlines()):
+    if circuit_titles(data) != {first.encode()}:
         return evidence, WRONG_TITLE
     evidence = {**evidence, "stdout_hash_reported": False}
     if not all(e.get("status") == "pass" for e in mine):
@@ -935,9 +945,11 @@ def sweep_markdown(out_dir: Path, values: dict, record_id: str) -> str:
                       if v.get("evidence", {}).get("stdout_hash_reported") is False)
     if unhashed:
         out += [f"The batch runner reported no stdout hash for {len(unhashed)} of these units "
-                "(klayout-tools#11902). Each is accepted on its deck hash, a successful runner "
-                "status and the transcript's circuit title, which carries a digest of the deck, and `selected.json.gz` marks it `stdout_hash_reported: false` with the hash taken at collection, which "
-                "is not evidence from the runner: " + ", ".join(f"`{x}`" for x in unhashed) + ".", ""]
+                "(klayout-tools#11902). Each had a matching deck hash, a passing runner status "
+                "and only the expected circuit title, which carries the deck digest. "
+                "`selected.json.gz` marks each as `stdout_hash_reported: false` and gives the "
+                "stdout hash taken at collection. Affected units are "
+                + ", ".join(f"`{x}`" for x in unhashed) + ".", ""]
     sha = hashlib.sha256(run.NETLIST.read_bytes()).hexdigest()
     base = baseline_values()
     record = BASELINE.parent / f"{BASELINE.name}.md"
