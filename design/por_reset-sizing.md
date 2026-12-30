@@ -2109,3 +2109,71 @@ the first cut), or 7,223.05 µm² with `RPD` (8.03 % below the first cut).
 | `full_wcs_125_108` | 1.21 | 1.83 | 1.06 | 0.31 | 2.69 | 1.63 | 1.48 | 1.58 | 0.552 | 0.290 | within | 2.94 | within | 2.12 | within | 0.50 | 2.50 | 4.40 | outside | open |
 | `full_wcs_125_120` | 1.21 | 1.83 | 1.03 | 0.31 | 2.69 | 1.65 | 1.23 | 1.47 | 0.621 | 0.287 | within | n/a | outside | 2.34 | within | 0.50 | 2.50 | 4.61 | outside | open |
 | `full_wcs_125_132` | 1.21 | 1.83 | 1.02 | 0.31 | 2.69 | 1.67 | 1.07 | 1.38 | 0.688 | 0.285 | within | n/a | outside | 2.53 | within | 0.50 | 2.50 | 4.81 | outside | open |
+
+## The leading candidate in the campaign (2026-12-30)
+
+[Record](../sim/reset-path/records/2026-12-30-split-c2-campaign.md),
+netlist `sim/reset-path/candidates/clamp_inv_p12n8_rf550_c2_2x70p7_cf38.spice`
+(SHA-256 `d0525c2d…`). **The export is unchanged** (`975cc744…`): the
+candidate meets the step in the units scored, and regresses other rows at
+125 °C.
+
+**MIM size.** The probe's leading netlist drew `C2` as one 100 µm plate
+(10,000 µm²). DRC rule MIM.g allows 5625 µm² per MIM device, so it could not
+be laid out as drawn; the same holds for every probe candidate with a `C2`
+side above 75 µm. The campaign candidate uses `m=2` of 70.71 µm.
+
+**Coverage.** 48 of 165 units ran: every supply and temperature of `tt`,
+`ss`, `ff`, `sf` and `fs`, and `res_bcs` at −40 °C. The other 51 `full`
+units (the rest of `res_bcs`, `res_wcs`, `hbt_*`, `bcs`, `wcs`) and all
+`nocap` and `nohys` controls have no result; the fleet refused or did not
+launch them in time. The cold `wcs` step from 1.08 V, the point that
+motivates the change, is therefore **not** in this record.
+
+Within / outside / unscored on the same 48 units:
+
+| Proposed target | Export | Candidate |
+|---|---|---|
+| Rows 2: the three rising trips, each | 48 / 0 / 0 | 48 / 0 / 0 |
+| Row 3, one release and one assertion | 48 / 0 / 0 | 45 / 3 / 0 |
+| Paired hysteresis | 48 / 0 / 0 | 44 / 1 / 3 |
+| 4a, 1 µs dip | 48 / 0 / 0 | 48 / 0 / 0 |
+| 4b, each 3 µs fault | 48 / 0 / 0 | 45 / 0 / 3 |
+| 4c, 0.40 V step | 18 / 30 / 0 | 45 / 0 / 3 |
+| 4c, each cold ramp; released high without pull-up | 48 / 0 / 0 | 48 / 0 / 0 |
+| 4d, 12 V/s startup | 0 / 0 / 48 | 0 / 3 / 45 |
+| 4d, return from 0.60 V | 0 / 48 / 0 | 0 / 48 / 0 |
+| 4d, return from trip − 50 mV | 0 / 48 / 0 | 0 / 45 / 3 |
+| 4d, 12 V/s recovery from 0.4 V | 42 / 0 / 6 | 42 / 6 / 0 |
+| 4d, 100 µs paused startup | 0 / 0 / 48 | 0 / 21 / 27 |
+| 4d, 10 µs paused startup | 0 / 48 / 0 | 0 / 48 / 0 |
+
+Over the units each quantity could be scored on: slowest 0.40 V step 2.385 µs
+from overdrive entry (export 30.6 µs), slowest 3 µs fault 2.355 µs, smallest
+dip margin +0.282 V, earliest fast return 0.84 µs short of the 1 µs floor.
+
+**Misses that block the export change.**
+
+- At `ff` 125 °C and 1.32 V and `fs` 125 °C at 1.20 and 1.32 V the loaded pin
+  makes four transitions on the quasi-static sweep instead of two. No falling
+  trip qualifies, so hysteresis, both faults and the step are unscored there.
+- `fs` 125 °C at 1.08 V has 45.8 mV of paired hysteresis, below 50 mV.
+- The 12 V/s recovery from 0.4 V releases about 4 to 5 µs **before** the
+  rising trip in all six `ff` and `fs` units at 125 °C.
+- Supply current reaches 21.6 µA (`ff`, 125 °C, 1.32 V; export 12.5 µA on the
+  same units), and eight units exceed 10 µA against the export's three.
+
+The cause was not diagnosed. None of these quantities is measured by the step
+probe, so its clean result at all 99 points did not show them.
+
+**Area (pre-layout, this note's basis).** Export 12,785 µm² (resistor bodies
+9,362, MOS 102, MIM 3,321); candidate 20,584 µm² (8,868, 272, 11,444):
++7,799 µm².
+
+**Next.** Diagnose the 125 °C chatter and early release in `ff` and `fs`,
+starting from which of the candidate's changes (gated `CSN`, the 20 µm
+`IANB`, the `PK`/`NK` clamp, the larger `C2`) causes each, and add the
+quasi-static sweep and supply current to the probe before another full
+campaign. The lowest step voltage the export meets with deadline and hold is
+unchanged from the probes above; for this candidate it is unverified at the
+unrun points.
