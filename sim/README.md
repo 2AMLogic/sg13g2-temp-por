@@ -91,7 +91,8 @@ them under `records/` with the transcripts and the probed netlists, after
 checking each deck's digest and transcript against the report. Each step is
 timed with the point's measured falling trip.
 `--wide` probes the 1.08 V slow-corner and 1.32 V dip set (`WIDE_POINTS`) instead;
-pass it to all three commands. The
+pass it to all three commands. `--all` probes the points of all 99 `full`
+campaign units the same way. The
 full campaign scores rows 4a to 4c; the probe locates the lowest step that
 still supports valid low and shows why a point misses.
 
