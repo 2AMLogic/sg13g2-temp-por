@@ -492,6 +492,36 @@ class BenchTests(unittest.TestCase):
                 with mock.patch.object(probe, "HERE", Path(tmp)), self.assertRaisesRegex(SystemExit, key):
                     probe.record(out, netlists, points, None)
 
+    def test_sweep_probe_table_rejects_repeated_report_entries_in_either_order(self):
+        probe = self._sweep_probe()
+        points = ("tt_27_120",)
+        netlists = {"a": run.NETLIST}
+        key = "sweep_tt_27_120_a"
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "rec"
+            units = self._sweep_run(probe, out, netlists, points, "m_pin_cycle = 0\n")
+            report = json.loads((out / "report.json").read_text())
+            expected = probe.decks(probe.load(netlists), points)
+            good = next(u for u in units if u["id"] == key)
+            others = [u for u in units if u["id"] != key]
+            for pair in ([good, dict(good, status="error")], [dict(good, status="error"), good], [good, good]):
+                streams, problems = probe.collect(out, expected, dict(report, units=others + pair))
+                self.assertNotIn(key, streams)
+                self.assertEqual(problems, {key: "2 report entries for this unit"})
+
+    def test_sweep_probe_deck_keeps_the_campaign_preamble_past_a_control_comment(self):
+        probe = self._sweep_probe()
+        source = run.NETLIST.read_text()
+        comment = "* The testbench supplies the .control section."
+        self.assertIn("\n.ends", source)
+        commented = f"{source}{comment}\n"
+        plain, got = (probe.deck("fs_125_132", n, "k").splitlines() for n in (source, commented))
+        self.assertIn(comment, got)
+        self.assertTrue(any(line.startswith(".save ") for line in got))
+        # Only the comment and the fingerprint that covers it differ.
+        self.assertEqual([x for x in got if x != comment and not x.startswith("echo ")],
+                         [x for x in plain if not x.startswith("echo ")])
+
     def test_step_probe_deadline_starts_at_the_samples_crossing_of_the_generated_edge(self):
         _, step_probe = self._probe()
         text = step_probe.deck("ss_m40_120", run.NETLIST.read_text())

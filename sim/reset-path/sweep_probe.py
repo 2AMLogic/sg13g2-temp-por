@@ -22,6 +22,7 @@ import json
 import re
 import subprocess
 import sys
+from collections import Counter
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -59,7 +60,10 @@ def deck(name: str, netlist: str, key: str) -> str:
     which move the solver's time steps, are the campaign's."""
     corner, temp, vc = step_probe.parse_point(name)
     full = run.deck(run.unit("full", corner, temp, vc), netlist=netlist)
-    lines = [f"* por_reset sweep probe {key}", *full[:full.index(".control")].splitlines()[1:],
+    # The directive is a whole line, and the campaign's is the last: a netlist
+    # comment may mention it, and cutting there would drop the saves and clocks.
+    preamble = full[:full.rindex("\n.control\n")]
+    lines = [f"* por_reset sweep probe {key}", *preamble.splitlines()[1:],
              ".control", *control(vc),
              *[f"let recoveries_{i} = const.rec{i}" for i in range(len(run.RECOVERY))],
              f"print {' '.join(f'recoveries_{i}' for i in range(len(run.RECOVERY)))}",
@@ -146,11 +150,15 @@ def verify(directory: Path, key: str, text: str, entry: dict | None) -> tuple[by
 
 
 def collect(directory: Path, expected: dict, report: dict) -> tuple[dict[str, str], dict[str, str]]:
-    """Verified transcripts, and the problem of every other unit."""
+    """Verified transcripts, and the problem of every other unit. A unit the
+    report lists more than once is ambiguous, whatever the entries say."""
     units = {u["id"]: u for u in report["units"]}
+    counts = Counter(u["id"] for u in report["units"])
     streams, problems = {}, {}
     for key, (_, _, text) in expected.items():
         data, problem = verify(directory, key, text, units.get(key))
+        if counts[key] > 1:
+            problem = f"{counts[key]} report entries for this unit"
         if problem:
             problems[key] = problem
         else:
