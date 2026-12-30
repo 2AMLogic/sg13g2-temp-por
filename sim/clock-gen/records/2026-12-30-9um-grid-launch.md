@@ -23,7 +23,9 @@ fleet's 3600 s whole-job ceiling. A bound is not a measured run time, but the jo
 may be stopped before every deck finishes.
 
 A later retry of the hot-corner brown-out points alone (8 decks, including the
-resistor and HBT corner variants): job `klt-sim-3963e3752918` was refused, `batch_client_interrupted`.
+resistor and HBT corner variants): job `klt-sim-3963e3752918` did not launch.
+It was waiting on `batch_no_capacity` when the session's own wrapper timeout stopped
+the client. The job then read `pending` and was withdrawn with `klt sim --cancel`.
 
 ## Capacitor size sweep
 
