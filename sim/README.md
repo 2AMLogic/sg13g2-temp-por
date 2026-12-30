@@ -163,11 +163,29 @@ next dip or the end of the run.
 `python3 sim/clock-gen/run.py submit OUT [REGEX]` reserves a fresh campaign
 directory, runs the decks through `klt sim` with `--wait-for-capacity 600`
 by default, and grades the results into `OUT/<uid>/latest`. Pass `--local`
-for the local backend. Local submissions save the launch-time version from
-`$PDK_ROOT/ihp-sg13g2/.fetched-version` with the deck identities. `collect OUT`
+for the local backend. Local runs save the launch-time version from
+`$PDK_ROOT/ihp-sg13g2/.fetched-version` and the SHA-256 of each OSDI model
+the deck loads. The same PDK release can have different compiled models. `collect OUT`
 grades that report again, `check OUT` regrades the latest attempt of each
 unit and exits with a failure status if any unit fails, `record OUT ID`
 appends `records/ID*`, and `local OUT WAVE STEP` runs one deck here.
+
+For a clock grid that will outlive the submitting session, use a persistent
+output directory and run `python3 sim/clock-gen/grid.py submit OUT WAVE --submit-only`.
+The same flag works with `timing` for the hot-corner whole-window decks.
+Each successful launch saves its job ID in `OUT/*/job*/receipt.json`.
+Keep the campaign directory with its original requests, decks and source hashes.
+After a job finishes, attach from that job's directory to retrieve its results.
+
+```sh
+job_id=$(jq -er 'select(.status == "submitted") | .job_id' receipt.json) &&
+  klt sim request.json --backend batch --attach "$job_id" -o artifacts --report-out report.json
+```
+
+After retrieving the reports, run `python3 sim/clock-gen/grid.py collect OUT`
+from the repository root, then `grid.py record OUT ID 2026-12-29-grid-99pt`
+using the same script path. Check each launch's exit code and stderr log. A
+capacity refusal or missing submit profile leaves that job without grades.
 
 `python3 sim/clock-gen/slowramp.py long OUT UID BUDGET_S` runs one of the
 100 ms ramp's solver-variant units (or its `fast10us` control) here with its

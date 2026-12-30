@@ -31,6 +31,36 @@ grid = _load("grid_test", SIM / "clock-gen" / "grid.py")
 
 
 class GridTests(unittest.TestCase):
+    def test_recorded_ro2_abort_changes_with_the_matrix_solver(self):
+        record = SIM / "clock-gen" / "records" / "2026-12-30-9um-hot-rerun" / "ro2-probe.tar.gz"
+        uid = "fast10us_max_bcs_125_132"
+        with tarfile.open(record) as archive, tempfile.TemporaryDirectory() as tmp:
+            sparse = archive.extractfile("sparse/probe.spice").read()
+            klu = archive.extractfile("klu/probe.spice").read()
+            original = record.parents[1] / "2026-12-29-9um-counter-points" / "decks.tar.gz"
+            with tarfile.open(original) as decks:
+                grid_deck = decks.extractfile(f"{uid}.spice").read()
+            self.assertEqual(sparse.partition(b".control")[0], grid_deck.partition(b".control")[0])
+            option = next(line for line in sparse.splitlines() if line.startswith(b".options "))
+            self.assertEqual(sparse.replace(option, option + b" klu", 1), klu)
+            self.assertIn(b"Timestep too small", archive.extractfile("sparse/stderr.txt").read())
+            self.assertEqual(archive.extractfile("klu/stderr.txt").read(), b"")
+            traces = {}
+            for solver in ("sparse", "klu"):
+                raw = Path(tmp) / f"{solver}.raw"
+                raw.write_bytes(archive.extractfile(f"{solver}/probe.raw").read())
+                transcript = archive.extractfile(f"{solver}/stdout.txt").read().decode()
+                self.assertEqual(run.identity_problems(uid, transcript, raw), [])
+                names, values, nvar = run.read_raw(raw, title=f"* clock_gen {uid}")
+                traces[solver] = run.column(names, values, nvar, "v(xdut.ro2)")
+        abort = traces["sparse"][0][-1]
+        self.assertAlmostEqual(abort * 1e6, 17.5155, places=4)
+        time, ro2 = traces["klu"]
+        self.assertAlmostEqual(time[-1] * 1e6, 25.0)
+        rises, falls = run.crossings(time, ro2, 1.32 / 2)
+        first_fall = next(edge for edge in falls if edge > abort)
+        self.assertTrue(any(edge > first_fall for edge in rises))
+
     def test_each_waveform_has_99_distinct_points(self):
         for wave in run.WAVES:
             units = run.grid_units(wave)
@@ -162,6 +192,20 @@ class GridRecordTests(unittest.TestCase):
         with patch.object(grid.run, "submit", return_value=0) as submit:
             self.assertEqual(grid.submit(self.out, self.fast.wave, f"^{self.fast.uid}$"), 0)
         self.assertEqual(submit.call_args.args[0].name, "job11")
+
+    def test_detached_grid_saves_receipt_separately_from_collectable_report(self):
+        for verb, unit in (("submit", self.fast), ("timing", run.FULL_WINDOW_UNITS[0])):
+            with self.subTest(verb=verb), patch.object(grid.run.subprocess, "call", return_value=0) as klt:
+                self.assertEqual(grid.main([verb, str(self.out), unit.wave, f"^{unit.uid}$", "--submit-only"]), 0)
+                cmd = klt.call_args.args[0]
+                job = Path(cmd[2]).parent
+                self.assertIn("--submit-only", cmd)
+                self.assertEqual(cmd[cmd.index("--report-out") + 1], str(job / "receipt.json"))
+                self.assertEqual(run.requested_units(job), [unit.uid])
+                (job / "receipt.json").write_text('{"status":"submitted","job_id":"klt-sim-example"}')
+        with patch.object(grid.run, "collect") as grade:
+            self.assertEqual(grid.collect(self.out), 0)
+            grade.assert_not_called()
 
     def test_writes_latest_retry_and_preserves_both_attempts(self):
         self.job(self.fast, "job9", "2026-12-29T01:00:00Z",

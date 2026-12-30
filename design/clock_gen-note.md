@@ -89,17 +89,36 @@ The [selected-point record](../sim/clock-gen/records/2026-12-29-9um-counter-poin
 local 10 µs ramp and brown-out attempts. At `bcs`/125 °C/1.32 V, both
 20 ns decks stopped at 17.52 µs with `Timestep too small` at `xdut.ro2`.
 
-This is a convergence loss against the original grid, where both of those
-4.5 µm units reached their stop time (and failed on overlap and dead time).
-Its cause has not been diagnosed.
+The 4.5 µm baseline reached the stop time on both waveforms and missed the
+overlap and dead-time limits. With the 9 µm counter, the 17.51547 µs stop
+depends on the matrix solver. A 25 µs probe reproduces it with SPARSE 1.3.
+Changing only the solver to KLU carries the falling `ro2` edge through VDD/2
+at 17.73019 µs and the following rising edge through VDD/2 at 19.06092 µs.
+Recompiling the same PDK model sources also moves the SPARSE abort, to
+82.88537 µs. The deck pair, raw ring-node traces and full-length reruns are
+in the [solver and hot-corner record](../sim/clock-gen/records/2026-12-30-9um-hot-rerun.md).
 
 At `ff`/125 °C/1.20 V the full-window fast ramp reached 310 µs. The phases counted.
 The maximum sample gap was 0.500 ns over the 200 µs window.
 Worst overlap was 0.000 ns (limit 1 ns) and dead time
 was 10.027 ns (limit 5 ns).
 
-At `ff`/125 °C/1.08 V the 20 ns fast ramp reached its 310 µs stop. It counted in order.
-The corresponding brown-out attempt was interrupted before its stop time.
+At `bcs`/125 °C/1.32 V the full-window fast ramp reached 311 µs.
+All 39 measured handovers resolved in the 200 µs steady window, at a
+maximum sample gap of 0.500 ns. The phases counted, with 0.000 ns overlap
+and a 7.879 ns dead-time miss. The 20 ns KLU control also counted, with
+7.860 ns dead time. Brown-out timing at this point remains unverified.
+
+The standard fast ramps at `ff`/125 °C and 1.20 and 1.32 V, and at
+`bcs`/125 °C/1.20 V, reached their stops and counted in order. Each showed
+0.000 ns observed overlap. Dead times of 10.012, 8.415 and 9.337 ns missed
+the 5 ns limit. These decks sample only the last 20 µs of each steady window
+at 0.5 ns spacing.
+
+At `ff`/125 °C/1.08 V the earlier fast ramp counted to its 309 µs stop.
+The follow-up brown-out reached 715.6 µs and counted before the dip and after
+recovery. Observed overlap was zero in both windows. Dead time was 12.648 ns
+before the dip and 12.612 ns after recovery, both above the 5 ns limit.
 
 The 99-point reruns on both supply waveforms remain outstanding. The previous
 84/99 fast-ramp and 77/99 brown-out counting results apply to the 4.5 µm counter.

@@ -939,7 +939,7 @@ def convergence(a: dict, b: dict, windows) -> dict:
             out["conditions"].append(f"{field} unavailable")
         elif values[0] != values[1]:
             out["conditions"].append(f"{field} differs")
-    for field in ("pdk_install_sha256", "cpu_model", "backend"):
+    for field in ("pdk_install_sha256", "osdi_sha256", "cpu_model", "backend"):
         if a.get(field) != b.get(field):
             out["conditions"].append(f"{field} differs")
     for field in ("tmax_s", "tick_s"):
@@ -1122,6 +1122,23 @@ def sha256_of(path: Path) -> str | None:
     return hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else None
 
 
+def local_model_inputs() -> dict:
+    """Identify the compiled compact models that the local deck loads."""
+    identity: dict = {"pdk_version": pdk_version()}
+    root = os.environ.get("PDK_ROOT")
+    if root:
+        osdi = Path(root) / "ihp-sg13g2" / "libs.tech" / "ngspice" / "osdi"
+        hashes = {}
+        for name in OSDI:
+            path = osdi / f"{name}.osdi"
+            try:
+                hashes[path.name] = sha256_of(path)
+            except OSError:
+                hashes[path.name] = None   # keep ngspice's own diagnostic for an unreadable model
+        identity["osdi_sha256"] = hashes
+    return identity
+
+
 def run_inputs(u: Unit, netlist: str) -> dict:
     """Freeze the source identities and run conditions when generating a deck."""
     return {"netlist_sha256": hashlib.sha256(netlist.encode()).hexdigest(),
@@ -1246,6 +1263,7 @@ def run_local(out: Path, u: Unit, budget_s: float | None = None, started=None) -
     deck_path = directory / f"{u.uid}.spice"
     netlist = netlist_text(u)
     sources = run_inputs(u, netlist)
+    models = local_model_inputs()
     deck_path.write_text(deck(u, f"{u.uid}.raw", text=netlist))
     t0 = time.monotonic()
     with (directory / "stdout.txt").open("w") as so, (directory / "stderr.txt").open("w") as se:
@@ -1261,7 +1279,7 @@ def run_local(out: Path, u: Unit, budget_s: float | None = None, started=None) -
     wall = time.monotonic() - t0
     result = base_result(u, deck_path, (directory / "stdout.txt").read_text(errors="replace"),
                          (directory / "stderr.txt").read_text(errors="replace"), code, wall, sources=sources)
-    result.update(ngspice_version=ngspice_version(), pdk_version=pdk_version())
+    result.update(ngspice_version=ngspice_version(), **models)
     verdict = check_result(result, directory / f"{u.uid}.raw")
     write_json(directory / "verdict.json", verdict)
     write_json(directory / "result.json", result)
@@ -1282,7 +1300,7 @@ def attempt_dirs(out: Path) -> dict[str, Path]:
 
 
 def submit(out: Path, pattern: str = "", backend: str = "batch",
-           candidates: tuple[Unit, ...] = ALL_UNITS) -> int:
+           candidates: tuple[Unit, ...] = ALL_UNITS, *, submit_only: bool = False) -> int:
     """Write every matching deck and run the list through klt sim."""
     units = [u for u in candidates if re.search(pattern, u.uid)]
     if not units:
@@ -1298,7 +1316,7 @@ def submit(out: Path, pattern: str = "", backend: str = "batch",
         decks.mkdir(parents=True)
     except FileExistsError:
         raise SystemExit(busy) from None
-    local_inputs = {"pdk_version": pdk_version()} if backend == "local" else {}
+    local_inputs = local_model_inputs() if backend == "local" else {}
     entries, sources = [], {}
     for u in units:
         netlist = netlist_text(u)
@@ -1312,8 +1330,11 @@ def submit(out: Path, pattern: str = "", backend: str = "batch",
                          "decks": entries, "options": {"max_workers": WORKERS}})
     extra = (["--wait-for-capacity", os.environ.get("KLT_BATCH_CAPACITY_WAIT_S", CAPACITY_WAIT_S)]
              if backend == "batch" else ["--max-workers", "2"])
+    if submit_only:
+        extra.append("--submit-only")
+    report = out / ("receipt.json" if submit_only else "report.json")
     cmd = ["klt", "sim", str(request), "--backend", backend if backend == "batch" else "local-parallel",
-           *extra, "-o", str(out / "artifacts"), "--report-out", str(out / "report.json"),
+           *extra, "-o", str(out / "artifacts"), "--report-out", str(report),
            "--format", "json"]
     print(f"klt sim started ({len(units)} units, {backend})", flush=True)
     with (out / "stdout.json").open("w") as so, (out / "stderr.log").open("w") as se:
@@ -1427,6 +1448,8 @@ def collect(out: Path) -> dict[str, dict]:
             result["completed"] = False
             result["problems"] = problems + result["problems"]
         version = sent.get("pdk_version") if local else pdk.get("version")
+        if local and "osdi_sha256" in sent:
+            result["osdi_sha256"] = sent["osdi_sha256"]
         result.update(backend=backend, job_id=remote.get("job_id"),
                       instance_type=remote.get("instance_type"), cpu_model=worker.get("cpu_model"),
                       pdk_version=version or "unknown", pdk_install_sha256=pdk.get("sha256"),
