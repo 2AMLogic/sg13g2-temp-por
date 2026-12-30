@@ -215,23 +215,26 @@ def compare_counting(before: dict, after: dict) -> list[str]:
     lines = []
     for wave in ("fast10us", "brownout"):
         grid = [u.uid for u in run.grid_units(wave)]
-        # Like for like: a point with no grade is missing coverage, not a lost pass.
-        uids = [uid for uid in grid if uid in after]
-        ungraded = [uid for uid in grid if uid not in after]
-        missed = sum(bool(before.get(uid, {}).get("pass")) for uid in ungraded)
+        # Like for like: only points graded on both sides are compared. A point either
+        # side lacks is missing coverage, neither a pass nor a non-pass.
+        now_graded, was_graded = ([uid for uid in grid if uid in g and g[uid].get("collected") is not False]
+                                  for g in (after, before))
+        uids = [uid for uid in now_graded if uid in was_graded]
+        passed_now = {uid for uid in now_graded if after[uid].get("pass")}
+        passed_then = {uid for uid in was_graded if before[uid].get("pass")}
+        coverage = (f"This run graded {len(now_graded)} of {len(grid)} points ({len(passed_now)} passed "
+                    f"counting) and the baseline {len(was_graded)} of {len(grid)} ({len(passed_then)} passed).")
         if not uids:
-            baseline = sum(bool(before.get(uid, {}).get("pass")) for uid in grid)
-            lines += [f"**`{wave}`**: no point is graded, so no comparison is made. "
-                      f"The baseline passed counting at {baseline} of {len(grid)}.", ""]
+            lines += [f"**`{wave}`**: no point is graded on both sides, so no comparison is made. {coverage}", ""]
             continue
-        old = [uid for uid in uids if before.get(uid, {}).get("pass")]
-        new = {uid for uid in uids if after[uid].get("pass")}
+        old = [uid for uid in uids if uid in passed_then]
+        new = passed_now.intersection(uids)
         lost = [uid for uid in old if uid not in new]
-        if ungraded:
-            lead = (f"**`{wave}`**: partial coverage, {len(uids)} of {len(grid)} points graded. "
-                    f"Not graded: {len(ungraded)}, of which {missed} passed on the baseline. "
-                    f"On the graded points only, counting went from {len(old)} to {len(new)} "
-                    f"of {len(uids)}.")
+        if len(uids) < len(grid):
+            lead = (f"**`{wave}`**: partial coverage. {coverage} Graded on both: {len(uids)}. "
+                    f"On those only, counting went from {len(old)} to {len(new)} of {len(uids)}. "
+                    f"Baseline passes not graded now: {len(passed_then.difference(now_graded))}. "
+                    f"New passes not graded on the baseline: {len(passed_now.difference(was_graded))}.")
         else:
             lead = (f"**`{wave}`** went from {len(old)} of {len(grid)} to {len(new)} of {len(grid)} "
                     "meeting the counting conditions.")

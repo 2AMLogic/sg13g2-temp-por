@@ -154,8 +154,9 @@ class GridRecordTests(unittest.TestCase):
         after = {a.uid: {"pass": False, "completed": False, "solver_message": "Timestep too small"},
                  b.uid: {"pass": True}}
         lines = "\n".join(grid_record.compare_counting(before, after))
-        self.assertIn("partial coverage, 2 of 99 points graded", lines)
-        self.assertIn("Not graded: 97, of which 1 passed on the baseline", lines)
+        self.assertIn("This run graded 2 of 99 points (1 passed counting) and the baseline "
+                      "3 of 99 (3 passed). Graded on both: 2.", lines)
+        self.assertIn("Baseline passes not graded now: 1.", lines)
         self.assertIn("counting went from 2 to 1 of 2", lines)
         self.assertNotIn("of 99 to", lines)
         self.assertIn(f"`{a.uid}`", lines)
@@ -169,12 +170,24 @@ class GridRecordTests(unittest.TestCase):
         before = {u.uid: {"pass": True, "completed": True} for u in (*fast, *brown)}
         after = {u.uid: {"pass": True, "completed": True} for u in brown}
         lines = "\n".join(grid_record.compare_counting(before, after))
-        self.assertIn("**`fast10us`**: no point is graded, so no comparison is made. "
-                      "The baseline passed counting at 3 of 99.", lines)
+        self.assertIn("**`fast10us`**: no point is graded on both sides, so no comparison is made. "
+                      "This run graded 0 of 99 points (0 passed counting) and the baseline "
+                      "3 of 99 (3 passed).", lines)
         self.assertIn("**`brownout`** went from 99 of 99 to 99 of 99", lines)
         self.assertNotIn("coverage gap", lines)
         for u in fast:
             self.assertNotIn(u.uid, lines)
+
+    def test_grid_comparison_ignores_points_the_baseline_did_not_grade(self):
+        a, b, c = run.grid_units("brownout")[:3]
+        passed = {"pass": True, "completed": True}
+        disjoint = "\n".join(grid_record.compare_counting({a.uid: passed}, {b.uid: passed, c.uid: passed}))
+        self.assertIn("**`brownout`**: no point is graded on both sides", disjoint)
+        self.assertNotIn("counting went from", disjoint)
+        overlapping = "\n".join(grid_record.compare_counting(
+            {a.uid: passed}, {a.uid: passed, b.uid: passed}))
+        self.assertIn("counting went from 1 to 1 of 1.", overlapping)
+        self.assertIn("New passes not graded on the baseline: 1.", overlapping)
 
     def test_grid_comparison_reports_lost_convergence_of_a_failing_point(self):
         a, b = run.grid_units("brownout")[:2]
