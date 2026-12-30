@@ -10,6 +10,6 @@ Schematics (xschem).
 | `clock_gen.sch` / `clock_gen.spice` | Oscillator and phase divider for the core's `chop`, `p1`, `p2`, `p3`: a capacitor-loaded ring, C2MOS divide-by-two and a one-hot ring counter (issue #97); netlist exported with `klt netlist` |
 | `clock_gen-note.md` | Topology, start-up, why it simulates where the regenerative cuts did not, current, known limits |
 | `por_vref-sizing.md` | Bias currents, resistor values, headroom, current share, known limits |
-| `por_reset.sch` / `por_reset.spice` | Reset path with a switched hysteresis divider (issue #25), `CSN`/`CSP` comparator stage (issue #82; `CSN` gated by the pair output since #83), deglitch capacitor coupled to VDD through a released-state switch, rail-referenced filter clamp and stronger output inverters (issue #83) |
-| `por_reset-sizing.md` | Trip, hysteresis, filter timing at the joint extremes, the reset-filter timing budget and candidate comparison (#83), output at 0.4 V, current, known limits |
+| `por_reset.sch` / `por_reset.spice` | Reset path with a switched hysteresis divider (issue #25), `CSN`/`CSP` comparator stage (issue #82; `CSN` gated by the pair output since #83), deglitch capacitor coupled to VDD through a released-state switch, rail-referenced filter clamp and stronger output inverters (issue #83). A bypassed resistor in the comparator buffer pull-up delays release after a fault (issue #162) |
+| `por_reset-sizing.md` | Trip, hysteresis, filter timing at the joint extremes, the reset-filter timing budget and candidate comparison (#83), output at 0.4 V, released current and fault-return timing (#162), known limits |
 | `xschemrc` | PDK symbol path for `klt netlist --rcfile` |
