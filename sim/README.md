@@ -63,6 +63,11 @@ to the rows 4a–4c tally. Retries count once. A missing report or a failed
 unit contributes six **No run** entries unless a verified run supplies that
 unit. The archive lists the expected IDs in `expected.json.gz`.
 
+`python3 sim/reset-path/waveforms.py OUT RECORD_ID` runs `dip_probe.py`'s deck
+locally for the earlier export and the current one (the cold `wcs` step from
+1.08 V and the dip at 1.32 V) and records their comparator, filter and pin
+waveforms.
+
 When recording a partial reset-path campaign, pass a nonblank
 `--subset-reason` to `sim/reset-path/run.py record`. This includes a campaign
 with a fleet refusal and no completed units. Use the output directory of the

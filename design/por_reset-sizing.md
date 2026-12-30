@@ -15,6 +15,11 @@ fault bottom, which had left six units unscored, and probes a second stage
 gated by the pair output for the step (*Fault bottom at seven digits…*).
 No spec row is claimed.
 
+**The current circuit** is the one adopted in *Adopted clamp netlist* at the
+end of this note (`b3add643…`). It meets the 0.40 V step at all 99 `full`
+units. The sections between here and there are the history that led to it,
+and their device values and statements about "the export" are of their date.
+
 Schematic: `por_reset.sch`; netlist: `por_reset.spice` (regenerate or check
 from `design/`):
 
@@ -43,11 +48,11 @@ quoted below is a hand estimate at `tt`, 27 °C, 1.2 V unless a record is cited.
   (2 µm / 2 µm) with `RBIAS` (670 kΩ) to `vdd`. `oa` high means `vsense > vref`
   (released). A second stage, `CSP`/`CSN`, turns `oa` into `cmp_b` (low =
   released): `CSP` (10 µm / 1 µm) is a copy of `P1` with its gate on `oa`, over
-  `CSN` (2 µm / 2 µm), a copy of `NB` on the same bias gate. The stage decides
-  where `CSP` carries what `CSN` sinks, which by construction is at `oa = na`,
-  the level the OTA output takes when the pair's currents are equal (issue
-  #82, below). One CMOS inverter `IANB`/`IAPB` (1 µm NMOS, 3 µm PMOS, 0.5 µm
-  gates) then gives `cmp` (high = released). Until issue #82 the first stage
+  `CSN` (0.5 µm / 2 µm), **gated by `oa` since #83**. Until then `CSN` was a
+  copy of `NB` on the bias gate, and the stage decided at `oa = na` (issue
+  #82, below); it no longer does. One CMOS inverter `IANB`/`IAPB` (20 µm
+  NMOS, 3 µm PMOS, 0.5 µm gates; the NMOS was 1 µm before #83's last
+  increment) then gives `cmp` (high = released). Until issue #82 the first stage
   was an inverter with a 1 µm NMOS and a 9 µm PMOS; the narrower differential
   pair lowers its common source voltage for a given tail current.
 - **Deglitch (first cut).** `RF` (330 kΩ) from `cmp` to `flt`, `CF` (MIM
@@ -59,7 +64,13 @@ quoted below is a hand estimate at `tt`, 27 °C, 1.2 V unless a record is cited.
   `IBN`/`IBP` 20 µm / 12 µm at 0.5 µm. See *Cold-start revision*. **Revised
   again in #83**: `CF` 3.04 pF to `vss` and `C2` 2.0 pF to `vdd` through
   `PS` (4 µm / 0.5 µm PMOS, gate on `rst_i`: on when released). See *Switched
-  coupling capacitor*.
+  coupling capacitor*. **As adopted**: `RF` 550 µm of 1 µm `rppd`, `CF`
+  38 µm square to `vss`, `C2` two 70.71 µm square MIM devices through `PS`,
+  `IBN` ×8, `IBP` ×12, `ON` ×2.
+- **Rail-referenced clamp (#83).** `PK` (16 µm / 0.5 µm PMOS, gate `vdd`,
+  source `flt`) turns on when `vdd` falls below the filter node and raises
+  `kx`, the gate of `NK` (1 µm / 2 µm), which discharges `flt`. `NKV`
+  (0.3 µm / 4 µm, gate `vdd`) holds `kx` low otherwise.
 - **Low-voltage assertion path.** A low comparator output discharges `flt`
   through `RF`. If the comparator stops driving, `RPD` discharges `flt`
   with a longer time constant. Reaching valid low during a step depends
@@ -1450,6 +1461,10 @@ path does.
 
 ## Supply current
 
+**The adopted circuit draws 4.84 to 22.14 µA released over the campaign,
+above the proposed 10 µA at 18 of 99 units** (earlier export: 4.83 to
+13.20 µA, 6 units). The breakdown below is the first cut's.
+
 About 6.35 µA released at 1.2 V at `tt` 27 °C, measured in the first
 record and unchanged by issue #82: divider 1.0 µA, tail 2.7 µA, bias branch
 1.4 µA, the `CSN`/`CSP` stage 1.4 µA, `RPD` 0.33 µA. Asserted, the divider
@@ -1459,6 +1474,10 @@ leaves no room; the first saving is the divider (a 0.4 µA divider costs 2.5×
 the resistor area).
 
 ## Area (not laid out)
+
+**The adopted circuit is 20,584 µm²** on the basis of resistor bodies, MOS and
+MIM plates without spacing (resistor bodies 8,868, MOS 272, MIM 11,444),
+7,799 µm² above the earlier export. The estimate below is the first cut's.
 
 Resistor bodies about 10,200 µm² (divider 4.5 mm of 1 µm `rppd`, `RPD` 6.4 mm
 and `RBIAS` 1.3 mm of 0.5 µm), the MIM 2,952 µm², MOS about 1,500 µm²: near 15,000 µm² before
@@ -2253,3 +2272,47 @@ quasi-static sweep and supply current to the probe before another full
 campaign. The lowest step voltage the export meets with deadline and hold is
 unchanged from the probes above; for this candidate it is unverified at the
 unrun points.
+
+## Adopted clamp netlist (#83, twelfth increment)
+
+`design/por_reset.sch` / `.spice` are now the candidate of the two sections
+above. `klt netlist` of the adopted schematic gives SHA-256
+`b3add64369bbc5186b0242e63c549ae9b7a0babe3284775d14b05a468e6df00f`, the same
+bytes the
+[candidate campaign](../sim/reset-path/records/2026-12-30-csn05-campaign.md)
+ran on (99 `full`, 33 `nocap`, 33 `nohys` units), so that record is the
+export's campaign; it was not rerun. `python3 sim/reset-path/grid.py` replays
+it against the committed netlist and bench. The earlier export is pinned as
+`sim/reset-path/candidates/export_975cc744.spice`.
+
+| Smallest signed margin over the 99 units | Value | Unit |
+|---|---:|---|
+| 4a, pin above half-rail through the 1 µs dip | 0.282 V | `full_fs_125_132` |
+| 4b at 0.60 V, inside 3 µs | 0.356 µs | `full_res_wcs_125_132` |
+| 4b at trip − 50 mV, inside 3 µs | 0.254 µs | `full_res_wcs_125_132` |
+| 4c step, inside 3 µs | 0.295 µs | `full_res_wcs_125_132` |
+| 4c step, highest pin after the deadline, under 0.20 V | 198.4 mV | `full_wcs_m40_132` |
+| 4d fast return from 0.60 V, against the 1 µs floor | −0.841 µs | `full_bcs_m40_132` |
+| 4d fast return from trip − 50 mV, against the 1 µs floor | −0.848 µs | `full_res_wcs_125_132` |
+
+Because every unit meets the 0.40 V step, deadline and hold, no lower
+"lowest tested step" needs stating.
+
+**Every miss and unscored result** (no run missing), all against the proposed
+row 4d:
+
+- Both fast returns release early at all 99 units, as on the earlier export:
+  the pin leaves 0.20 V 0.29 to 0.48 µs after the recovery edge starts.
+- 10 µs paused startup: outside at all 99. 100 µs paused startup: outside at
+  61, unscored at 38.
+- 12 V/s startup: unscored at all 99.
+
+The unit lists are those of `grid.py`; causes are in the campaign record.
+
+**Waveforms.** [Comparator, filter and loaded pin](../sim/reset-path/records/2026-12-30-adopted-waveforms.md)
+through the cold `wcs` step from 1.08 V and the dip at 1.32 V, for both
+netlists, each against its own measured falling trip. The step asserts in
+2.293 µs from overdrive entry (earlier export 35.664 µs).
+
+**Open.** The released current over the proposed 10 µA, the early fast
+returns, mismatch and layout parasitics.
