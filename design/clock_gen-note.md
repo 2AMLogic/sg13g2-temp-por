@@ -137,8 +137,21 @@ limit. Until then the revision trades a hot-corner overlap failure for a
 dead-time miss.
 
 The sweep has not been run, so no smaller size is ruled out. A later fleet
-submission launched only one of seven grid jobs (25 of 198 decks), with no
-grades yet: [launch record](../sim/clock-gen/records/2026-12-30-9um-grid-launch.md).
+submission launched only one of seven grid jobs (25 of 198 decks):
+[launch record](../sim/clock-gen/records/2026-12-30-9um-grid-launch.md).
+
+## Brown-out results from the one launched grid job
+
+The [25 brown-out points](../sim/clock-gen/records/2026-12-30-9um-brownout-job1.md)
+all reached their stop time, and 22 met the counting conditions. No overlap was
+observed at any of them. All 25 missed the 5 ns dead-time limit (5.41 to
+11.45 ns). At `ff`/125 °C, overlap went from 3.39 µs (1.20 V) and 5.16 µs
+(1.32 V) on the 4.5 µm counter to none observed, with 10.01 and 8.42 ns dead time.
+
+The three counting non-passes (`sf`/125 °C/1.20 V, `fs`/125 °C/1.08 and 1.20 V)
+did not resolve the `p3` to `p1` handover in the fine-sampled window. They were
+not passes on the 4.5 µm counter either. The other 74 brown-out points, including
+`ff`/125 °C/1.08 V in this campaign, have no grade from it.
 
 ## Start-up of the original generator
 

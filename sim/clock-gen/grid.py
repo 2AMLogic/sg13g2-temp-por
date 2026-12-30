@@ -39,7 +39,8 @@ def submit(out: Path, wave: str, pattern: str = "", *, full_window: bool = False
     if not units:
         print(f"no grid units match {pattern!r}", file=sys.stderr)
         return 2
-    size = run.WORKERS if full_window else CHUNK[wave]
+    # A whole-window deck can take most of the job ceiling, so it gets its own job.
+    size = 1 if full_window else CHUNK[wave]
     chunks = [tuple(units[i:i + size]) for i in range(0, len(units), size)]
     base = out / (f"fullwindow-{wave}" if full_window else wave)
     existing = [int(m[1]) for path in base.glob("job*") if (m := re.match(r"job(\d+)", path.name))]
@@ -68,9 +69,9 @@ def collect(out: Path) -> int:
 
 
 def main(argv: list[str]) -> int:
-    submit_only = argv[:1] in (["submit"], ["timing"]) and argv[-1:] == ["--submit-only"]
+    submit_only = argv[:1] in (["submit"], ["timing"]) and "--submit-only" in argv
     if submit_only:
-        argv = argv[:-1]
+        argv = [a for a in argv if a != "--submit-only"]
     if argv[:1] in (["submit"], ["timing"]) and len(argv) in (3, 4):
         return submit(Path(argv[1]).resolve(), argv[2], argv[3] if len(argv) == 4 else "",
                       full_window=argv[0] == "timing", submit_only=submit_only)

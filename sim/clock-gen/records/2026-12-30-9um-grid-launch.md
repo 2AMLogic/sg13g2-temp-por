@@ -45,3 +45,10 @@ klt sim request.json --backend batch --attach klt-sim-84a7513b8f11 -o artifacts 
 
 Then, from the repository root, `python3 sim/clock-gen/grid.py collect OUT` and
 `grid.py record OUT ID 2026-12-29-grid-99pt`.
+
+## Later: the launched job was collected
+
+`klt-sim-84a7513b8f11` finished (`done`, 2116 s elapsed, not stopped by the ceiling).
+All 25 decks were attached and graded. See the
+[brown-out record](2026-12-30-9um-brownout-job1.md). The "no grades" statements above
+describe the state at launch.

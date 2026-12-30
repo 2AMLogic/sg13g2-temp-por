@@ -193,6 +193,21 @@ class GridRecordTests(unittest.TestCase):
             self.assertEqual(grid.submit(self.out, self.fast.wave, f"^{self.fast.uid}$"), 0)
         self.assertEqual(submit.call_args.args[0].name, "job11")
 
+    def test_each_whole_window_deck_is_its_own_job(self):
+        wave = run.FULL_WINDOW_UNITS[0].wave
+        units = [u for u in run.FULL_WINDOW_UNITS if u.wave == wave]
+        with patch.object(grid.run, "submit", return_value=0) as submit:
+            self.assertEqual(grid.submit(self.out, wave, full_window=True), 0)
+        self.assertEqual(sorted(u.uid for c in submit.call_args_list for u in c.kwargs["candidates"]),
+                         sorted(u.uid for u in units))
+        self.assertEqual({len(c.kwargs["candidates"]) for c in submit.call_args_list}, {1})
+
+    def test_submit_only_is_recognised_before_the_positionals(self):
+        with patch.object(grid, "submit", return_value=0) as submit:
+            self.assertEqual(grid.main(["submit", "--submit-only", str(self.out), self.fast.wave]), 0)
+        self.assertEqual(submit.call_args.args[1], self.fast.wave)
+        self.assertTrue(submit.call_args.kwargs["submit_only"])
+
     def test_detached_grid_saves_receipt_separately_from_collectable_report(self):
         for verb, unit in (("submit", self.fast), ("timing", run.FULL_WINDOW_UNITS[0])):
             with self.subTest(verb=verb), patch.object(grid.run.subprocess, "call", return_value=0) as klt:
