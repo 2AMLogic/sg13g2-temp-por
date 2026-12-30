@@ -136,32 +136,49 @@ side between 4.5 and 9 µm for the smallest one that holds at `ff`/`bcs`
 limit. Until then the revision trades a hot-corner overlap failure for a
 dead-time miss.
 
-The sweep has not been run, so no smaller size is ruled out. A later fleet
-submission launched only one of seven grid jobs (25 of 198 decks):
-[launch record](../sim/clock-gen/records/2026-12-30-9um-grid-launch.md).
+The sweep has not been run, so no smaller size is ruled out. Two later fleet
+submissions each launched one 25-deck brown-out grid job and no `fast10us`
+job ([first](../sim/clock-gen/records/2026-12-30-9um-grid-launch.md),
+[second](../sim/clock-gen/records/2026-12-30-9um-brownout-second-launch.md)).
+Eight whole-window hot-point decks were
+[also launched](../sim/clock-gen/records/2026-12-30-9um-fullwindow-launch.md);
+their results are not collected here.
 
-## Brown-out results from the one launched grid job
+## Brown-out results on the 9 µm counter
 
-The [25 brown-out points](../sim/clock-gen/records/2026-12-30-9um-brownout-job1.md)
-all reached their stop time, and 22 met the counting conditions. No overlap was
-observed at any of them. All 25 missed the 5 ns dead-time limit (5.41 to
-11.45 ns). At `ff`/125 °C, overlap went from 3.39 µs (1.20 V) and 5.16 µs
-(1.32 V) on the 4.5 µm counter to none observed, with 10.01 and 8.42 ns dead time.
+Three jobs graded 53 distinct points of the 99:
+[first grid job](../sim/clock-gen/records/2026-12-30-9um-brownout-job1.md) (25),
+[second grid job](../sim/clock-gen/records/2026-12-30-9um-brownout-job2.md) (25)
+and the three
+[`bcs`/125 °C points](../sim/clock-gen/records/2026-12-30-9um-brownout-bcs125.md).
+Of the 53, 52 reached their stop time and 47 met the counting conditions. No
+overlap was observed at any finished point. All 52 missed the 5 ns dead-time
+limit (5.41 to 11.76 ns). At `ff`/125 °C, overlap went from 3.39 µs (1.20 V)
+and 5.16 µs (1.32 V) on the 4.5 µm counter to none observed, with 10.01 and
+8.42 ns dead time.
 
-The three counting non-passes (`sf`/125 °C/1.20 V, `fs`/125 °C/1.08 and 1.20 V)
-did not resolve the `p3` to `p1` handover in the fine-sampled window. They were
-not passes on the 4.5 µm counter either. The other 74 brown-out points, including
-`ff`/125 °C/1.08 V, were not in that job.
+The six counting non-passes are:
 
-A second job ran the three [`bcs`/125 °C brown-out points](../sim/clock-gen/records/2026-12-30-9um-brownout-bcs125.md).
-At 1.08 and 1.20 V they counted, with no observed overlap and 11.76 and 9.34 ns
-dead time. At 1.32 V the run aborted at 17.52 µs (`Timestep too small`,
-`xdut.ro2`, the solver-dependent stop described above), so brown-out at that
-point is still unverified. Across the two jobs, 28 of 99 brown-out points were
-run; the other 71 have no grade from these jobs. Compared like for like,
-none of the 28 lost a counting pass; the
-[comparison correction](../sim/clock-gen/records/2026-12-30-9um-comparison-correction.md)
-supersedes the full-grid totals printed in those two records.
+- `sf`/125 °C/1.20 V and `fs`/125 °C/1.08 and 1.20 V: the `p3` to `p1`
+  handover did not resolve in the fine-sampled window.
+- `res_wcs`/125 °C/1.08 and 1.20 V: the fine-sampled window did not resolve all
+  three handovers.
+- `bcs`/125 °C/1.32 V: the run aborted at 17.52 µs (`Timestep too small`,
+  `xdut.ro2`, the solver-dependent stop described above), so brown-out at that
+  point is still unverified.
+
+The other 46 brown-out points, including `ff`/125 °C/1.08 V (run separately
+above), have no grade from these jobs.
+
+Against [the 4.5 µm grid](../sim/clock-gen/records/2026-12-29-grid-99pt.md), on
+the 53 points graded on both, counting went from 41 to 47 and no previous pass
+was lost. Of the 49 that finished on both, overlap misses went from 4 to 0 and
+dead-time misses from 10 to 49. These figures are the combined comparison at
+the end of the second grid job's record. It covers more points than, and
+replaces, the 28-point
+[comparison correction](../sim/clock-gen/records/2026-12-30-9um-comparison-correction.md),
+which still supersedes the full-grid totals printed in the first grid job's
+and `bcs` records.
 
 ## Start-up of the original generator
 
