@@ -7,7 +7,7 @@ generic sim-harness-core, extended in place for this block -- see
 
 | Path | What |
 |---|---|
-| `harness/` | Deck composition, PVT grid, evidence records; `graders.py` (waveform graders), `smoke.py` (ideal-deck smoke run), `tests/` (hermetic unit tests) |
+| `harness/` | Deck composition, PVT grid; `graders.py` (waveform graders), `smoke.py` (ideal-deck smoke run), `tests/` (hermetic unit tests) |
 | `pdk.json` | IHP-Open-PDK wiring: variant, per-family corner libraries, OSDI modules |
 | `toolchain.json` | Pins: PDK `0.3.0`, ngspice >= 46, Python 3.10 |
 | `limits.json` | Grader limits -- **placeholders** until issue #1's spec is ratified |
@@ -28,8 +28,8 @@ python3 -m unittest discover -s sim/harness/tests  # from the repo root; hermeti
 Records (`<slug>/records/`), evidence bundles (`<slug>/corners/`) and
 netlist snapshots are append-only evidence; the only records against
 a design so far are `por-vref-startup/records/`, `por-vref-brownout/records/`,
-`temp-core/records/`, `reset-path/records/` and `clock-gen/records/`. Scratch workspaces (`<slug>/_build/`,
-`<slug>/_selftest/`) are git-ignored and never evidence.
+`temp-core/records/`, `reset-path/records/` and `clock-gen/records/`. Scratch workspaces (`<slug>/_build/`)
+are git-ignored and never evidence.
 
 Each reset-path batch job reserves 120 s for startup and allows 3300 s per
 deck. The 3600 s fleet ceiling fits one wave of up to eight decks in parallel

@@ -6,17 +6,12 @@ GENERIC CORE:
   ``sf``) most open PDKs ship a ``.lib`` section for, registered below as
   ``CORNER_SETS["mos"]``. ``CORNER_SETS["tt"]`` is the reduced,
   single-corner smoke-test set (not a valid evidence matrix on its own).
-- :class:`Corner`, :class:`PvtPoint`, :func:`build_grid`, :func:`supply_points`,
-  :func:`resolve_corners` -- the PVT-grid arithmetic itself (a corner ×
-  temperature × supply full factorial, in a stable order).
-- :func:`select_corner_names` -- which selection a run uses: an explicit
-  ``--corners`` override, else the testbench manifest's ``corners``, else
-  :data:`DEFAULT_CORNER_SET`. Empty or unknown selections are a
+- :class:`Corner`, :class:`PvtPoint`, :func:`build_grid`, :func:`supply_points`
+  -- the PVT-grid arithmetic itself (a corner × temperature × supply full
+  factorial, in a stable order).
+- :func:`resolve_corners` turns corner or set names into corners, and ``None``
+  into :data:`DEFAULT_CORNER_SET`. Empty or unknown selections are a
   :class:`CornerSelectionError`, never a silent fallback.
-- :func:`sabotage` -- the harness's negative control: forces every corner's
-  sections to typical so a corner-runner self-test can prove that switching
-  corners actually changes what gets simulated, rather than silently
-  simulating typical everywhere no matter what was asked for.
 
 EXTENSION POINT -- corner sections don't generalize across PDKs (a PDK's
 ``.lib`` section names for "fast", "slow", or a device family other than MOS
@@ -53,8 +48,8 @@ device axis on its own, so besides the five MOS corners this block registers
 HBT typical) and ``hbt_bcs`` / ``hbt_wcs`` (HBT alone skewed). Corner set
 ``spec`` is those nine in the spec table's order -- the selection a record
 against the §4 grid names -- and ``spec_mm`` their mismatch twins. ``spec``
-is this block's :data:`DEFAULT_CORNER_SET`, and a run holding neither set in
-full is a subset of the mandated matrix (:data:`REQUIRED_CORNER_SETS`).
+is this block's :data:`DEFAULT_CORNER_SET`. A block experiment's manifest must
+select one of the two in full (:data:`REQUIRED_CORNER_SETS`).
 
 Each deterministic corner has a ``_mm`` twin that selects the PDK's
 ``*_mismatch`` sections -- the same skews with the per-instance
@@ -138,8 +133,8 @@ CORNER_SETS: dict[str, tuple[str, ...]] = {
 #: devices that set the spec, so the whole grid is what a run gets unasked
 #: (``spec/decision-records/DR-0002-spec-corner-set.md``).
 DEFAULT_CORNER_SET = "spec"
-#: A run covers the process axis of the mandated matrix only if it holds every
-#: corner of at least one of these sets (see report.matrix_conformance).
+#: A selection covers the process axis of the mandated matrix only if it holds
+#: every corner of at least one of these sets.
 REQUIRED_CORNER_SETS: tuple[str, ...] = ("spec", "spec_mm")
 
 
@@ -221,47 +216,11 @@ class CornerSelectionError(KeyError, ValueError):
     Subclasses ``KeyError`` (what :func:`resolve_corners` raised for unknown
     names before) and ``ValueError`` (what manifest validation raises), so
     existing ``except`` clauses keep working. ``str()`` is the plain message,
-    not ``KeyError``'s quoted repr, so a CLI can print it as-is.
+    not ``KeyError``'s quoted repr, so it can be printed as-is.
     """
 
     def __str__(self) -> str:
         return str(self.args[0]) if self.args else ""
-
-
-def parse_corner_list(text: str) -> list[str]:
-    """Split a comma-separated ``--corners`` value into names.
-
-    Surrounding whitespace is ignored; an empty value or an empty element
-    (``""``, ``"mos,"``, ``" , "``) is a :class:`CornerSelectionError` rather
-    than silently meaning "the default".
-    """
-    names = [part.strip() for part in text.split(",")]
-    if not any(names):
-        raise CornerSelectionError("empty corner selection; name at least one corner or corner set")
-    if not all(names):
-        raise CornerSelectionError(f"corner selection {text!r} contains an empty name")
-    return names
-
-
-def select_corner_names(
-    cli_names: list[str] | tuple[str, ...] | None,
-    manifest_names: list[str] | tuple[str, ...] | None,
-) -> list[str]:
-    """Which corner / corner-set names a run should use.
-
-    Precedence: an explicit CLI selection (``cli_names`` not ``None``) wins;
-    otherwise the testbench manifest's ``corners`` selection; otherwise the
-    generic :data:`DEFAULT_CORNER_SET`. A selection that is present but
-    empty is an error, never a fallback to the next source.
-    """
-    for source, names in (("--corners", cli_names), ("manifest 'corners'", manifest_names)):
-        if names is None:
-            continue
-        names = list(names)
-        if not names:
-            raise CornerSelectionError(f"{source}: empty corner selection")
-        return names
-    return [DEFAULT_CORNER_SET]
 
 
 def resolve_corners(names: list[str] | tuple[str, ...] | None) -> list[Corner]:
@@ -294,26 +253,6 @@ def resolve_corners(names: list[str] | tuple[str, ...] | None) -> list[Corner]:
             seen.add(corner_name)
             resolved.append(CORNERS[corner_name])
     return resolved
-
-
-def sabotage(corner_list: list[Corner]) -> list[Corner]:
-    """Return the same corner *names* with every section forced to typical.
-
-    This is the harness's negative control, not a feature: it reproduces the
-    exact silent failure mode a corner sweep is most exposed to -- a runner
-    that appears to sweep process corners but actually simulates typical
-    everywhere (wrong model include, ignored parameter, wrong section name).
-    A self-test should run once normally and once sabotaged; the sabotaged
-    run's per-axis sensitivity checks (see report.axis_sensitivity) MUST
-    fail. If they pass, corner switching is not taking effect and every
-    downstream evidence record is worthless. Force ``--no-write`` whenever
-    this is used -- a sabotaged run must never enter the evidence tree.
-    """
-    typical = CORNERS["tt"].sections
-    return [
-        Corner(name=corner.name, sections=typical, description=f"SABOTAGED ({corner.description})")
-        for corner in corner_list
-    ]
 
 
 def supply_points(

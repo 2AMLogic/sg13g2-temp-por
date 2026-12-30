@@ -690,8 +690,8 @@ def _manifest_corners(manifest: dict, path: Path) -> tuple[str, ...]:
     means a non-empty JSON array of non-blank corner / corner-set names --
     an empty array or a bare string is refused here rather than silently
     running some other matrix. Whether each name is *registered* is checked
-    when the CLI resolves the selection (corners.resolve_corners), so a
-    block's own ``register_corner_set()`` calls are honoured.
+    by corners.resolve_corners, not here, so a block's own
+    ``register_corner_set()`` calls are honoured.
     """
     if "corners" not in manifest:
         return (DEFAULT_CORNER_SET,)
@@ -916,9 +916,7 @@ def freeze(tb: Testbench, directory: str | Path) -> Path:
     point ``tb`` at them: every deck composed afterwards includes the frozen
     fragment, so editing the original files mid-run changes nothing.
 
-    Call before launching any point. A recorded run freezes into its reserved
-    evidence bundle (``corners/<record-id>/frozen/``); a disposable run into
-    its scratch workspace. Returns the directory (absolute). Raises OSError
+    Call before launching any point. Returns the directory (absolute). Raises OSError
     on failure.
     """
     out = Path(os.path.abspath(directory))

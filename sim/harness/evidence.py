@@ -7,11 +7,9 @@ that states a measured value plus how it was obtained), and
 :class:`BaseExtensions` -- an open, append-only-safe bag for whatever
 record-level fields a block's own evidence convention needs beyond the base
 fields already on ``testbench.Testbench`` (claim, netlist_provenance,
-measure, checks, ...) and ``report.build_record``'s own fields (grid,
-summary, sensitivity, environment). ``extra`` and ``notes`` round-trip
-through a ``tb.json`` manifest's ``evidence`` block untouched, and render as
-plain bullet lines in the Markdown record -- so a fresh block gets a working
-evidence path with zero schema fields of its own before it has decided what
+measure, checks, ...). ``extra`` and ``notes`` round-trip through a
+``tb.json`` manifest's ``evidence`` block untouched -- so a fresh block can
+state them with zero schema fields of its own before it has decided what
 those fields are.
 
 EXTENSION POINT -- once a block has ratified its own evidence convention
@@ -33,8 +31,7 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass, field
 
 #: A run is either checked against a pass/fail spec (the common case) or
-#: states a measured value plus its provenance ("characterization" --
-#: sim/harness/report.py's Markdown record renders the two differently).
+#: states a measured value plus its provenance ("characterization").
 RECORD_KINDS: tuple[str, ...] = ("corner-matrix", "characterization")
 
 
@@ -86,22 +83,6 @@ class BaseExtensions:
 
     def as_dict(self) -> dict:
         return asdict(self)
-
-    def render_lines(self) -> list[str]:
-        """Extension fields, as Markdown record bullets.
-
-        Ordered to sit between the base fields (claim, statistical
-        convention) and the result. A block replacing this class controls
-        this ordering itself; see the module docstring.
-        """
-        lines: list[str] = []
-        if self.data_provenance:
-            lines.append(f"- **Data provenance**: {self.data_provenance}")
-        for key, value in self.extra.items():
-            lines.append(f"- **{key}**: {value}")
-        for note in self.notes:
-            lines.append(f"- **Note**: {note}")
-        return lines
 
 
 #: Manifest (``tb.json``) key -> :class:`BaseExtensions` attribute.

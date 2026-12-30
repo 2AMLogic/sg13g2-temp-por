@@ -1,8 +1,7 @@
 # sim-harness-core
 
 The generic ~40% of an analog canary's `sim/` harness — PDK resolution, the
-classic five-corner MOS sweep, fragment-based ngspice deck composition, and
-append-only evidence recording. Scaffolded by `everyblock/scaffold.sh` into
+classic five-corner MOS sweep and fragment-based ngspice deck composition. Scaffolded by `everyblock/scaffold.sh` into
 `sim/harness/` for the `analog` and `mixed-signal` variants (block and chip
 kind alike), so a new canary starts from working generic mechanics instead
 of re-deriving the split between generic and block-specific by hand-reading
@@ -19,20 +18,19 @@ re-derive it.
 | Module | Generic core covers |
 |---|---|
 | `pdk.py` | PDK discovery: env var / `PDK_ROOT` / `sim/pdk.local.json` / `sim/pdk.json` / built-in search-root resolution order. PDK name, variant scheme, and model-file paths come from `sim/pdk.json` (block-authored config, not part of this package) rather than being hardcoded: the default `model_lib`, optional per-family corner libraries (`family_libs`), OSDI modules (`osdi`) and the install's revision marker (`version_file`). A candidate directory counts as the PDK only when every configured library and module exists. |
-| `corners.py` | The classic five MOS process corners (`tt`/`ff`/`ss`/`fs`/`sf`) as set `mos`, plus the PVT-grid arithmetic (`Corner`, `PvtPoint`, `build_grid`, `supply_points`, `resolve_corners`) and the `sabotage()` negative control. Configured for IHP SG13G2: `FAMILIES` is `mos_lv`/`mos_hv`/`hbt`/`res`/`cap` and the built-in corners carry the PDK's own `.lib` section names; `bcs`/`wcs`, the target spec §4 single-axis corners `res_bcs`/`res_wcs`/`hbt_bcs`/`hbt_wcs`, the `<name>_mm` mismatch twins, `tt_stat` and the sets `sg13g2`/`mos_mm`/`sg13g2_mm`/`spec`/`spec_mm` are registered at import; `spec` is the default. |
+| `corners.py` | The classic five MOS process corners (`tt`/`ff`/`ss`/`fs`/`sf`) as set `mos`, plus the PVT-grid arithmetic (`Corner`, `PvtPoint`, `build_grid`, `supply_points`, `resolve_corners`). Configured for IHP SG13G2: `FAMILIES` is `mos_lv`/`mos_hv`/`hbt`/`res`/`cap` and the built-in corners carry the PDK's own `.lib` section names; `bcs`/`wcs`, the target spec §4 single-axis corners `res_bcs`/`res_wcs`/`hbt_bcs`/`hbt_wcs`, the `<name>_mm` mismatch twins, `tt_stat` and the sets `sg13g2`/`mos_mm`/`sg13g2_mm`/`spec`/`spec_mm` are registered at import; `spec` is the default. |
 | `toolchain.py` | Toolchain pin/drift checking against `sim/toolchain.json` (PDK version, ngspice floor, Python floor). Fully generic already — no block-specific content. |
 | `testbench.py` | The `tb.json` manifest schema: netlist-fragment discipline (forbidden directives and reserved PVT parameter names the harness owns), `checks` validation, `netlist_provenance` semantics. Fully generic already. |
-| `runner.py` | `compose_deck()` — assembles one complete ngspice deck from a testbench fragment, the resolved PDK's models (each family from its own corner library, OSDI modules loaded with `pre_osdi` ahead of the first analysis), and one PVT point's corner sections; a `waveform` testbench also gets a `wrdata` of its vectors. `run_point()` / `run_grid()` execute it, parse measurements and keep the waveform file. |
+| `runner.py` | `compose_deck()` — assembles one complete ngspice deck from a testbench fragment, the resolved PDK's models (each family from its own corner library, OSDI modules loaded with `pre_osdi` ahead of the first analysis), and one PVT point's corner sections; a `waveform` testbench also gets a `wrdata` of its vectors. `run_point()` executes it, parses measurements and keeps the waveform file. |
 | `measurements.py` | `read_measurements()` — one deck's stdout as a `{name: value}` dictionary: every `<name> = <number>` line, with or without the `at=` / `from= ... to=` fields `meas` prints after the number. A `names` set keeps only the listed results; a `prefix` is removed from the printed name to form the key (so `m_x` and `x` share a key and the later line wins). The campaign recorders bind it with their own naming policy: `sim/temp-core/record.py` strips `m_` and `sim/por-vref-startup/record.py` strips nothing (each with `functools.partial`); `sim/reset-path/record.py` takes the defaults as they are, unfiltered and unprefixed. Looser on purpose than `runner.parse_measurements()`, which wants a whole `m_<name> = <number>` line. |
 | `graders.py` | **Block-specific.** The waveform graders (`grade_thresholds`, `grade_temperature`), the `Waveform` container and its `wrdata` loader, and the `Limits` loader — every bound comes from `sim/limits.json`, none is hardcoded. The `RST_N` checks of spec §3 (P1–P4) live in `por_checks.py`, not here. |
 | `supply.py` | **Block-specific.** The spec §3 supply ramps and dips: generator, deck renderer (fine step inside the dip window only) and measurement of the simulated supply. See `sim/por-supply/`. |
 | `por_checks.py` | **Block-specific.** Checks P1–P4 of spec §3 against each sample's own trips; bounds come from `sim/por-supply/limits.json` (proposed targets). |
 | `por_vref.py` | **Block-specific.** The edits both `por_vref` campaigns (`sim/por-vref-startup/`, `sim/por-vref-brownout/`) make to the exported reference `design/por_vref.spice`: `export_lines()` drops the export's `**` comment and `*.` directive lines and, on request, simulates Q3 without self-heating (`selft=0`); `split_startup()` checks the circuit against the one `STARTUP` device list, refuses a netlist that lacks one of them and splits those devices out in their original order (the brown-out bench puts them back under `.if (dc_calibration)` for its DC calibration). Each runner keeps its own variant entry point around the two. For the two recorders, `abort_line()` picks the engine line that says why an analysis stopped and `status_label()` formats the status, diagnostic codes and exit code that unfinished units are grouped by. |
 | `smoke.py` | **Block-specific.** The ideal-deck smoke run: the `sim/smoke-*/` testbenches through `run_point` once each, graded by `graders.py`. |
-| `evidence.py` | `BaseExtensions` — an open, unstructured evidence-record extension slot (`extra` dict + `notes`), so a fresh block has a working evidence path before it has ratified its own schema. |
-| `report.py` | Record-id minting (`<YYYYMMDD>-<HHMMSS>-<short-sha>`) and exclusive reservation of the record's `corners/<record-id>/` evidence bundle (raw per-point logs and composed decks, `INCOMPLETE` until the record is written), grid summaries, per-axis sensitivity, spec-check evaluation, and an append-only Markdown writer. |
+| `evidence.py` | `BaseExtensions` — an open, unstructured evidence-record extension slot (`extra` dict + `notes`), read from a manifest's `evidence` block before a block has ratified its own schema. |
 | `strict_json.py` | The `object_pairs_hook` both file loaders (`tb.json`, `toolchain.json`) decode through, refusing an object that declares the same key twice — the stdlib decoder would otherwise silently keep only the last value. Fully generic already — no block-specific content. |
-| `cli.py` | `list` / `run` / `selftest` / `smoke` subcommands wiring the above together. |
+| `cli.py` | `list` / `smoke` subcommands wiring the above together. PVT campaigns have their own runners and recorders under `sim/<slug>/`. |
 | `tests/` | Hermetic unit tests (`python3 -m unittest discover -s sim/harness/tests` from the repo root): synthetic passing waveforms and planted negative controls for every grader, the limits loader, PDK resolution, deck composition, the manifest `waveform` block, and the smoke run end to end (skipped, with the reason, where the PDK or ngspice is absent). |
 
 Every module's docstring opens with a `GENERIC CORE` paragraph (what it is
@@ -68,33 +66,8 @@ This core deliberately does not know:
 - **Block-specific netlist injection ahead of the testbench.** A block
   needing PDK-variant-bound subckt aliases (the SAR-ADC reference's MIM
   capacitor wrapper is the worked example) passes an `extra_subckts`
-  callable to `runner.compose_deck()` / `run_point()` / `run_grid()` rather
+  callable to `runner.compose_deck()` / `run_point()` rather
   than editing `compose_deck()` itself.
-- **A rendered Markdown record layout beyond the plain one in
-  `report.render_markdown()`.** `report.build_record()` already returns
-  everything a richer renderer needs (grid, summary, sensitivity,
-  evidence, environment, and a `reconciliation` block comparing the
-  requested PVT points with the supplied results); replace only the rendering function once a
-  block's evidence convention wants a specific layout (a toolchain-drift
-  banner, a rendered per-axis sensitivity table, etc.).
-
-## Result reconciliation
-
-`report.build_record()` requires a nonempty requested grid and exactly one
-result per requested PVT point, matched on actual (process, temperature,
-supply) identity rather than rounded artifact names. Missing, duplicate and
-unexpected results, or an empty grid, give `status: "error"` (never `pass`)
-with counts and samples under `record["reconciliation"]`; raw results,
-error records and completed-point statistics are still recorded. Result
-order does not matter.
-
-`run` applies the same reconciliation to its exit code. A recorded run
-exits 0 only when its record's status is `pass` or `characterized`, so the
-exit code and the record verdict always agree. A `--no-write` run, which
-saves no record, also requires complete reconciliation, all points ok and
-every limit met. A mismatch prints its problems and sample identities to
-stderr and exits 1. A recorded run still writes its error record first.
-
 ## Configuration this core reads (block-authored, not shipped here)
 
 - `sim/limits.json` — the graders' limits (`harness/graders.py`). Its values are
@@ -119,9 +92,9 @@ stderr and exits 1. A recorded run still writes its error record first.
   comparison: unknown non-`_` keys, a blank or non-string `pdk_version`, an
   `ngspice_min_major` that is not a positive integer (null, boolean,
   fractional all rejected) and a `python_min` that is not a dotted numeric
-  version are a `PinsError` naming the file and field; `run` exits 1 with
-  that diagnostic before simulating or reserving a record. Mappings passed
-  to `toolchain.check()`/`summary()` are validated the same way. A file that
+  version are a `PinsError` naming the file and field; `smoke` exits 1 with
+  that diagnostic before simulating. Mappings passed
+  to `toolchain.check()` are validated the same way. A file that
   declares the same key twice — `_` commentary keys included — is likewise
   rejected at parse time, naming the file and the duplicate key
   (see `strict_json.py`).
@@ -174,10 +147,9 @@ stderr and exits 1. A recorded run still writes its error record first.
 
   A corner-matrix manifest must also carry at least one executable limit in
   `checks`; omitted, empty and description-only checks are rejected at load
-  time (before any simulator launch or evidence reservation). A
+  time (before any simulator launch). A
   measurement-only experiment declares `"evidence": {"record_kind":
-  "characterization", "data_provenance": "..."}`; its successful report reads
-  `CHARACTERIZED` (status `characterized`), never "all spec checks satisfied".
+  "characterization", "data_provenance": "..."}`.
 
 ## Running it
 
@@ -185,8 +157,6 @@ From `sim/`:
 
 ```
 python3 -m harness.cli list
-python3 -m harness.cli run <experiment-slug> --corners mos
-python3 -m harness.cli selftest <experiment-slug>
 python3 -m harness.cli smoke          # ideal deck through ngspice + graders; SKIPs without a PDK
 ```
 
@@ -200,129 +170,36 @@ The tests and the smoke run need nothing beyond the standard library and,
 for the smoke run only, `sim/pdk.json` resolving to an installed
 IHP-Open-PDK and `ngspice` on `PATH`.
 
-### Which corners a run uses
+### Corner selection
 
-`run` and `selftest` pick their process corners in this order:
+A manifest's `corners` array (`tb.json`) names corners or corner sets, e.g.
+`"corners": ["mos"]` or a set the block registered with
+`register_corner_set()`; without the key it is
+`corners.DEFAULT_CORNER_SET` (`spec`, the nine §4 corners).
+`corners.resolve_corners()` turns the names into corners and refuses an empty
+selection or an unregistered name.
 
-1. `--corners a,b,...` on the command line, when given — an explicit
-   override, always authoritative;
-2. otherwise the testbench manifest's `corners` array (`tb.json`), e.g.
-   `"corners": ["mos"]` or a set the block registered with
-   `register_corner_set()`;
-3. otherwise, when the manifest has no `corners` key, the generic
-   `corners.DEFAULT_CORNER_SET` (`spec`, the nine §4 corners).
+### Toolchain preflight
 
-An empty selection (`--corners ""`, `"corners": []`, a blank name) or a name
-that is neither a registered corner nor a registered corner set is refused
-with a one-line `error:` and a nonzero exit (2 for a bad selection, 1 for a
-malformed manifest) *before* the PDK is resolved, any simulator worker
-starts, or any evidence is written. `selftest` additionally needs at least
-two corners with different model sections, since one corner cannot show that
-corner switching takes effect.
+`smoke` checks `sim/toolchain.json` after PDK resolution and before anything
+is simulated. Malformed pins exit 1; drift (PDK revision mismatch or unknown
+revision, ngspice below the floor or unparseable, Python below the floor)
+exits 3. A missing or comment-only pin file keeps the unpinned semantics.
+`--allow-toolchain-drift` overrides drift only, never malformed pins.
 
-### Toolchain preflight (`run` and `selftest`)
+### Frozen inputs and scratch workspaces
 
-Both commands run the same pin preflight against `sim/toolchain.json`, after
-corner selection and PDK resolution and before any scratch workspace is
-allocated or grid launched. Malformed pins exit 1; drift (PDK revision
-mismatch or unknown revision, ngspice below the floor or unparseable, Python
-below the floor) exits 3, with zero simulator calls. A missing or
-comment-only pin file keeps the unpinned semantics. `--allow-toolchain-drift`
-(accepted by both) overrides drift only; `selftest` then prints each drift
-and a warning on stderr, since it saves no Environment section, and the
-verdict is qualified by it. It never bypasses malformed-pin validation.
-`selftest` still writes no evidence record.
-
-**Behaviour change.** Earlier versions of this core
-ignored the manifest's `corners` on a plain `run`/`selftest` and always
-swept the generic default unless `--corners` was passed. A manifest that
-sets `corners` now gets exactly the selection it asks for — check existing
-manifests' `corners` values before re-running, since a manifest naming a
-smaller (or unregistered) set will now produce a different grid (or a
-selection error) than it did before.
-
-### Recording a subset of the PVT matrix
-
-The mandated matrix is every corner of `spec` (or of `spec_mm`) at
--40/27/125 C and nominal supply +/-10 %, with every
-process/temperature/supply tuple present
-(`report.matrix_conformance`). A **recorded** `run` whose selected points
-fall short of that is refused — one-line `error:` naming the gaps, exit 2 —
-unless it carries a nonblank justification:
-
-```
-python3 -m harness.cli run <experiment-slug> --corners tt,ff \
-    --subset-reason "bring-up: slow corners blocked on <issue>"
-```
-
-The check runs after corner selection and before the scratch workspace,
-evidence bundle or any simulator worker exists, so a refused run leaves
-nothing behind. The reason is recorded verbatim as the record's
-`Justification:` line; it documents an intentional limitation and does **not**
-turn the run into full-matrix evidence — the record still says "Subset of the
-mandated PVT matrix" with its gaps, and evidence review judges whether the
-reason is adequate. Full-matrix runs need no reason. `--no-write` and
-`--sabotage` runs record nothing, so they explore reduced grids freely.
-
-**Behaviour change.** Earlier versions recorded such a subset with
-"Justification: (none given)". Scripts that record a reduced matrix must now
-pass `--subset-reason` (or `--no-write`, if the run was never meant as
-evidence).
-
-**`--supersedes <record-id>`** links a corrected record to the one it
-replaces. On a recorded run the value (surrounding whitespace stripped) must
-name a finished record of the same experiment, `sim/<slug>/records/<record-id>.md`
-— a netlist snapshot or `corners/<record-id>/` bundle alone does not count —
-or the run is refused before anything is created (exit 2, error listing the
-nearest existing ids). Blank means no supersession; `--no-write` and
-`--sabotage` runs skip the check.
-
-### Where a run writes
-
-| Output | Location |
-|---|---|
-| Recorded run's record, netlist snapshot | `sim/<slug>/records/`, `sim/<slug>/netlist-snapshots/` (append-only) |
-| Recorded run's per-point logs and retained decks | `sim/<slug>/corners/<record-id>/` (the evidence bundle; `INCOMPLETE` until the record is written) |
-| Frozen inputs of a recorded run (exact `tb.json` and netlist fragment bytes) | `sim/<slug>/corners/<record-id>/frozen/` (read-only where the platform allows) |
-| Frozen inputs of a `--no-write` / `--sabotage` run and of `selftest` | `frozen/` inside that invocation's scratch workspace (nothing permanent) |
-| Executed decks and simulator scratch (`run`) | `<parent>/run-<UTC>-<random>/`, parent = `--workdir` or `sim/<slug>/_build/` |
-| `--no-write` / `--sabotage` decks and logs | `<parent>/nowrite-…/` or `<parent>/sabotage-…/` (nothing under `corners/`) |
-| `selftest` grids | `<parent>/selftest-…/normal/` and `…/sabotaged/`, parent = `--workdir` or `sim/<slug>/_selftest/` |
-
-Every `run` / `selftest` invocation creates its **own** scratch workspace
-under the parent (atomically, with `tempfile.mkdtemp`) before it reserves a
-record or starts any simulator, and prints its location as `scratch
-workspace: …`. `--workdir` names that parent, not the workspace itself; a
-relative path resolves against your current directory. Two concurrent
-invocations of the same experiment — even with the same `--workdir` and the
-same point ids — therefore never read each other's deck or overwrite each
-other's simulator output, so a recorded bundle's deck is always the deck its
-run executed. Inside one workspace, per-point files keep their usual
-`<corner-id>.*` names. If the workspace cannot be created, the run exits 1
-before anything is launched or reserved.
-
-**Frozen inputs (product#229).** `load()` reads `tb.json` and the netlist
-fragment once; parsing, validation, the recorded `netlist_sha256` /
-`manifest_sha256` and the `netlist-snapshots/<record-id>.spice` header and
-body all derive from those captured bytes. Before any point launches, `run`
-and `selftest` write them to a run-owned `frozen/` directory (exclusive
-create, verified, read-only best effort) and every composed deck
+`load()` reads `tb.json` and the netlist fragment once; parsing, validation
+and the `netlist_sha256` / `manifest_sha256` hashes all derive from those
+captured bytes. `freeze()` writes them to a `frozen/` directory (exclusive
+create, verified, read-only best effort) and every deck composed afterwards
 `.include`s that absolute path, so editing `testbench/` mid-run cannot mix
-circuit revisions into a grid or make a record hash later bytes. A recorded
-run's retained decks therefore point into its own bundle, not scratch. The
-include path is absolute at run time; replaying a retained deck from a
-moved checkout needs that path rewritten. Invalid manifests or fragments are
-rejected inside `load()`, before a workspace, bundle or simulator exists.
+circuit revisions. Replaying a retained deck from a moved checkout needs that
+path rewritten.
 
-**Retention and cleanup.** Workspaces are never deleted automatically, so a
-failed or interrupted run's decks, logs and simulator output stay available
-for diagnosis. No record links into them — recorded evidence lives only in
-`corners/<record-id>/` — so any workspace not in use by a running invocation
-can be removed at any time, e.g. `rm -rf sim/<slug>/_build sim/<slug>/_selftest`
-when no run is active. Scaffolded repos git-ignore `sim/*/_build/` and
-`sim/*/_selftest/`. (Earlier versions reused one `_build/` / `_selftest/`
-directory for every run, and wrote disposable logs to `corners/_scratch/`;
-those leftovers can be deleted.)
+`smoke` creates its own scratch workspace for each scenario under
+`sim/<slug>/_build/`, or under `--workdir` when given. Workspaces are never
+deleted automatically and can be removed when no run is active.
 
 `harness/` needs no third-party dependencies — everything above is Python
 standard library, so it runs the same way in a fresh agent container as on a
@@ -362,8 +239,7 @@ its own, so `res_bcs`/`res_wcs` skew resistor and capacitor together at
 typical MOS and HBT, and `hbt_bcs`/`hbt_wcs` the HBT alone. Set `spec` is
 the spec table's nine corners in its order
 (`tt`/`ss`/`ff`/`sf`/`fs`/`res_bcs`/`res_wcs`/`hbt_bcs`/`hbt_wcs`) and
-`spec_mm` their mismatch twins. `spec` is the default, and a recorded run
-holding neither set in full needs `--subset-reason`. A unit test also
+`spec_mm` their mismatch twins. `spec` is the default. A unit test
 requires every non-`smoke-*` experiment's manifest to resolve to one of them.
 
 For Monte Carlo only: `<name>_mm` selects the PDK's `*_mismatch` sections
@@ -400,7 +276,7 @@ stays `FAIL` even when the resolution check also trips.
 **Smoke run.** `python3 -m harness.cli smoke` runs `sim/smoke-por-slow`
 (a `100 ms` `0 -> 1.2 V -> 0` triangle) and `sim/smoke-temp-transfer`
 (a `-40..125 C` PTAT sweep) once each at `tt`/`27 C`/`1.2 V` through the same
-deck composition and ngspice invocation the grid uses, and grades them. The
+deck composition and ngspice invocation a grid point uses, and grades them. The
 DUT is `sim/decks/ideal_por_ptat.spice`, an ideal behavioral stand-in
 (`V_POR,rise` `1.00 V`, `V_POR,fall` `0.90 V`, a `1 us` deglitch dwell, a
 `10 us` release time constant, `4.3 mV/K` PTAT with `1 uV/C^2` curvature)
@@ -414,12 +290,11 @@ exit nonzero. It writes no record (scratch under `sim/<slug>/_build/`).
 
 ## Why extend in place rather than fork this package per block
 
-The five/eight-corner sweep, the deck-composition mechanics, the
-toolchain-drift guard, and the append-only record writer are identical work
+The five/eight-corner sweep, the deck-composition mechanics and the
+toolchain-drift guard are identical work
 across every open-PDK analog canary this scaffold produces. A block that
 forks this package and diverges immediately loses the ability to pull a
-future core fix (a corrected `sabotage()` self-test, a `toolchain.py` bug
-fix) without a manual merge. Extending through the documented extension
+future core fix (a `toolchain.py` bug fix, say) without a manual merge. Extending through the documented extension
 points — subclassing, registration functions, injected callables — keeps
 that path open.
 
@@ -432,7 +307,6 @@ decimals and as many more (up to six) as the value needs: `1.80`, `1.62`,
 `1.98` are unchanged (the default grid's names and order are identical),
 while `1.801` becomes `tt_27c_1.801v.*`. Only grids with sub-0.01 V supply
 resolution see new filenames. Consumers that rebuild names by hand should
-read `corner_id` (or the record's `deck`/`log` links) instead. Already
-recorded artifacts are not renamed or rewritten. A grid in which two points
-still share an id is rejected up front (`run` exits 2; `run_grid` raises
-`corners.DuplicateArtifactError`) before any worker starts.
+read `corner_id` instead. Already recorded artifacts are not renamed or
+rewritten. `corners.check_unique_artifact_ids()` rejects a grid in which two
+points still share an id.
