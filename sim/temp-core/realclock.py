@@ -87,7 +87,7 @@ def deck(uid: str, sources: dict[str, str] | None = None) -> str:
     if model:
         ref = [ln + " selft=0" if ln.split()[:1] in (["XQ1"], ["XQ2"], ["XQ3"]) else ln for ln in ref]
     lines = [f"* realclock {uid}",
-             *[f".lib {pdk}/models/{lib} {sections[fam]}" for fam, lib in core.FAMILY_LIBS.items()],
+             *[f".lib $PDK_ROOT/ihp-sg13g2/{lib} {sections[fam]}" for fam, lib in core.FAMILY_LIBS.items()],
              ".temp 27", f".options {clock.SOLVER}",
              f"Vdd vdd 0 PWL(0 0 {RAMP_S:g} 1.2)",
              "Clp ptat 0 10p", "Rlp ptat 0 10meg", "Clc ctat 0 10p", "Rlc ctat 0 10meg",
