@@ -1,0 +1,92 @@
+name: Reset path campaign for issue 162
+on:
+  push:
+    branches: [verify/issue-162-reset-path]
+permissions:
+  contents: read
+jobs:
+  toolchain:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: 2AMLogic/klayout-tools
+          ref: 978f7464fae1eb23946929da55afd088736602ae
+          path: tools
+          persist-credentials: false
+      - uses: actions/cache@v4
+        id: cache
+        with:
+          path: ~/por-tools.tar.zst
+          key: por-162-tools-47-ihp030-v1
+      - if: steps.cache.outputs.cache-hit != 'true'
+        name: Build ngspice 47 and the SG13G2 0.3.0 OSDI models
+        run: |
+          set -eu
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq bison flex
+          prefix="$RUNNER_TEMP/por-tools"
+          sudo mkdir -p "$prefix"
+          sudo chown "$USER" "$prefix"
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 -o ngspice.tar.gz https://downloads.sourceforge.net/project/ngspice/ng-spice-rework/47/ngspice-47.tar.gz
+          echo '894e649651f1838a14095e5a5439e7d3aa63e87ede14d283173fda4fcdef675f  ngspice.tar.gz' | sha256sum -c
+          tar xzf ngspice.tar.gz
+          cd ngspice-47
+          ./configure --prefix="$prefix" --with-x=no --with-readline=no --enable-xspice --enable-osdi --disable-debug
+          make -j4 > "$RUNNER_TEMP/build.log"
+          make install > "$RUNNER_TEMP/install.log"
+          export PATH="$prefix/bin:$PATH"
+          cd "$GITHUB_WORKSPACE/tools"
+          scripts/fetch-ihp-sg13g2.sh
+          scripts/fetch-sg13g2-sim-toolchain.sh
+          variant=ihp-sg13g2
+          models="$prefix/pdks/$variant"
+          mkdir -p "$models/libs.tech"
+          cp -a "pdks/ihp-open-pdk/$variant/libs.tech/ngspice" "$models/libs.tech/"
+          cp pdks/ihp-open-pdk/.fetched-* "$models/"
+          cd "pdks/ihp-open-pdk/$variant/libs.tech/verilog-a"
+          export PATH="$HOME/.cache/openvaf-r-osdi_0.4-153-g2e066436/bin:$PATH"
+          ./openvaf-compile-va.sh --compile-model-generic
+          cp ../ngspice/osdi/*.osdi "$models/libs.tech/ngspice/osdi/"
+          cd "$GITHUB_WORKSPACE/tools"
+          python3 -m venv "$prefix/venv"
+          "$prefix/venv/bin/pip" install .
+          tar --zstd -cf "$HOME/por-tools.tar.zst" -C "$RUNNER_TEMP" por-tools
+      - uses: actions/upload-artifact@v4
+        with:
+          name: por-tools
+          path: ~/por-tools.tar.zst
+          retention-days: 1
+  simulate:
+    needs: toolchain
+    runs-on: ubuntu-24.04
+    timeout-minutes: 110
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: por-tools
+          path: ${{ runner.temp }}
+      - name: Run campaign decks
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          set -eu
+          tar --zstd -xf "$RUNNER_TEMP/por-tools.tar.zst" -C "$RUNNER_TEMP"
+          export PATH="$RUNNER_TEMP/por-tools/bin:$RUNNER_TEMP/por-tools/venv/bin:$PATH"
+          export PDK_ROOT="$RUNNER_TEMP/por-tools/pdks"
+          python3 sim/reset-path/run.py local results '^nohys_tt_27_120$'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: por-results-${{ matrix.shard }}
+          path: results/
+          retention-days: 1
