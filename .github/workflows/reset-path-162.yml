@@ -65,8 +65,9 @@ jobs:
     timeout-minutes: 110
     strategy:
       fail-fast: false
+      max-parallel: 32
       matrix:
-        shard: [0]
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -83,7 +84,23 @@ jobs:
           tar --zstd -xf "$RUNNER_TEMP/por-tools.tar.zst" -C "$RUNNER_TEMP"
           export PATH="$RUNNER_TEMP/por-tools/bin:$RUNNER_TEMP/por-tools/venv/bin:$PATH"
           export PDK_ROOT="$RUNNER_TEMP/por-tools/pdks"
-          python3 sim/reset-path/run.py local results '^nohys_tt_27_120$'
+          python3 - <<'PYTHON'
+          import os
+          import subprocess
+          import sys
+          sys.path.insert(0, "sim/reset-path")
+          import run
+          units = run.units()
+          full = sorted((u for u in units if u.variant == "full"), key=lambda u: -u.vdd)
+          nocap = [u for u in units if u.variant == "nocap"]
+          nohys = [u for u in units if u.variant == "nohys"]
+          jobs = [group[i:i + 2] for group in (full, nocap) for i in range(0, len(group), 2)]
+          for job, control in zip(jobs, nohys):
+              job.append(control)
+          shard = int(os.environ["SHARD"])
+          pattern = "^(" + "|".join(u.uid for u in jobs[shard]) + ")$"
+          subprocess.run([sys.executable, "sim/reset-path/run.py", "local", "results", pattern], check=True)
+          PYTHON
       - uses: actions/upload-artifact@v4
         if: always()
         with:
