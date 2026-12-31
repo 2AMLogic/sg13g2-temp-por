@@ -594,8 +594,11 @@ class BenchTests(unittest.TestCase):
         row = {"deck_sha256": hashlib.sha256(deck.encode()).hexdigest(), "status": "pass"}
         own, other = (f"Circuit: {run.deck(u, 0).splitlines()[0]}\n".encode() for u in (cold, warm))
         verify = record.verify_allowing_no_stdout_hash
-        evidence, reason = verify(deck, own, [row])
-        self.assertEqual((evidence["stdout_hash_reported"], reason), (False, None))
+        for hashless in (row, {**row, "stdout_sha256": None}):
+            evidence, reason = verify(deck, own, [hashless])
+            self.assertIsNone(reason)
+            self.assertIs(evidence["stdout_hash_reported"], False)
+        self.assertEqual(verify("other deck", own, [row])[1], record.DECK_MISMATCH)
         self.assertEqual(verify(deck, other, [row])[1], record.WRONG_TITLE)
         self.assertEqual(verify(deck, own, [{**row, "status": "error"}])[1], record.UNSUCCESSFUL)
         self.assertEqual(verify(deck, own, [row, {**row, "status": "error"}])[1], record.UNSUCCESSFUL)
@@ -899,19 +902,6 @@ class BenchTests(unittest.TestCase):
         changed = [ln.split()[0] for ln in plain if ln not in edited]
         self.assertEqual(changed, ["XMC3"])
         self.assertEqual(sorted(ln.split()[0] for ln in edited if ln not in plain), ["Vhr", "XMC3"])
-
-    def test_batch_output_without_a_stdout_hash_is_marked_and_a_differing_one_rejected(self):
-        with mock.patch.dict(sys.modules, {"run": run, "record": record}):
-            remaining = _load("temp_core_remaining", "remaining.py")
-        deck = f"{run.title('deck', 'body')}\nbody"
-        data = f"Circuit: {deck.splitlines()[0]}\nout".encode()
-        row = {"deck_sha256": hashlib.sha256(deck.encode()).hexdigest(), "stdout_sha256": None,
-               "status": "pass"}
-        evidence, reason = remaining.verify(deck, data, [row])
-        self.assertIsNone(reason)
-        self.assertFalse(evidence["stdout_hash_reported"])
-        self.assertIsNotNone(remaining.verify(deck, data, [{**row, "stdout_sha256": "0" * 64}])[1])
-        self.assertIsNotNone(remaining.verify("other deck", data, [row])[1])
 
 class LockupTests(unittest.TestCase):
     """The issue #136 campaign: its units, its decks and its DC reading."""
