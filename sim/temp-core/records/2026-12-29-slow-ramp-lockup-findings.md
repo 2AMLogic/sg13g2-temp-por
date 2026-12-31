@@ -7,6 +7,7 @@ Schematic level: no mismatch sampling, no parasitics, ideal clocks, ideal gain t
 - The lock-up point is gone in the DC sweeps run (`tt`, `ss`, `ff` at -40 C / 1.08 V), and `full_slow100ms_tt_m40_108` ends active.
 - **The fix costs accuracy.** At `tt`, 125 C the error after trim is about -3.5 K (1.08 V) and -3.7 K (1.20 V), against -0.31 and -0.99 K before. Both are outside the proposed +/-3 K.
 - **The 81-unit slow grid is not covered.** The fleet refused every submission. Only the named units below were run, one at a time on the dispatch worker. `ss` and `ff` slow ramps did not finish.
+- **Verdict: measured FAIL (operator ruling on PR #143, 2026-12-31).** 125 C error after trim: FAIL against the proposed, unratified +/-3 K (`tt`, -3.46 K at 1.08 V, -3.73 K at 1.20 V). `ss` and `ff` slow ramps: FAIL, not shown to pass; the units attempted gave no end state (solver stopped) and the rest were not run. No target changes.
 
 ## The state before the fix
 

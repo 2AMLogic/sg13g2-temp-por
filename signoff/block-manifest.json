@@ -41,6 +41,12 @@
     "verdicts). On a shared host use a throwaway env, never a host-wide",
     "install: `uvx --from \"klayout-tools==<pin>\" klt signoff ...`.",
     "",
+    "Measured FAIL, not T1 evidence (operator ruling on PR #143, 2026-12-31):",
+    "temperature core 125 C error after trim at tt is -3.46 K (1.08 V) and",
+    "-3.73 K (1.20 V) against the proposed, unratified +/-3 K; the ss and ff",
+    "100 ms slow-ramp cases are not shown to pass (not finished or not run).",
+    "Record: sim/temp-core/records/2026-12-29-slow-ramp-lockup.md.",
+    "",
     "See signoff/README.md and the checklist at",
     "https://github.com/2AMLogic/klayout-tools/blob/main/docs/design-evidence-tiers.md"
   ],
