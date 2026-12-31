@@ -667,6 +667,49 @@ class BenchTests(unittest.TestCase):
             with self.assertRaisesRegex(SystemExit, "no transcript"):
                 step_probe.verify(directory, report, sources)
 
+    def test_step_probe_record_renders_the_transcripts_it_archives(self):
+        _, probe = self._probe()
+        name = "tt_27_120"
+        key = probe.uid(name)
+        transcript = (f"Circuit: * por_reset step probe {key}\n"
+                      "m_step40_at_deadline = 0.125\nm_dip_margin = 0.375\n"
+                      f"step_probe_complete {key}\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            stdout = directory / "artifacts" / key / "stdout.bin"
+            stdout.parent.mkdir(parents=True)
+            stale = directory / "artifacts" / f"{key}_stale" / "stdout.bin"
+            stale.parent.mkdir()
+            stale.write_text("left over from an earlier probe\n")
+            deck = probe.deck(name, run.NETLIST.read_text(), key)
+            unit = {"id": key, "status": "pass", "deck": f"{key}.spice",
+                    "deck_sha256": hashlib.sha256(deck.encode()).hexdigest(), "stdout": f"{key}/stdout.bin",
+                    "stdout_sha256": hashlib.sha256(transcript.encode()).hexdigest()}
+            (directory / "report.json").write_text(json.dumps({
+                "units": [unit], "passed": 1,
+                "environment": {"remote": {"job_id": "j", "instance_type": "i"}, "max_workers": 1}}))
+            verify = probe.verify
+
+            def replace_after_verify(*args):
+                streams = verify(*args)
+                stdout.write_text(transcript.replace("0.375", "-0.500"))
+                return streams
+
+            for compact in (False, True):
+                record_id = "compact" if compact else "detailed"
+                with self.subTest(layout=record_id), patch.object(probe, "HERE", directory), \
+                        patch.object(probe, "verify", replace_after_verify):
+                    stdout.write_text(transcript)
+                    probe.record(directory, record_id, points={name: "typical point"}, compact=compact)
+                    records = directory / "records"
+                    with gzip.open(records / record_id / "stdout.json.gz", "rt") as archive:
+                        self.assertEqual(json.load(archive), {key: transcript})
+                    markdown = (records / f"{record_id}.md").read_text()
+                    expected = ("| `export` | 0 of 1 | 1 of 1 | 1 of 1 | n/a | 0.375 | n/a |" if compact
+                                else "smallest pin margin above half-rail 0.375 V")
+                    self.assertIn(expected, markdown)
+                    self.assertNotIn("stale", markdown)
+
     def test_row_4b_clock_needs_a_measured_overdrive_crossing(self):
         v = {"m_vfall": 0.9010779856675, "m_4bod_vdd": 0.851078, "m_4bod_t": 6.0958e-3}
         # 14 nV above the level: the rail never crossed it.

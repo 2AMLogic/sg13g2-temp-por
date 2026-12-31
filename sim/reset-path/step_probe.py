@@ -27,11 +27,11 @@ import argparse
 import functools
 import gzip
 import hashlib
-import io
 import json
 import re
 import subprocess
 import sys
+from collections.abc import Iterable
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -269,49 +269,60 @@ def fmt(x, scale=1.0, digits=3, unit=""):
 
 
 def summary(directory: Path, points: dict[str, str] = POINTS) -> int:
+    streams = {path.parent.name: path.read_text() for path in directory.glob("artifacts/*/stdout.bin")}
+    lines = summary_lines(streams, points)
+    if lines:
+        print("\n".join(lines), end="\n\n")
+    return 0
+
+
+def summary_lines(streams: dict[str, str], points: dict[str, str]) -> list[str]:
     """One block per unit from its stdout transcript."""
-    for path in sorted(directory.glob("artifacts/*/stdout.bin")):
-        text = path.read_text()
-        stem = path.parent.name.removeprefix("step_")
+    lines = []
+    for unit, text in sorted(streams.items()):
+        stem = unit.removeprefix("step_")
         # A candidate deck is named after its point and its netlist's label.
         name = next(p for p in sorted(points, key=len, reverse=True) if stem == p or stem.startswith(p + "_"))
         label = stem[len(name):]
         label = f" (`{label.removeprefix('_')}`)" if label else ""
         vc = parse_point(name)[2]
         _, _, marks = wave(vc)
-        print(f"### {name}{label}\n\n{points.get(name, '')}.\n")
+        if lines:
+            lines.append("")
+        lines.extend([f"### {name}{label}", "", f"{points.get(name, '')}.", ""])
         if "m_step40_low" not in text and "m_step40_at_deadline" not in text:
-            print("No transcript.\n")
+            lines.append("No transcript.")
             continue
         fall = {event: marks[event]["fall"] for event in marks}
         for event in ("dip", "fault"):
             crossings = [value(text, f"m_{event}_cmp_{edge}") for edge in ("fall", "rise")]
             crossings = [None if t is None or t < 0 else (t - fall[event]) * 1e6 for t in crossings]
-            print(f"- **{event}**: `flt` minimum {fmt(value(text, f'm_{event}_flt_min'), digits=3)} V; "
-                  f"pin minimum {fmt(value(text, f'm_{event}_pin_min'), digits=3)} V, "
-                  f"maximum {fmt(value(text, f'm_{event}_pin_max'), digits=3)} V; "
-                  f"`cmp` crosses half-rail at {fmt(crossings[0])} µs and "
-                  f"{fmt(crossings[1])} µs from the fall; "
-                  f"smallest pin margin above half-rail {fmt(value(text, f'm_{event}_margin'), digits=3)} V; "
-                  f"largest step {fmt(value(text, f'm_{event}_step'), 1e9, 2, ' ns')}.")
-        print("\n| Step to | `RST_N` at 0.20 V, from overdrive entry | Pin at the deadline | Highest pin after it | Lowest pin | Largest step |")
-        print("|---|---:|---:|---:|---:|---:|")
+            lines.append(f"- **{event}**: `flt` minimum {fmt(value(text, f'm_{event}_flt_min'), digits=3)} V; "
+                         f"pin minimum {fmt(value(text, f'm_{event}_pin_min'), digits=3)} V, "
+                         f"maximum {fmt(value(text, f'm_{event}_pin_max'), digits=3)} V; "
+                         f"`cmp` crosses half-rail at {fmt(crossings[0])} µs and "
+                         f"{fmt(crossings[1])} µs from the fall; "
+                         f"smallest pin margin above half-rail {fmt(value(text, f'm_{event}_margin'), digits=3)} V; "
+                         f"largest step {fmt(value(text, f'm_{event}_step'), 1e9, 2, ' ns')}.")
+        lines.extend(["", "| Step to | `RST_N` at 0.20 V, from overdrive entry | Pin at the deadline "
+                      "| Highest pin after it | Lowest pin | Largest step |",
+                      "|---|---:|---:|---:|---:|---:|"])
         for level in STEPS:
             key = step_name(level)
             low = value(text, f"m_{key}_low")
             entry = overdrive_entry(vc, level, sample_trip(name), marks[key])
-            print(f"| {level:.2f} V | {fmt(None if low is None or low < 0 else low - entry, 1e6)} µs | "
-                  f"{fmt(value(text, f'm_{key}_at_deadline'), digits=4)} V | "
-                  f"{fmt(value(text, f'm_{key}_max_after'), digits=4)} V | "
-                  f"{fmt(value(text, f'm_{key}_pin_min'), digits=4)} V | "
-                  f"{fmt(value(text, f'm_{key}_step'), 1e9, 2, ' ns')} |")
-        print("\n| Delay after the 0.40 V fall | VDD | " + " | ".join(f"`{n}`" for n in NODES) + " | pin |")
-        print("|---|---|" + "---|" * (len(NODES) + 1))
+            lines.append(f"| {level:.2f} V | {fmt(None if low is None or low < 0 else low - entry, 1e6)} µs | "
+                         f"{fmt(value(text, f'm_{key}_at_deadline'), digits=4)} V | "
+                         f"{fmt(value(text, f'm_{key}_max_after'), digits=4)} V | "
+                         f"{fmt(value(text, f'm_{key}_pin_min'), digits=4)} V | "
+                         f"{fmt(value(text, f'm_{key}_step'), 1e9, 2, ' ns')} |")
+        lines.extend(["", "| Delay after the 0.40 V fall | VDD | "
+                      + " | ".join(f"`{n}`" for n in NODES) + " | pin |",
+                      "|---|---|" + "---|" * (len(NODES) + 1)])
         for delay in DELAYS_US:
             cells = [fmt(value(text, f"m_at{tag(delay)}_{n}"), digits=4) for n in ("vdd", *NODES, "pin")]
-            print(f"| {delay:g} µs | " + " | ".join(cells) + " |")
-        print()
-    return 0
+            lines.append(f"| {delay:g} µs | " + " | ".join(cells) + " |")
+    return lines
 
 
 def scores(text: str, name: str) -> dict:
@@ -333,16 +344,25 @@ def scores(text: str, name: str) -> dict:
 
 
 def table(directory: Path, netlists: dict[str, Path], points: dict[str, str]) -> list[str]:
+    sources = {"export": run.NETLIST, **netlists}
+    streams = {}
+    for label in sources:
+        for name in points:
+            key = unit_key(name, label)
+            path = directory / "artifacts" / key / "stdout.bin"
+            if path.is_file():
+                streams[key] = path.read_text()
+    return table_lines(streams, sources, points)
+
+
+def table_lines(streams: dict[str, str], labels: Iterable[str], points: dict[str, str]) -> list[str]:
     """One row per netlist over every point. A unit without a transcript counts
     against its netlist in each column rather than dropping out."""
     out = ["| Netlist | Dip failures | 0.40 V step misses | 3 µs fault misses | Slowest 0.40 V step (µs) "
            "| Smallest dip margin (V) | Highest pin from the deadline, 0.40 V (V) |",
            "|---|---:|---:|---:|---:|---:|---:|"]
-    for label in ["export", *[n for n in netlists if n != "export"]]:
-        rows = []
-        for name in points:
-            path = directory / "artifacts" / unit_key(name, label) / "stdout.bin"
-            rows.append(scores(path.read_text() if path.is_file() else "", name))
+    for label in labels:
+        rows = [scores(streams.get(unit_key(name, label), ""), name) for name in points]
         late = any(r["delay"] is None for r in rows)
         margins = [r["margin"] for r in rows if r["margin"] is not None]
         held = [r["held"] for r in rows if r["held"] is not None]
@@ -426,10 +446,10 @@ def record(directory: Path, record_id: str | None = None, netlists: dict[str, Pa
               "- Dip edges are 100 ns (10–90 %); the load is 10 pF and 100 kΩ to the ideal supply; the "
               "reference is ideal at 0.75 V. Every traced window, including the dip's whole 10 µs "
               "recovery, holds a largest step of 10 ns.", ""]
-    lines += (["## Netlists over the probed points", "", *table(directory, netlists, points), "",
+    lines += (["## Netlists over the probed points", "", *table_lines(streams, sources, points), "",
                "Points: " + ", ".join(f"`{n}`" for n in points) + ". Per-unit values are in "
                "the transcripts in `stdout.json.gz`."]
-              if compact else summary_lines(directory, points))
+              if compact else summary_lines(streams, points))
     text = "\n".join(lines) + "\n"
     bundle.mkdir(parents=True)
     files = {"report.json.gz": gzip.compress((directory / "report.json").read_bytes(), mtime=0),
@@ -441,16 +461,6 @@ def record(directory: Path, record_id: str | None = None, netlists: dict[str, Pa
     md.write_text(text)
     print(f"wrote records/{record_id}.md and records/{record_id}/ ({len(files)} files)")
     return 0
-
-
-def summary_lines(directory: Path, points: dict[str, str] = POINTS) -> list[str]:
-    out = io.StringIO()
-    stdout, sys.stdout = sys.stdout, out
-    try:
-        summary(directory, points)
-    finally:
-        sys.stdout = stdout
-    return out.getvalue().rstrip("\n").splitlines()
 
 
 def main(argv: list[str]) -> int:
