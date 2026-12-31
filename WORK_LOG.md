@@ -10,8 +10,51 @@ _None yet._
 
 ## Entries
 
+### 2026-12-31
+
+- **PR #182**: Render reset-step records from verified transcripts
+- **PR #186**: Reuse the grid record formatter in the slow-ramp recorder
+- **PR #184**: refactor(reset-path): share PDK directive rendering across the deck generators
+- **PR #183**: Reuse decoded phase transitions in the clock grader
+- **PR #179**: fix(temp-core): archive the fleet report that graded the real-clock record
+- **PR #178**: Reuse decoded archives in reset-path campaign reports
+- **PR #181**: Read only the selected temperature-core netlist
+- **PR #176**: Use one waveform snapshot for the slow-ramp probe
+- **PR #177**: test(temp-core): keep transcript checks in one verifier test
+- **PR #175**: chore(clock-gen): remove unread EXCERPT_PERIODS and unused tarfile import
+- **PR #174**: fix(clock-grid): read each job's metadata once when recording
+- **PR #173**: fix(temp-core): limit the mirror-copy tail current during startup
+- **PR #143**: Remove the temperature core's slow-ramp lock-up (costs 125 C accuracy)
+- **Issue #157** (closed): Render reset-step records from the transcripts already checked
+- **Issue #160** (closed): Reuse the grid record formatter in the slow-ramp recorder
+- **Issue #126** (closed): Share PDK directive rendering across the reset-path deck generators
+- **Issue #146** (closed): Reuse decoded phase transitions in the clock grader
+- **Issue #158** (closed): Archive the fleet report used to grade the real-clock comparison
+- **Issue #164** (closed): Reuse decoded archives in reset-path campaign reports
+- **Issue #155** (closed): Read only the selected temperature-core netlist when building decks
+- **Issue #139** (closed): Use one waveform snapshot for the slow-ramp probe
+- **Issue #151** (closed): Keep temperature-core transcript checks in one verifier test
+- **Issue #153** (closed): Remove the unread EXCERPT_PERIODS setting and unused tarfile import from clock_gen scripts
+- **Issue #131** (closed): Read clock-grid job metadata once when recording
+
 ### 2026-12-30
 
+- **PR #168**: Retire the unused harness run/selftest path and its report writer
+- **PR #166**: refactor(sim): remove the POR supply stimulus category
+- **PR #171**: Remove the unused artifact reader from the POR brown-out runner
+- **PR #170**: refactor(reset-path): use the unit variant as its batch group
+- **PR #167**: sim: use the checked-in PDK library paths in both device campaign runners
+- **PR #165**: Delay reset release after faults and reduce released current
+- **PR #169**: Drop unreachable old-record fallbacks from the harness Markdown renderer
+- **PR #163**: design(por_reset): adopt the clamp netlist that meets the 0.40 V step at all 99 units (#83)
+- **Issue #95** (closed): Retire the unused harness run/selftest path and its report writer
+- **Issue #51** (closed): Remove the unused waveform category from POR supply stimulus objects
+- **Issue #99** (closed): Remove the unused artifact reader from the POR brown-out runner
+- **Issue #56** (closed): Use the reset-path variant as the batch group
+- **Issue #38** (closed): Use the checked-in PDK library paths in both device campaign runners
+- **Issue #162** (closed): Reset path: released current above the proposed 10 µA and early release on fast returns
+- **Issue #81** (closed): Drop the unreachable old-record fallbacks from the harness Markdown renderer
+- **Issue #83** (closed): Make the reset filter reject a 1 µs dip and still catch a 3 µs one over resistor and capacitor spread
 - **PR #159**: sim(reset-path): narrowed CSN clears the 125 °C regressions; full campaign on the candidate (#83)
 - **PR #140**: Increase the six phase-counter hold capacitors and measure whole-window timing (#135)
 - **PR #156**: sim(reset-path): campaign on the split-C2 candidate shows 125 °C regressions (#83)
