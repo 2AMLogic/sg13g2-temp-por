@@ -42,10 +42,9 @@ LABEL = re.compile(r"[A-Za-z0-9_.-]+")
 
 
 def control(vc: float) -> list[str]:
-    pdk = "$PDK_ROOT/ihp-sg13g2/libs.tech/ngspice"
     w = run.trips_wave(vc)
     a, _ = w.marks["sweep"]
-    return [*[f"pre_osdi {pdk}/osdi/{n}.osdi" for n in run.OSDI],
+    return [*run.osdi_lines(),
             "set num_threads=1", "set numdgt=12", "set measureprec=12", "let fault_bottom = -1",
             *[f"let const.rec{i} = 0" for i in range(len(run.RECOVERY))],
             *run.trips_script(vc),
