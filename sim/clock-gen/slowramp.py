@@ -176,12 +176,8 @@ def step_pattern(wave: Probe) -> dict:
 # The record
 # ---------------------------------------------------------------------------
 
-def num(x, scale=1.0, digits=2) -> str:
-    return "-" if x is None else f"{x * scale:.{digits}f}"
-
-
-def worst(r: dict, kind: str):
-    return grid_record.worst(r, kind)
+num = grid_record.num
+worst = grid_record.worst
 
 
 def moves(control: dict | None, baseline: dict | None) -> dict:
