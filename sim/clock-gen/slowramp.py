@@ -31,15 +31,16 @@ import importlib.util
 import json
 import os
 import re
-import struct
 import sys
 import tarfile
 import tempfile
 import threading
 import time
+from array import array
 from bisect import bisect_left
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from typing import NamedTuple
 
 HERE = Path(__file__).resolve().parent
 
@@ -98,34 +99,46 @@ def latest(out: Path, uid: str) -> Path | None:
 # Reading the probe
 # ---------------------------------------------------------------------------
 
-def trim_raw(raw: Path, lo: float) -> tuple[bytes, int]:
-    """A valid raw file holding the points of `raw` from `lo` on, and how
-    many points were dropped."""
+class Probe(NamedTuple):
+    """One read of the probe's waveform: its bytes and what they decode to.
+    The summaries and the recorded tail all come from this."""
+    data: bytes
+    names: list[str]
+    values: array
+    nvar: int
+    t: array
+    vdd: array
+
+
+def read_probe(out: Path) -> Probe | None:
+    """The latest probe waveform under `out`, or None if there is none."""
+    directory = latest(out, PROBE)
+    if directory is None or not (directory / f"{PROBE}.raw").is_file():
+        return None
+    raw = directory / f"{PROBE}.raw"
     data = raw.read_bytes()
+    names, values, nvar = run.parse_raw(data, raw, title=f"* clock_gen {PROBE}")
+    return Probe(data, names, values, nvar, values[0::nvar], values[names.index(run.SIGNALS[5])::nvar])
+
+
+def trim_raw(data: bytes, t: array, lo: float) -> tuple[bytes, int]:
+    """A valid raw file holding the points of the raw file `data` (times `t`)
+    from `lo` on, and how many points were dropped."""
     head, marker, blob = data.partition(b"\nBinary:\n")
-    fields = dict(ln.split(":", 1) for ln in head.decode().splitlines() if ":" in ln)
-    nvar, npt = int(fields["No. Variables"]), int(fields["No. Points"])
-    if len(blob) != 8 * nvar * npt:
-        raise ValueError(f"{raw}: raw header does not match the data")
-    times = [struct.unpack_from("<d", blob, k * 8 * nvar)[0] for k in range(npt)]
-    first = bisect_left(times, lo)
-    kept = blob[first * 8 * nvar:]
-    text = head.decode()
-    text, n = re.subn(r"^No\. Points: \d+", f"No. Points: {npt - first}", text, flags=re.M)
+    first = bisect_left(t, lo)
+    kept = blob[first * (len(blob) // len(t)):]
+    text, n = re.subn(r"^No\. Points: \d+", f"No. Points: {len(t) - first}", head.decode(), flags=re.M)
     if n != 1:
-        raise ValueError(f"{raw}: raw header lacks its point count")
+        raise ValueError("raw header lacks its point count")
     return text.encode() + marker + kept, first
 
 
-def probe_summary(raw: Path, uid: str) -> dict:
+def probe_summary(wave: Probe) -> dict:
     """What the probe's last TAIL_WINDOW_S show, node by node."""
-    names, values, nvar = run.read_raw(raw, title=f"* clock_gen {uid}")
-    t = values[0::nvar]
-    keys = ("osc", "chop", "p1", "p2", "p3", "vdd")
-    y = {key: values[names.index(name)::nvar] for key, name in zip(keys, run.SIGNALS)}
+    names, values, nvar, t, vdd = wave.names, wave.values, wave.nvar, wave.t, wave.vdd
     lo = t[-1] - TAIL_WINDOW_S
     first = bisect_left(t, lo)
-    out = {"points": len(t), "t_last_s": t[-1], "vdd_last_v": y["vdd"][-1], "window_s": [lo, t[-1]],
+    out = {"points": len(t), "t_last_s": t[-1], "vdd_last_v": vdd[-1], "window_s": [lo, t[-1]],
            "points_in_window": len(t) - first,
            "max_gap_in_window_s": max((b - a for a, b in zip(t[first:], t[first + 1:])), default=0.0),
            "min_gap_in_window_s": min((b - a for a, b in zip(t[first:], t[first + 1:])), default=0.0),
@@ -135,7 +148,7 @@ def probe_summary(raw: Path, uid: str) -> dict:
         sig = values[names.index(name)::nvar]
         tail = sig[first:]
         whole = sig[bisect_left(t, 0.0):]
-        rises, falls = run.crossings(t, sig, 0.5 * y["vdd"][-1])
+        rises, falls = run.crossings(t, sig, 0.5 * vdd[-1])
         in_win = lambda edges: sum(1 for x in edges if x >= lo)  # noqa: E731
         out["nodes"][name] = {"last_v": sig[-1], "min_v": min(tail), "max_v": max(tail),
                               "rises_in_window": in_win(rises), "falls_in_window": in_win(falls),
@@ -143,11 +156,9 @@ def probe_summary(raw: Path, uid: str) -> dict:
     return out
 
 
-def step_pattern(raw: Path, uid: str) -> dict:
+def step_pattern(wave: Probe) -> dict:
     """Timestep sizes over the probe's run: where the solver spent its steps."""
-    names, values, nvar = run.read_raw(raw, title=f"* clock_gen {uid}")
-    t = values[0::nvar]
-    vdd = values[names.index(run.SIGNALS[5])::nvar]
+    t, vdd = wave.t, wave.vdd
     out = {"points": len(t), "t_last_s": t[-1], "vdd_last_v": vdd[-1]}
     marks = sorted(set(m for m in (0.0, 10e-3, 20e-3, 25e-3, 30e-3, 35e-3, 40e-3, 41e-3, 42e-3, 42.4e-3, 42.49e-3)
                    if m < t[-1] - 1e-6)) + [t[-1]]
@@ -446,10 +457,9 @@ def write_record(out: Path, record_id: str) -> None:
         report = json.loads(report_path.read_text()) if has_report else {}
         jobs.append(grid_record.job_summary(f"{job.parent.name}-{job.name}", run.requested_units(job), report, has_report))
     probe, steps = None, None
-    directory = latest(out, PROBE)
-    if directory is not None and (directory / f"{PROBE}.raw").is_file():
-        raw = directory / f"{PROBE}.raw"
-        probe, steps = probe_summary(raw, PROBE), step_pattern(raw, PROBE)
+    wave = read_probe(out)
+    if wave is not None:
+        probe, steps = probe_summary(wave), step_pattern(wave)
     text = markdown(results, record_id, jobs, probe, steps, out)
     files, decks, logs = record_files(out, results)
     target.mkdir(parents=True)
@@ -458,8 +468,8 @@ def write_record(out: Path, record_id: str) -> None:
     grid_record.tar_gz(target / "logs.tar.gz", logs)
     for name, path in files.items():
         (target / name).write_bytes(gzip.compress(path.read_bytes(), mtime=0))
-    if directory is not None and (directory / f"{PROBE}.raw").is_file():
-        data, dropped = trim_raw(directory / f"{PROBE}.raw", probe["t_last_s"] - PROBE_TAIL_S)
+    if wave is not None:
+        data, dropped = trim_raw(wave.data, wave.t, probe["t_last_s"] - PROBE_TAIL_S)
         (target / f"{PROBE}.tail.raw.gz").write_bytes(gzip.compress(data, mtime=0))
         (target / "probe.json.gz").write_bytes(gzip.compress(json.dumps(
             {"summary": probe, "steps": steps, "tail_from_s": probe["t_last_s"] - PROBE_TAIL_S,
@@ -732,12 +742,11 @@ def main(argv: list[str]) -> int:
         return 0
     if argv[:1] == ["probe"] and len(argv) == 2:
         out = Path(argv[1]).resolve()
-        directory = latest(out, PROBE)
-        if directory is None or not (directory / f"{PROBE}.raw").is_file():
+        wave = read_probe(out)
+        if wave is None:
             print("no probe waveform", file=sys.stderr)
             return 1
-        print(json.dumps({"summary": probe_summary(directory / f"{PROBE}.raw", PROBE),
-                          "steps": step_pattern(directory / f"{PROBE}.raw", PROBE)}, indent=1))
+        print(json.dumps({"summary": probe_summary(wave), "steps": step_pattern(wave)}, indent=1))
         return 0
     if argv[:1] == ["record"] and len(argv) == 3:
         write_record(Path(argv[1]).resolve(), argv[2])
