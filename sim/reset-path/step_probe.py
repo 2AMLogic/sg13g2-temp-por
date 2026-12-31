@@ -257,6 +257,9 @@ def submit(directory: Path, netlists: dict[str, Path] = (), points: dict[str, st
 
 
 def value(text: str, key: str) -> float | None:
+    """The last reading of `key`. LF, CRLF and a bare CR all end a line, as
+    they do when the transcript is read from disk in text mode."""
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
     hits = re.findall(rf"^{re.escape(key)}\s*=\s*(-?\d+(?:\.\d+)?(?:e[-+]?\d+)?)", text, re.M)
     try:
         return float(hits[-1]) if hits else None
