@@ -65,7 +65,6 @@ GRID_RECORD = "sim/clock-gen/records/2026-12-29-grid-99pt.md"
 LEAKING_NETLIST_SHA256 = "8090f9d106c6af738022a75f96004f247552805959f301750989267a535fae56"
 HOLD_C_F = 45e-15           # per hold node: 30 fF MIM + 10 fF cshunt + junction and overlap capacitance
 SETTLE_S = 100e-9           # after a chop edge, before the hold node's droop is read as a slope
-EXCERPT_PERIODS = 1          # chop periods of each waveform kept in the record
 EXCERPT_DECIMATE_S = 5e-9    # probe excerpts keep every sample this far apart at least
 GRID_DECIMATE_S = 1e-9
 
