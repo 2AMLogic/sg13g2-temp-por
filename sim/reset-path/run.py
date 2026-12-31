@@ -108,6 +108,8 @@ NPU_HOLD_S = T_REL_MAX_S + 20e-6    # no-pull-up bench: past the release deadlin
 FAMILY_LIBS = {"mos_lv": "cornerMOSlv.lib", "hbt": "cornerHBT.lib",
                "res": "cornerRES.lib", "cap": "cornerCAP.lib"}
 OSDI = ("psp103", "psp103_nqs", "r3_cmc")
+#: Unexpanded on purpose: PDK paths resolve on the executing host.
+PDK_NGSPICE = "$PDK_ROOT/ihp-sg13g2/libs.tech/ngspice"
 #: variant -> benches it runs
 VARIANTS = {"full": ("trips", "dips", "cold", "npu"),
             "nocap": ("dips",),      # every deglitch capacitor and its switch removed
@@ -644,14 +646,23 @@ def npu_script(vc: float) -> list[str]:
     return lines
 
 
+def lib_lines(corner: str) -> list[str]:
+    """The deck-scope `.lib` lines of a corner, in FAMILY_LIBS order."""
+    sections = dict(zip(FAMILIES, resolve_corners([corner])[0].sections))
+    return [f".lib {PDK_NGSPICE}/models/{lib} {sections[fam]}" for fam, lib in FAMILY_LIBS.items()]
+
+
+def osdi_lines() -> list[str]:
+    """The `pre_osdi` lines. They go inside the control block: on ngspice 47 a
+    top-level `pre_osdi` card fails and inside `.control` they must precede
+    the first analysis (sim/harness/README.md, SG13G2 layer)."""
+    return [f"pre_osdi {PDK_NGSPICE}/osdi/{n}.osdi" for n in OSDI]
+
+
 def control(variant: str, vc: float, *, floor: FaultFloor = FaultFloor.CURRENT) -> list[str]:
-    # The OSDI modules load at the top of the control block: on ngspice 47 a
-    # top-level `pre_osdi` card fails and inside `.control` they must precede
-    # the first analysis (sim/harness/README.md, SG13G2 layer).
-    pdk = "$PDK_ROOT/ihp-sg13g2/libs.tech/ngspice"
     lines = ["set num_threads=1", "set numdgt=12", "set measureprec=12", "let fault_bottom = -1"]
     lines += [f"let const.rec{i} = 0" for i in range(len(RECOVERY))]
-    lines += [f"pre_osdi {pdk}/osdi/{n}.osdi" for n in OSDI]
+    lines += osdi_lines()
     benches = VARIANTS[variant]
     if "trips" in benches:
         lines += trips_script(vc, floor=floor)
@@ -667,11 +678,8 @@ def control(variant: str, vc: float, *, floor: FaultFloor = FaultFloor.CURRENT) 
 def deck(u: Unit, *, netlist: str | None = None, floor: FaultFloor = FaultFloor.CURRENT) -> str:
     """One complete ngspice deck; PDK paths resolve on the executing host.
     Historical floor variants reproduce the originally recorded deck."""
-    pdk = "$PDK_ROOT/ihp-sg13g2/libs.tech/ngspice"
-    corner = resolve_corners([u.corner])[0]
-    sections = dict(zip(FAMILIES, corner.sections))
     lines = [f"* por_reset {u.uid}"]
-    lines += [f".lib {pdk}/models/{lib} {sections[fam]}" for fam, lib in FAMILY_LIBS.items()]
+    lines += lib_lines(u.corner)
     lines.append(f".temp {u.temp}")
     lines.append(body(u.variant, u.vdd, netlist=netlist).rstrip("\n"))
     # Retain only the vectors used by measurements and diagnostics.

@@ -24,7 +24,6 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 sys.path.insert(0, str(ROOT / "sim"))
-from harness.corners import FAMILIES, resolve_corners  # noqa: E402
 from harness.graders import crossings  # noqa: E402
 from harness.measurements import read_measurements  # noqa: E402
 
@@ -61,19 +60,16 @@ def wave(vc: float) -> tuple[run.Wave, dict[str, tuple[float, float]]]:
 
 
 def deck(corner: str, temp: int, vc: float, netlist: str, out: Path) -> str:
-    c = resolve_corners([corner])[0]
-    sections = dict(zip(FAMILIES, c.sections))
-    pdk = "$PDK_ROOT/ihp-sg13g2/libs.tech/ngspice"
     w, windows = wave(vc)
     vectors = [INTERNAL.get(n, f"v(xdut.{n})") for n in NODES]
     # Keep the campaign's sources, selectors and load. Only the dip PWL is shorter.
     body = [run.pwl("pdip", w.points) if line.startswith("Vpdip ") else line
             for line in run.body("full", vc, netlist=netlist).splitlines()]
     lines = [f"* por_reset filter probe {corner} {temp} {vc:g}",
-             *[f".lib {pdk}/models/{lib} {sections[fam]}" for fam, lib in run.FAMILY_LIBS.items()],
+             *run.lib_lines(corner),
              f".temp {temp}", *body, ".save " + " ".join(vectors),
              *run.breakpoint_clock(windows.values(), FINE_S, "v(windows)", "dip_clock"), ".control",
-             *[f"pre_osdi {pdk}/osdi/{n}.osdi" for n in run.OSDI],
+             *run.osdi_lines(),
              "set num_threads=1", "set numdgt=12", "set measureprec=12",
              *[f"let const.rec{i} = 0" for i in range(len(run.RECOVERY))],
              "alter vl = 0"]

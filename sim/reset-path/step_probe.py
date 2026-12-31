@@ -35,9 +35,6 @@ import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-ROOT = HERE.parents[1]
-sys.path.insert(0, str(ROOT / "sim"))
-from harness.corners import FAMILIES, resolve_corners  # noqa: E402
 
 import grid  # noqa: E402
 import run  # noqa: E402
@@ -137,9 +134,8 @@ def wave(vc: float) -> tuple[run.Wave, dict[str, tuple[float, float]], dict[str,
 
 
 def control(vc: float, trip: float) -> list[str]:
-    pdk = "$PDK_ROOT/ihp-sg13g2/libs.tech/ngspice"
     w, windows, marks = wave(vc)
-    lines = [*[f"pre_osdi {pdk}/osdi/{n}.osdi" for n in run.OSDI],
+    lines = [*run.osdi_lines(),
              "set num_threads=1", "set numdgt=12", "set measureprec=12",
              *[f"let const.rec{i} = 0" for i in range(len(run.RECOVERY))],
              "alter vl = 0", "alter vb = 0", "alter vd = 1",
@@ -208,15 +204,12 @@ def tag(delay: float) -> str:
 def deck(name: str, netlist: str, key: str | None = None) -> str:
     key = key or uid(name)
     corner, temp, vc = parse_point(name)
-    c = resolve_corners([corner])[0]
-    sections = dict(zip(FAMILIES, c.sections))
-    pdk = "$PDK_ROOT/ihp-sg13g2/libs.tech/ngspice"
     w, windows, _ = wave(vc)
     vectors = ["v(vdd)", "v(rst_n)", "v(clock_en)", *[f"v(xdut.{n})" for n in NODES]]
     body = [run.pwl("pdip", w.points) if line.startswith("Vpdip ") else line
             for line in run.body("full", vc, netlist=netlist).splitlines()]
     lines = [f"* por_reset step probe {key}",
-             *[f".lib {pdk}/models/{lib} {sections[fam]}" for fam, lib in run.FAMILY_LIBS.items()],
+             *run.lib_lines(corner),
              f".temp {temp}", *body, ".save " + " ".join(vectors), *run.breakpoint_clock(windows.values(), FINE_S, "v(windows)", "step_clock"),
              ".control", *control(vc, sample_trip(name)),
              *[f"print m_{n}_step" for n in windows],

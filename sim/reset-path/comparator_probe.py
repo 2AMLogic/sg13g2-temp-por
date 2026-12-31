@@ -23,9 +23,6 @@ import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-ROOT = HERE.parents[1]
-sys.path.insert(0, str(ROOT / "sim"))
-from harness.corners import FAMILIES, resolve_corners  # noqa: E402
 
 import run  # noqa: E402
 
@@ -73,9 +70,6 @@ def circuit(text: str, vdd: float) -> list[str]:
 
 
 def deck(corner: str, temp: int, vdd: float, out: Path) -> str:
-    c = resolve_corners([corner])[0]
-    sections = dict(zip(FAMILIES, c.sections))
-    pdk = "$PDK_ROOT/ihp-sg13g2/libs.tech/ngspice"
     lo, hi, step = SWEEP_V
     query = [f"@n.{_DEVICE[name]}.nsg13_lv_{'nmos' if _DEVICE[name] in NMOS else 'pmos'}[{param}]"
              for name, param in ((key.split("_")[0], key.split("_")[1]) for key in _QUERY)]
@@ -84,10 +78,10 @@ def deck(corner: str, temp: int, vdd: float, out: Path) -> str:
                "i(vsb)", "vvdd#branch", *query]
     return "\n".join([
         f"* por_reset comparator probe {corner} {temp} {vdd:g}",
-        *[f".lib {pdk}/models/{lib} {sections[fam]}" for fam, lib in run.FAMILY_LIBS.items()],
+        *run.lib_lines(corner),
         f".temp {temp}", *circuit(run.NETLIST.read_text(), vdd),
         ".save " + " ".join(vectors), ".control",
-        *[f"pre_osdi {pdk}/osdi/{n}.osdi" for n in run.OSDI],
+        *run.osdi_lines(),
         "set num_threads=1",
         f"dc Vprobe {lo:g} {hi:g} {step:g}",
         f"wrdata {out} " + " ".join(vectors),

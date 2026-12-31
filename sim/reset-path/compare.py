@@ -33,7 +33,6 @@ if __name__ == "__main__":
     sys.path.insert(0, str(HERE))
 import record  # noqa: E402
 import run  # noqa: E402
-from harness.corners import FAMILIES, resolve_corners  # noqa: E402
 
 CANDIDATES = HERE / "candidates"
 #: Candidate -> one line on what it changes against `first-cut`.
@@ -92,10 +91,9 @@ def body(cand: str, vc: float) -> str:
 
 
 def control(vc: float, *, floor: run.FaultFloor = run.FaultFloor.CURRENT) -> list[str]:
-    pdk = "$PDK_ROOT/ihp-sg13g2/libs.tech/ngspice"
     lines = ["set num_threads=1", "set numdgt=12", "set measureprec=12", "let fault_bottom = -1"]
     lines += [f"let const.rec{i} = 0" for i in range(len(run.RECOVERY))]
-    lines += [f"pre_osdi {pdk}/osdi/{n}.osdi" for n in run.OSDI]
+    lines += run.osdi_lines()
     lines += run.trips_script(vc, floor=floor)
     lines += run.dips_script(vc, True, with_return=False, floor=floor)
     lines += run.cold_script(vc)
@@ -104,10 +102,8 @@ def control(vc: float, *, floor: run.FaultFloor = run.FaultFloor.CURRENT) -> lis
 
 def deck(cand: str, corner: str, temp: int, vc: float, *,
          floor: run.FaultFloor = run.FaultFloor.CURRENT) -> str:
-    pdk = "$PDK_ROOT/ihp-sg13g2/libs.tech/ngspice"
-    sections = dict(zip(FAMILIES, resolve_corners([corner])[0].sections))
     lines = [f"* por_reset filter candidate {uid(cand, corner, temp, vc)}"]
-    lines += [f".lib {pdk}/models/{lib} {sections[fam]}" for fam, lib in run.FAMILY_LIBS.items()]
+    lines += run.lib_lines(corner)
     lines += [f".temp {temp}", body(cand, vc).rstrip("\n")]
     lines.append(".save v(vdd) v(rst_n) v(xdut.cmp) v(xdut.flt) v(xdut.tail) v(xdut.vsense) i(vsense)")
     lines += run.dip_clock(vc, with_return=False)
