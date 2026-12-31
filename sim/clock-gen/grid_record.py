@@ -441,14 +441,16 @@ def write_record(out: Path, record_id: str, baseline: str | None = None) -> None
     attempts, paths, jobs, extra = defaultdict(list), {}, [], {}
     for job in sorted(p.parent for p in out.glob("*/job*/request.json")):
         tag = f"{job.parent.name}-{job.name}"
-        report_path = job / "report.json"
-        has_report = report_path.is_file()
-        report = json.loads(report_path.read_text()) if has_report else {}
-        details = job_summary(tag, run.requested_units(job), report, has_report)
+        # One read per file: the summary must describe the bytes that are archived.
+        captured = {name: (job / name).read_bytes()
+                    for name in ("request.json", "sources.json", "report.json") if (job / name).is_file()}
+        has_report = "report.json" in captured
+        report = json.loads(captured["report.json"].decode()) if has_report else {}
+        request = json.loads(captured["request.json"].decode()) if "request.json" in captured else {"decks": []}
+        requested = [entry["id"] for entry in request["decks"]]
+        details = job_summary(tag, requested, report, has_report)
         jobs.append(details)
-        for name in ("request.json", "sources.json", "report.json"):
-            if (job / name).is_file():
-                extra[f"{tag}.{name}.gz"] = (job / name).read_bytes()
+        extra.update({f"{tag}.{name}.gz": data for name, data in captured.items()})
         for uid, (path, result) in run.completed_attempts(job).items():
             if uid in details["returned"]:
                 if result.get("variant") == "fullwindow":
