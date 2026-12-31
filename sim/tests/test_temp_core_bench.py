@@ -256,6 +256,17 @@ class BenchTests(unittest.TestCase):
         self.assertIn(".subckt por_vref vdd vss vref nbias", deck)
         self.assertEqual(run.units()[0].variant, "full")
 
+    def test_frozen_decks_build_without_the_live_core(self):
+        with tempfile.TemporaryDirectory() as tmp, \
+             mock.patch.object(run, "NETLIST", Path(tmp) / "missing.spice"):
+            for variant in breakdown.VARIANTS:
+                with self.subTest(variant=variant):
+                    body = run.body(variant, "fast10us", 1.2)
+                    self.assertIn("\n".join(breakdown.netlist(variant)), body)
+            second = run.body("sc", "fast10us", 1.2)
+            self.assertIn("\n".join(run.plain(run.SECOND_NETLIST.read_text())), second)
+            self.assertIn("Xref vdd 0 vref nbias por_vref", second)
+
     def test_si_suffix_and_aborted_message(self):
         self.assertAlmostEqual(record.si("1530u"), 1530e-6)
         self.assertAlmostEqual(record.si("0.5e-6"), 0.5e-6)
