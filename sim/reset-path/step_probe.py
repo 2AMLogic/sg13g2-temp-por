@@ -399,13 +399,18 @@ def verify(directory: Path, report: dict, sources: dict[str, Path],
         if not stdout.is_file():
             raise SystemExit(f"{key}: no transcript")
         data = stdout.read_bytes()
-        lines = data.decode("utf-8", errors="replace").splitlines()
+        # Strict: the record archives this string, so it must encode back to the hashed bytes.
+        try:
+            text = data.decode("utf-8")
+        except UnicodeDecodeError as err:
+            raise SystemExit(f"{key}: transcript is not UTF-8 (byte {err.start})")
+        lines = text.splitlines()
         if (entry.get("stdout") != f"{key}/stdout.bin"
                 or entry.get("stdout_sha256") not in (None, hashlib.sha256(data).hexdigest())
                 or f"Circuit: * por_reset step probe {key}" not in lines
                 or f"step_probe_complete {key}" not in lines):
             raise SystemExit(f"{key}: incomplete or wrong transcript")
-        streams[key] = data.decode("utf-8", errors="replace")
+        streams[key] = text
     return streams
 
 

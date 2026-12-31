@@ -743,6 +743,31 @@ class BenchTests(unittest.TestCase):
                                 else "smallest pin margin above half-rail -0.500 V")
                     self.assertIn(expected, markdown)
 
+    def test_step_probe_record_rejects_a_transcript_that_is_not_utf8(self):
+        _, probe = self._probe()
+        name = "tt_27_120"
+        key = probe.uid(name)
+        # A Latin-1 degree sign in a diagnostic line, under a digest that matches the file.
+        data = (f"Circuit: * por_reset step probe {key}\n".encode() + b"Temp = 27 \xb0C\n"
+                + f"step_probe_complete {key}\n".encode())
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            stdout = directory / "artifacts" / key / "stdout.bin"
+            stdout.parent.mkdir(parents=True)
+            stdout.write_bytes(data)
+            deck = probe.deck(name, run.NETLIST.read_text(), key)
+            unit = {"id": key, "status": "pass", "deck": f"{key}.spice",
+                    "deck_sha256": hashlib.sha256(deck.encode()).hexdigest(), "stdout": f"{key}/stdout.bin",
+                    "stdout_sha256": hashlib.sha256(data).hexdigest()}
+            (directory / "report.json").write_text(json.dumps({
+                "units": [unit], "passed": 1,
+                "environment": {"remote": {"job_id": "j", "instance_type": "i"}, "max_workers": 1}}))
+            for compact in (False, True):
+                with self.subTest(compact=compact), patch.object(probe, "HERE", directory):
+                    with self.assertRaisesRegex(SystemExit, "not UTF-8"):
+                        probe.record(directory, "latin1", points={name: "typical point"}, compact=compact)
+                    self.assertFalse((directory / "records").exists())
+
     def test_row_4b_clock_needs_a_measured_overdrive_crossing(self):
         v = {"m_vfall": 0.9010779856675, "m_4bod_vdd": 0.851078, "m_4bod_t": 6.0958e-3}
         # 14 nV above the level: the rail never crossed it.
