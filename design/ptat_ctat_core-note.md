@@ -109,12 +109,11 @@ record).
 **Clock.** The benches use a chop period of 5 us (200 kHz). DEM advances once
 per chop period, so a full cancellation sequence is 15 us. The clock generator
 runs at 190.44 kHz at `tt`, 27 C, 1.20 V and 102 to 323 kHz over the grid
-points where it runs. The [chop sweep](../sim/temp-core/records/2026-12-29-tt-chop-sweep-resized.md)
-on the resized buffer before the tail change (`e084f255`) reports PTAT error
-shifts of -0.21 to +0.44 K under the nominal-clock trim and `CTAT` shifts of
-at most 0.03 mV at 100 and 400 kHz (`tt`, 1.20 V, -40/27/125 C).
-Those shifts are **unverified**: the fleet values behind them have no evidence
-tying each transcript to its deck (see the record's correction).
+points where it runs. Ideal clocks at half and twice the nominal chop
+frequency (100 and 400 kHz, `tt`, 1.20 V, -40/27/125 C), on the resized buffer
+before the tail change (`e084f255`), move the PTAT error, under the
+nominal-clock trim, by -0.21 to +0.44 K and `CTAT` by at most 0.03 mV
+([record](../sim/temp-core/records/2026-12-30-tt-chop-sweep-resized-digest.md)).
 
 ## Current and oscillator budget
 

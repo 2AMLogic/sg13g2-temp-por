@@ -146,7 +146,7 @@ def collect(out_dir: Path, *, netlist: str | None = None) -> tuple[dict, dict, d
             by_id = {}
             for entry in report.get("units", []):
                 by_id.setdefault(entry["id"], []).append(entry)
-            for u in (u for u in units if u.group == group and u.uid in by_id and not results[u]):
+            for u in (u for u in units if u.variant == group and u.uid in by_id and not results[u]):
                 entries = by_id[u.uid]
                 entry = entries[0]
                 data = find_stdout(directory, u)
@@ -672,8 +672,14 @@ def job_lines(jobs: dict) -> list[str]:
     """One line per job that returned a report."""
     out = []
     for label, facts in jobs.items():
-        ran = f"{facts['job']}, {facts['instance']}" if facts["job"] else "on this host"
-        out.append(f"- Job `{label}`: {ran}, pool of {facts['pool']}, {facts['elapsed_s']} s.")
+        details = [facts["job"] or "ngspice"]
+        if facts["instance"]:
+            details.append(facts["instance"])
+        if facts["pool"] is not None:
+            details.append(f"pool of {facts['pool']}")
+        if facts["elapsed_s"] is not None:
+            details.append(f"{facts['elapsed_s']} s")
+        out.append(f"- Job `{label}`: {', '.join(details)}.")
     return out
 
 

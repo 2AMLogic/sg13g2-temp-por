@@ -49,6 +49,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 sys.path.insert(0, str(ROOT / "sim"))
 from harness.corners import FAMILIES, resolve_corners  # noqa: E402
+from harness.pdk import committed_family_libs  # noqa: E402
 from harness.por_vref import export_lines, split_startup  # noqa: E402
 
 if TYPE_CHECKING:
@@ -82,8 +83,7 @@ SOLVERS = (("cshunt=1e-14", False, 1.0), (None, False, 1.0), (None, True, 1.0),
            ("cshunt=1e-14 maxord=1", False, 0.025))
 RAMP_END = (("vbe_q1_ramp", "v(xdut.na)"), ("ic1_ramp", "ic1"),
             ("vbe_q2_ramp", "v(xdut.ne)"), ("ic2_ramp", "ic2"))
-FAMILY_LIBS = {"mos_lv": "cornerMOSlv.lib", "hbt": "cornerHBT.lib",
-               "res": "cornerRES.lib", "cap": "cornerCAP.lib"}
+FAMILY_LIBS = committed_family_libs(("mos_lv", "hbt", "res", "cap"))
 #: `klt sim` error codes that mean no job was launched.
 NOT_LAUNCHED = ("batch_no_capacity", "batch_concurrency_cap", "batch_capacity_invalid")
 #: One simulator thread per deck worker. In the request, not in a deck, so
@@ -188,11 +188,12 @@ def deck(variant: str, kind: str, corner, temp: int, vdd: float | None, attempt:
          netlist: str | None = None) -> str:
     """One complete ngspice deck; PDK paths resolve on the executing host.
     ``netlist`` is the exported netlist text the DUT is rendered from."""
-    pdk = "$PDK_ROOT/ihp-sg13g2/libs.tech/ngspice"
+    variant_dir = "$PDK_ROOT/ihp-sg13g2"
+    pdk = f"{variant_dir}/libs.tech/ngspice"
     options, cold_q3, _ = SOLVERS[attempt]
     sections = dict(zip(FAMILIES, corner.sections))
     lines = [f"* por_vref {variant} {kind} {corner.name} {temp}C"]
-    lines += [f".lib {pdk}/models/{lib} {sections[fam]}" for fam, lib in FAMILY_LIBS.items()]
+    lines += [f".lib {variant_dir}/{lib} {sections[fam]}" for fam, lib in FAMILY_LIBS.items()]
     lines.append(f".temp {temp}")
     if kind != "dc" and options:
         lines.append(f".options {options}")

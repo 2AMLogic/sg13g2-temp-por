@@ -201,6 +201,104 @@ def no_waveform_results(wave: str, jobs: list[dict]) -> str:
     return "No grid units were requested."
 
 
+# ngspice messages that mean the solver itself gave up. A run cut short by a
+# time budget, or with no message, is a coverage gap.
+SOLVER_FAILURES = ("timestep too small", "singular matrix", "iteration limit", "doanalyses")
+
+
+def solver_failed(r: dict) -> bool:
+    message = (r.get("solver_message") or "").lower()
+    return not r.get("completed") and any(word in message for word in SOLVER_FAILURES)
+
+
+def compare_counting(before: dict, after: dict) -> list[str]:
+    lines = []
+    for wave in ("fast10us", "brownout"):
+        grid = [u.uid for u in run.grid_units(wave)]
+        # Like for like: only points graded on both sides are compared. A point either
+        # side lacks is missing coverage, neither a pass nor a non-pass.
+        now_graded, was_graded = ([uid for uid in grid if uid in g and g[uid].get("collected") is not False]
+                                  for g in (after, before))
+        uids = [uid for uid in now_graded if uid in was_graded]
+        passed_now = {uid for uid in now_graded if after[uid].get("pass")}
+        passed_then = {uid for uid in was_graded if before[uid].get("pass")}
+        coverage = (f"This run graded {len(now_graded)} of {len(grid)} points ({len(passed_now)} passed "
+                    f"counting) and the baseline {len(was_graded)} of {len(grid)} ({len(passed_then)} passed).")
+        if not uids:
+            lines += [f"**`{wave}`**: no point is graded on both sides, so no comparison is made. {coverage}", ""]
+            continue
+        old = [uid for uid in uids if uid in passed_then]
+        new = passed_now.intersection(uids)
+        lost = [uid for uid in old if uid not in new]
+        if len(uids) < len(grid):
+            lead = (f"**`{wave}`**: partial coverage. {coverage} Graded on both: {len(uids)}. "
+                    f"On those only, counting went from {len(old)} to {len(new)} of {len(uids)}. "
+                    f"Baseline passes not graded now: {len(passed_then.difference(now_graded))}. "
+                    f"New passes not graded on the baseline: {len(passed_now.difference(was_graded))}.")
+        else:
+            lead = (f"**`{wave}`** went from {len(old)} of {len(grid)} to {len(new)} of {len(grid)} "
+                    "meeting the counting conditions.")
+        lines += [f"{lead} Previously passing points without a new pass: {len(lost)}.", ""]
+        for uid in lost:
+            lines.append(f"- `{uid}`: {reason(after[uid])}")
+        if lost:
+            lines.append("")
+        stopped = [uid for uid in uids if before.get(uid, {}).get("completed")
+                   and not after.get(uid, {}).get("completed")]
+        aborted = [uid for uid in stopped if solver_failed(after.get(uid, {}))]
+        gaps = [uid for uid in stopped if uid not in aborted]
+        for found, label, heading in (
+                (aborted, "convergence loss", "Points that reached their stop time before and fail in the solver now"),
+                (gaps, "coverage gap",
+                 "Points that reached their stop time before with no finished run or solver failure now")):
+            lines += [f"{heading}: {len(found)}.", ""]
+            for uid in found:
+                then = "passed counting" if before[uid].get("pass") else "failed: " + reason(before[uid])
+                now = reason(after[uid])
+                lines.append(f"- `{uid}`: {label}. Now: {now}. Baseline finished and {then}")
+            if found:
+                lines.append("")
+        both = [uid for uid in uids if before.get(uid, {}).get("completed")
+                and after.get(uid, {}).get("completed")]
+        for kind, label in (("overlap", "overlap"), ("dead_time", "dead-time")):
+            was, now_ = (sum(any(m["what"] == kind for m in g[uid].get("misses", [])) for uid in both)
+                         for g in (before, after))
+            lines.append(f"Of {len(both)} points finished in both, {was} had a {label} miss before and {now_} have one now.")
+        lines.append("")
+    return lines
+
+
+def full_window_timing(results: dict, jobs: list[dict], ambiguous: dict) -> list[str]:
+    requested = {uid for job in jobs for uid in job["requested"]}
+    units = [u for u in run.FULL_WINDOW_UNITS if u.uid in requested or u.uid in results]
+    if not units:
+        return []
+    lines = ["## Hot-corner timing across each steady window", "",
+             "These supplementary runs use a 0.5 ns maximum step. The grid totals use the original "
+             "20 ns decks. Overlap and dead time are the larger of the resolved-handover and "
+             "whole-window observations. The limits are 1 ns and 5 ns respectively.", "",
+             "| unit | counting | window | fully resolved | max gap (ns) | overlap (ns) | dead (ns) | timing misses | wall (s) | raw bytes |",
+             "|---|---|---|---|---:|---:|---:|---|---:|---:|"]
+    notes = []
+    for u in units:
+        r = results.get(u.uid, {})
+        if not r.get("pass"):
+            notes.append(f"- `{u.uid}` — {reason(r) if r else missing_reason(u.uid, jobs, ambiguous)}")
+        counting = ("yes" if r.get("pass") else "no") if r else "ungraded"
+        for window in u.windows:
+            h = (r.get("timing") or {}).get(window, {})
+            measured = {"timing": {window: h}}
+            resolved = {True: "yes", False: "no", None: "—"}[h.get("window_resolved")]
+            misses = ", ".join(m["what"] for m in run.timing_misses(h))
+            cells = [f"`{u.uid}`", counting, window, resolved,
+                     num(h.get("window_max_gap_s"), 1e9, 3), num(worst(measured, "overlap"), 1e9, 3),
+                     num(worst(measured, "dead"), 1e9, 3), (misses or "none observed") if h else "—",
+                     num(r.get("wall_s"), digits=1),
+                     str(r.get("raw_bytes", "—"))]
+            lines.append("| " + " | ".join(cells) + " |")
+    return [*lines, "", *notes, ""]
+
+
 def markdown(results: dict, record_id: str, jobs: list[dict],
              retries: dict[str, list[dict]] | None = None,
              ambiguous: dict[str, list[str]] | None = None) -> str:
@@ -247,6 +345,7 @@ def markdown(results: dict, record_id: str, jobs: list[dict],
                 lines += [f"In the separate `tt`, 27 C, 1.20 V record `{TT_RECORD}`, the 100 ms transient "
                           "aborted before reaching the rail at both steps: `Timestep too small` at "
                           "42.49 ms (100 ns step, node `xdut.ro2`) and at 50.80 ms (50 ns, node `xdut.oscb`).", ""]
+    lines += full_window_timing(results, jobs, ambiguous)
     lines += ["## Runs", "", "| submission | fleet job | returned | instance | runner klt | state |",
               "|---|---|---|---|---|---|"]
     lines += [f"| {j['tag']} | {j['job_id'] or '-'} | {len(j['returned'])} | {j['instance'] or '-'} | "
@@ -262,8 +361,16 @@ def markdown(results: dict, record_id: str, jobs: list[dict],
             lines.append(f"- `{uid}`: {outcomes}. " +
                          (f"Displayed `{selected}`." if selected else "Ambiguous submission order."
                           if uid in ambiguous else "Latest grade pending collection."))
+    timing_ids = {uid for job in jobs for uid in job["requested"]}
+    timing_commands = []
+    for wave in ("fast10us", "brownout"):
+        ids = [u.uid for u in run.FULL_WINDOW_UNITS if u.wave == wave and u.uid in timing_ids]
+        if ids:
+            timing_commands.append(f"python3 sim/clock-gen/grid.py timing sim/clock-gen/_build/grid {wave} "
+                                   f"'^({'|'.join(ids)})$'")
     lines += ["", "## Reproducing", "", "```sh",
               *[f"python3 sim/clock-gen/grid.py submit sim/clock-gen/_build/grid {w}" for w in waves],
+              *timing_commands,
               "python3 sim/clock-gen/grid.py collect sim/clock-gen/_build/grid", "```", "",
               f"Decks, logs, graded results and fleet reports are in [`{record_id}/`]({record_id}/).", ""]
     return "\n".join(lines)
@@ -324,7 +431,7 @@ def select_attempts(attempts: dict[str, list[dict]], jobs: list[dict]) -> tuple[
     return results, retries, ambiguous
 
 
-def write_record(out: Path, record_id: str) -> None:
+def write_record(out: Path, record_id: str, baseline: str | None = None) -> None:
     if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]*", record_id):
         raise SystemExit(f"invalid record ID: {record_id}")
     target = HERE / "records" / record_id
@@ -344,12 +451,22 @@ def write_record(out: Path, record_id: str) -> None:
                 extra[f"{tag}.{name}.gz"] = (job / name).read_bytes()
         for uid, (path, result) in run.completed_attempts(job).items():
             if uid in details["returned"]:
+                if result.get("variant") == "fullwindow":
+                    raw = path / f"{uid}.raw"
+                    if raw.is_file():
+                        result["raw_bytes"] = raw.stat().st_size
                 attempts[uid].append({**result, "attempt": tag})
                 paths[tag, uid] = path
     if not jobs:
         raise SystemExit(f"no submissions under {out}")
     results, retries, ambiguous = select_attempts(attempts, jobs)
     text = markdown(results, record_id, jobs, retries, ambiguous)
+    if baseline:
+        if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]*", baseline):
+            raise SystemExit(f"invalid baseline ID: {baseline}")
+        previous = json.loads(gzip.decompress((HERE / "records" / baseline / "units.json.gz").read_bytes()))
+        text += "\n".join(["", f"## Counting against [`{baseline}`]({baseline}.md)", "",
+                           *compare_counting(previous, results)])
     decks, logs = {}, {}
     for (tag, uid), path in paths.items():
         prefix = f"{tag}/" if uid in retries else ""

@@ -10,8 +10,27 @@ _None yet._
 
 ## Entries
 
+### 2026-12-30
+
+- **PR #159**: sim(reset-path): narrowed CSN clears the 125 °C regressions; full campaign on the candidate (#83)
+- **PR #140**: Increase the six phase-counter hold capacitors and measure whole-window timing (#135)
+- **PR #156**: sim(reset-path): campaign on the split-C2 candidate shows 125 °C regressions (#83)
+- **PR #152**: Rerun the resized-core chop sweep with digest-titled decks
+- **PR #150**: sim(reset-path): larger C2 passes the dip and 0.4 V step at all 99 probe points (#83)
+- **PR #149**: sim(reset-path): probe RF/C2 at all campaign points for the 0.4 V step (#83)
+- **PR #145**: Core clock design note, provisional chop sweep and 100 ms ramp attempt
+- **Issue #84** (closed): Close out the temperature core's clock: design note, chop range on the current core, generator 100 ms ramp
+- **Issue #135** (closed): Phase counter loses state at ff/bcs 125 °C: hold nodes leak and rotation phases overlap
+- **Issue #147** (closed): Rerun the resized-core chop-frequency sweep with digest-titled decks
+
 ### 2026-12-29
 
+- **PR #141**: sim(reset-path): sweep RF/C2 toward dip rejection with the 0.4 V step (#83)
+- **PR #138**: Resize the PTAT buffer for 1.08 V and record the remaining temperature-core evidence
+- **PR #137**: clock-gen: both steps of the 10 us ramp and the brown-out at tt, and the ring's rest state (issue #88)
+- **PR #134**: sim(reset-path): probe RF/C2 between dip rejection and 0.4 V step delay (#83)
+- **PR #133**: Resolve the three #90 follow-ups: fleet-proven real-clock record, ff/125 C phase-overlap mechanism, slow-ramp solver variants
+- **Issue #90** (closed): Run the oscillator and divider over the 99-point grid and drive the temperature core with its phases
 - **PR #130**: sim(reset-path): probe a stronger output stage for the 0.4 V step (#83)
 - **PR #129**: sim: clock_gen 99-point grid and temperature core on the real clock
 - **PR #128**: clock-gen: startup() no longer passes a waveform with the wrong phase order

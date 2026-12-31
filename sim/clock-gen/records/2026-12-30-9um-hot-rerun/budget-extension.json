@@ -1,0 +1,7 @@
+{
+  "initial_cutoff_utc": "03:40:00",
+  "extended_cutoff_utc": "03:43:35",
+  "runs": [
+    "local/brownout_max_ff_125_108"
+  ]
+}

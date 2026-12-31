@@ -5,7 +5,9 @@
     python3 sim/reset-path/step_probe.py summary OUT/ID
     python3 sim/reset-path/step_probe.py record OUT/ID [RECORD_ID] [--netlist NAME=FILE ...]
 
-`--wide` probes WIDE_POINTS instead (all three commands).
+`--wide` probes WIDE_POINTS instead, `--binding` BINDING_POINTS and `--all`
+every point of the full campaign (every command). `table OUT/ID --netlist ...`
+prints one row per netlist, and `record --compact` records that table.
 
 At each point of POINTS one deck starts from the released state and runs
 the 1 µs dip with its recovery, the 3 µs fault at 0.60 V, and then four
@@ -74,6 +76,17 @@ WIDE_POINTS = {
     "res_wcs_125_132": "resistor and capacitor worst case, 125 °C, 1.32 V",
     "sf_125_132": "slow NMOS, fast PMOS, 125 °C, 1.32 V",
 }
+#: The --binding set: WIDE_POINTS and the three points where the first
+#: netlist to pass all of them failed the dip on the 99-point run.
+BINDING_POINTS = {
+    **WIDE_POINTS,
+    "res_bcs_m40_108": "resistor and capacitor best case, −40 °C, 1.08 V",
+    "res_bcs_m40_120": "resistor and capacitor best case, −40 °C, 1.20 V",
+    "res_bcs_27_108": "resistor and capacitor best case, 27 °C, 1.08 V",
+}
+#: The --all set: the points of the campaign's `full` units.
+ALL_POINTS = {u.uid.removeprefix("full_"): "one of the full campaign's points"
+              for u in run.units() if u.variant == "full"}
 STEPS = (0.40, 0.45, 0.50, 0.55)
 NODES = ("vsense", "oa", "na", "tail", "nb", "cmp_b", "cmp", "flt", "rst_i")
 DELAYS_US = (0.125, 0.5, 1.0, 2.0, 3.125, 5.0, 10.0, 30.0, 80.0)
@@ -301,6 +314,45 @@ def summary(directory: Path, points: dict[str, str] = POINTS) -> int:
     return 0
 
 
+def scores(text: str, name: str) -> dict:
+    """One unit's dip margin and 0.40 V step result, read as the records read
+    them: the dip fails on a negative margin, the step misses unless the pin
+    is at valid low by 3 µs from overdrive entry and stays there."""
+    vc = parse_point(name)[2]
+    _, _, marks = wave(vc)
+    key = step40()
+    entry = overdrive_entry(vc, STEPS[0], sample_trip(name), marks[key])
+    low, held = value(text, f"m_{key}_low"), value(text, f"m_{key}_max_after")
+    delay = None if low is None or low < 0 else low - entry
+    margin, fault = value(text, "m_dip_margin"), value(text, "m_fault_pin_min")
+    return {"margin": margin, "delay": delay, "held": held,
+            "dip_ok": margin is not None and margin >= 0,
+            "step_ok": (delay is not None and delay <= run.DEADLINE_S
+                        and held is not None and held <= run.VALID_LOW_V),
+            "fault_ok": fault is not None and fault <= run.VALID_LOW_V}
+
+
+def table(directory: Path, netlists: dict[str, Path], points: dict[str, str]) -> list[str]:
+    """One row per netlist over every point. A unit without a transcript counts
+    against its netlist in each column rather than dropping out."""
+    out = ["| Netlist | Dip failures | 0.40 V step misses | 3 µs fault misses | Slowest 0.40 V step (µs) "
+           "| Smallest dip margin (V) | Highest pin from the deadline, 0.40 V (V) |",
+           "|---|---:|---:|---:|---:|---:|---:|"]
+    for label in ["export", *[n for n in netlists if n != "export"]]:
+        rows = []
+        for name in points:
+            path = directory / "artifacts" / unit_key(name, label) / "stdout.bin"
+            rows.append(scores(path.read_text() if path.is_file() else "", name))
+        late = any(r["delay"] is None for r in rows)
+        margins = [r["margin"] for r in rows if r["margin"] is not None]
+        held = [r["held"] for r in rows if r["held"] is not None]
+        fails = [sum(not r[k] for r in rows) for k in ("dip_ok", "step_ok", "fault_ok")]
+        slowest = "n/a" if late else fmt(max(r["delay"] for r in rows), 1e6)
+        out.append(f"| `{label}` | " + " | ".join(f"{n} of {len(rows)}" for n in fails)
+                   + f" | {slowest} | {fmt(min(margins, default=None))} | {fmt(max(held, default=None), digits=4)} |")
+    return out
+
+
 def verify(directory: Path, report: dict, sources: dict[str, Path],
            points: dict[str, str] = POINTS) -> dict[str, str]:
     """Unit -> transcript, only if the report holds exactly the decks these
@@ -335,7 +387,7 @@ def verify(directory: Path, report: dict, sources: dict[str, Path],
 
 
 def record(directory: Path, record_id: str | None = None, netlists: dict[str, Path] = {},
-           note: str | None = None, points: dict[str, str] = POINTS) -> int:
+           note: str | None = None, points: dict[str, str] = POINTS, compact: bool = False) -> int:
     """Append-only record of a finished probe: the summary tables, every deck's
     transcript, the klt report and each probed netlist's SHA-256."""
     record_id = record_id or directory.name
@@ -374,7 +426,10 @@ def record(directory: Path, record_id: str | None = None, netlists: dict[str, Pa
               "- Dip edges are 100 ns (10–90 %); the load is 10 pF and 100 kΩ to the ideal supply; the "
               "reference is ideal at 0.75 V. Every traced window, including the dip's whole 10 µs "
               "recovery, holds a largest step of 10 ns.", ""]
-    lines += summary_lines(directory, points)
+    lines += (["## Netlists over the probed points", "", *table(directory, netlists, points), "",
+               "Points: " + ", ".join(f"`{n}`" for n in points) + ". Per-unit values are in "
+               "the transcripts in `stdout.json.gz`."]
+              if compact else summary_lines(directory, points))
     text = "\n".join(lines) + "\n"
     bundle.mkdir(parents=True)
     files = {"report.json.gz": gzip.compress((directory / "report.json").read_bytes(), mtime=0),
@@ -400,22 +455,33 @@ def summary_lines(directory: Path, points: dict[str, str] = POINTS) -> list[str]
 
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(prog="step_probe.py", allow_abbrev=False)
-    parser.add_argument("command", choices=("submit", "summary", "record"))
+    parser.add_argument("command", choices=("submit", "summary", "table", "record"))
     parser.add_argument("directory", type=Path)
     parser.add_argument("record_id", nargs="?", help="the record `record` writes; the directory name by default")
     parser.add_argument("--netlist", action="append", default=[], metavar="NAME=FILE",
                         help="a candidate subcircuit to probe beside the export, at every point")
     parser.add_argument("--note", help="what the record supersedes, printed in its head")
-    parser.add_argument("--wide", action="store_true",
+    parser.add_argument("--compact", action="store_true",
+                        help="`record` writes one row per netlist in place of a block per unit")
+    which = parser.add_mutually_exclusive_group()
+    which.add_argument("--all", action="store_true", dest="everywhere",
+                       help="probe ALL_POINTS instead; pass it to all three commands")
+    which.add_argument("--binding", action="store_true",
+                       help="probe BINDING_POINTS instead; pass it to every command")
+    which.add_argument("--wide", action="store_true",
                         help="probe WIDE_POINTS instead of POINTS; pass it to submit, summary and record alike")
     a = parser.parse_args(argv)
-    points = WIDE_POINTS if a.wide else POINTS
-    if a.command == "record":
+    points = (ALL_POINTS if a.everywhere else BINDING_POINTS if a.binding
+              else WIDE_POINTS if a.wide else POINTS)
+    if a.command in ("record", "table"):
         candidates = {}
         for item in a.netlist:
             label, _, file = item.partition("=")
             candidates[label] = Path(file)
-        return record(a.directory.resolve(), a.record_id, candidates, a.note, points)
+        if a.command == "table":
+            print("\n".join(table(a.directory, candidates, points)))
+            return 0
+        return record(a.directory.resolve(), a.record_id, candidates, a.note, points, a.compact)
     if a.command == "submit":
         candidates = {}
         for item in a.netlist:

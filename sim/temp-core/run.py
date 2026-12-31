@@ -37,6 +37,7 @@ sys.path.insert(0, str(ROOT / "sim"))
 sys.path.insert(0, str(HERE))
 import breakdown  # noqa: E402
 from harness.corners import FAMILIES, resolve_corners  # noqa: E402
+from harness.pdk import committed_family_libs  # noqa: E402
 
 NETLIST = ROOT / "design" / "ptat_ctat_core.spice"
 REF_NETLIST = ROOT / "design" / "por_vref.spice"
@@ -76,9 +77,7 @@ DVBE_PER_K = 181.9e-6              # nf (1.015) * k/q * ln 8
 T0 = 300.15
 ACTIVE_A = 0.2e-6                  # |I_E(Q1)| that counts as "active"
 
-FAMILY_LIBS = {"mos_lv": "cornerMOSlv.lib", "mos_hv": "cornerMOShv.lib",
-               "hbt": "cornerHBT.lib", "res": "cornerRES.lib",
-               "cap": "cornerCAP.lib"}
+FAMILY_LIBS = committed_family_libs(("mos_lv", "mos_hv", "hbt", "res", "cap"))
 IQ1 = "@q.xdut.xq1.qpnpmpa[ie]"
 # Solver options, tried in order: a unit whose transient aborts ("timestep too
 # small") is rerun with the next one by `retry`. Each entry is (options, step
@@ -343,10 +342,11 @@ def measurements(u: Unit) -> list[str]:
 
 def deck(u: Unit, attempt: int = 0) -> str:
     """One complete ngspice deck; PDK paths resolve on the executing host."""
-    pdk = "$PDK_ROOT/ihp-sg13g2/libs.tech/ngspice"
+    variant_dir = "$PDK_ROOT/ihp-sg13g2"
+    pdk = f"{variant_dir}/libs.tech/ngspice"
     corner = resolve_corners([u.corner])[0]
     sections = dict(zip(FAMILIES, corner.sections))
-    lines = [f".lib {pdk}/models/{lib} {sections[fam]}" for fam, lib in FAMILY_LIBS.items()]
+    lines = [f".lib {variant_dir}/{lib} {sections[fam]}" for fam, lib in FAMILY_LIBS.items()]
     lines += [f".temp {u.temp}", f".options {SOLVERS[attempt][0]}",
               body(u.variant, u.wave, u.vdd, attempt, u.chop_s).rstrip("\n")]
     lines += [".control", "set numdgt=10", "set measureprec=10"]

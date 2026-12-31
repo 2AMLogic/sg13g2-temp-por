@@ -4,6 +4,7 @@
     python3 sim/clock-gen/overlap.py submit OUT      # the latch probes (run.OVERLAP_UNITS), one klt sim job
     python3 sim/clock-gen/overlap.py grid GRID_OUT   # what the archived grid waveforms show at the overlapping points
     python3 sim/clock-gen/overlap.py analyze OUT     # the probes: master and slave hold nodes, chop half by chop half
+    python3 sim/clock-gen/overlap.py holds OUT ID    # append measured hold voltages and crossings for any counter revision
     python3 sim/clock-gen/overlap.py record OUT ID   # append records/ID* (reads OUT/probe and OUT/grid.json)
 
 Written down before the run:
@@ -33,9 +34,12 @@ import gzip
 import hashlib
 import importlib.util
 import json
+import os
 import re
+import shutil
 import struct
 import sys
+import tempfile
 from bisect import bisect_left, bisect_right
 from pathlib import Path
 
@@ -58,6 +62,7 @@ OVERLAPPING = ("fast10us_max_ff_125_120", "fast10us_max_ff_125_132", "fast10us_m
 PROBES = ("latches_fast10us_max_ff_125_120", "latches_fast10us_max_tt_27_120")
 MASTERS, SLAVES = ("r1m", "r2m", "r3m"), ("r1q", "r2q", "r3q")
 GRID_RECORD = "sim/clock-gen/records/2026-12-29-grid-99pt.md"
+LEAKING_NETLIST_SHA256 = "8090f9d106c6af738022a75f96004f247552805959f301750989267a535fae56"
 HOLD_C_F = 45e-15           # per hold node: 30 fF MIM + 10 fF cshunt + junction and overlap capacitance
 SETTLE_S = 100e-9           # after a chop edge, before the hold node's droop is read as a slope
 EXCERPT_PERIODS = 1          # chop periods of each waveform kept in the record
@@ -225,6 +230,7 @@ def halves(t, s, window, vdd: float) -> list[dict]:
     y = {k: s[name] for k, name in zip(run.KEYS, run.SIGNALS)}
     rises, falls = chop_halves(t, y, window, vdd)
     bounds = sorted(rises + falls)
+    crossings = {k: run.crossings(t, s[f"v(xdut.{k})"], vdd / 2) for k in MASTERS + SLAVES}
     out = []
     for a, b in zip(bounds, bounds[1:]):
         if a < lo or b > hi:
@@ -236,16 +242,16 @@ def halves(t, s, window, vdd: float) -> list[dict]:
         for k in nodes:
             sig = s[f"v(xdut.{k})"]
             v0, v1 = level_at(t, sig, a), level_at(t, sig, b)
-            # the samples strictly inside the half; a node that moves only at an
-            # end of the half has not crossed anything while it held
-            seg_t, seg = t[i0:max(i1, i0 + 1)], sig[i0:max(i1, i0 + 1)]
-            up, down = run.crossings(seg_t, seg, vdd / 2)
+            # Interpolate first, then exclude crossings exactly on a clock edge.
+            # A crossing between the edge and the first interior sample still counts.
+            up, down = (edges[bisect_right(edges, a):bisect_left(edges, b)] for edges in crossings[k])
+            seg = sig[i0:i1]
             settled, end = level_at(t, sig, a + SETTLE_S), level_at(t, sig, b)
             row["nodes"][k] = {"start_v": v0, "end_v": v1, "change_v": v1 - v0,
                                "step_v": settled - v0, "slope_v_per_s": (end - settled) / (b - a - SETTLE_S),
                                "min_v": min(v0, v1, *seg), "max_v": max(v0, v1, *seg),
                                "held_high": v0 >= vdd / 2,
-                               "crossed_half_vdd_at_s": (up + down)[0] if (up or down) else None,
+                               "crossed_half_vdd_at_s": min(up + down, default=None),
                                "up_crossings": len(up), "down_crossings": len(down)}
         out.append(row)
     return out
@@ -294,24 +300,40 @@ def probe_dirs(out: Path) -> tuple[dict[str, dict], dict[str, str], dict[str, Pa
 
 
 def analyze(out: Path) -> dict:
-    results, digests, dirs = probe_dirs(out)
+    return analyze_probes(*probe_dirs(out))
+
+
+def analyze_probes(results: dict, digests: dict, dirs: dict[str, Path]) -> dict:
     found = {}
     for uid in PROBES:
         r, directory = results.get(uid, {}), dirs.get(uid)
         if directory is None or not (directory / f"{uid}.raw").is_file():
             found[uid] = {"problem": "no waveform", "solver_message": r.get("solver_message")}
             continue
+        if not r.get("completed"):
+            found[uid] = {"problem": "probe did not finish", "solver_message": r.get("solver_message")}
+            continue
+        raw = directory / f"{uid}.raw"
         try:
-            t, s = load_probe(directory / f"{uid}.raw", uid, digests.get(uid))
+            digest = digests.get(uid) or run.sha256_of(raw)
+            t, s = load_probe(raw, uid, digest)
         except (OSError, ValueError, IndexError) as exc:
             found[uid] = {"problem": str(exc), "solver_message": r.get("solver_message")}
             continue
         u = next(x for x in run.OVERLAP_UNITS if x.uid == uid)
         y = run.normalised({k: s[name] for k, name in zip(run.KEYS, run.SIGNALS)}, u.vdd)
+        if not t or t[0] > u.window[0] + run.TIME_EPS_S or t[-1] < u.window[1] - run.TIME_EPS_S:
+            found[uid] = {"problem": "raw does not cover the steady window"}
+            continue
         rows = halves(t, s, u.window, u.vdd)
+        if not rows:
+            found[uid] = {"problem": "no complete chop halves in the steady window"}
+            continue
         w = s["v(xdut.chopb)"][bisect_left(t, u.window[0]):]
         backend = r.get("backend") or ("local" if directory.name.startswith("attempt-") else None)
-        found[uid] = {"raw_sha256": digests.get(uid), "backend": backend, "points": len(t),
+        found[uid] = {"raw_sha256": digest, "raw_bytes": raw.stat().st_size,
+                      "backend": backend, "points": len(t),
+                      "netlist_sha256": r.get("netlist_sha256"),
                       "completed": r.get("completed"), "pass": r.get("pass"), "iclk_a": r.get("iclk_a"),
                       "f_chop_hz": r.get("f_chop_hz"), "job_id": r.get("job_id"), "instance": r.get("instance_type"),
                       "solver": r.get("solver"), "solver_message": r.get("solver_message"),
@@ -396,6 +418,42 @@ def reproduce(probe: dict, archived: dict) -> str:
     return (f"(run {where}; " if where else "(") + "; ".join(parts) + ")"
 
 
+def hold_table(probes: dict) -> list[str]:
+    lines = ["| unit | half | length (us) | node | change (V) | change when held high (V) | halves crossing VDD/2 | of |",
+             "|---|---|---|---|---|---|---|---|"]
+    for uid in PROBES:
+        latches = probes[uid].get("latches", {})
+        for tag, nodes in (("high", MASTERS), ("low", SLAVES)):
+            for node in nodes:
+                if node in latches:
+                    n = latches[node]
+                    lines.append(f"| `{uid}` | chop {tag} | {fmt_us(latches[f'{tag}_half_length_s'])} | `{node}` | "
+                                 f"{fmt_v(n['change_v'], 4)} | {fmt_v(n['change_held_high_v'], 4)} | "
+                                 f"{n['crossed_half_vdd']} | {n['halves']} |")
+    return lines
+
+
+def hold_markdown(probes: dict, record_id: str) -> str:
+    lines = [f"# Phase-counter hold measurements, {record_id}", "",
+             "Both probes use the fast ramp at 1.20 V with the core's switch-gate load. "
+             "Mismatch was not sampled. The table gives median end-minus-start voltage over complete "
+             "hold halves of the 200 µs steady window. The held-high column uses the halves that "
+             "started at or above 0.60 V. The last columns count halves with at least one interpolated crossing strictly between the chop edges.", ""]
+    for uid in PROBES:
+        p = probes[uid]
+        if "latches" in p:
+            lines.append(f"- `{uid}` ({p['backend']}), netlist SHA-256 `{p['netlist_sha256']}`, "
+                         f"{p['points']} samples, raw SHA-256 `{p['raw_sha256']}`.")
+        else:
+            lines.append(f"- `{uid}` has no hold measurement ({p.get('solver_message') or p['problem']}).")
+    return "\n".join([*lines, "", *hold_table(probes), "",
+                       "The table uses the full waveforms. The archived excerpts keep samples at least 5 ns apart "
+                       "around one complete chop period. The excerpt index gives their spans and SHA-256 digests.", "",
+                       f"[Probe decks, logs, grades, excerpts and readings]({record_id}/)", "",
+                       "Reproduce with `overlap.py submit OUT` followed by `overlap.py holds OUT ID`. "
+                       "A tree of `run.py local OUT UID` attempts is also supported.", ""])
+
+
 def markdown(grid: dict, probes: dict, record_id: str, excerpts: dict, local: dict | None = None,
              jobs: list[dict] | None = None) -> str:
     ff = probes.get(PROBES[0], {})
@@ -450,16 +508,7 @@ def markdown(grid: dict, probes: dict, record_id: str, excerpts: dict, local: di
                   "slaves (`r1q` to `r3q`), NOR output (`r1d`), `chopb` and the C2MOS stack mid-nodes saved "
                   "(`run.LATCH_SIGNALS`). Per chop half of the steady window, each hold node's change between the "
                   "half's ends (interpolated), median over the window:", "",
-                  "| unit | half | length (us) | node | change (V) | change when held high (V) | halves in which it crossed VDD/2 | of |",
-                  "|---|---|---|---|---|---|---|---|"]
-        for uid, p in ((PROBES[0], ff), (PROBES[1], tt)):
-            l = p["latches"]
-            for tag, nodes in (("high", MASTERS), ("low", SLAVES)):
-                for k in nodes:
-                    n = l[k]
-                    lines.append(f"| `{uid}` | chop {tag} | {fmt_us(l.get(f'{tag}_half_length_s'))} | `{k}` | "
-                                 f"{fmt_v(n['change_v'], 4)} | {fmt_v(n['change_held_high_v'], 4)} | "
-                                 f"{n['crossed_half_vdd']} | {n['halves']} |")
+                  *hold_table(probes)]
         lines += ["", f"`chopb` stays between {fmt_v(ff.get('chopb_min_v'), 3)} and {fmt_v(ff.get('chopb_max_v'), 3)} V "
                   f"at `{PROBES[0]}` and between {fmt_v(tt.get('chopb_min_v'), 3)} and {fmt_v(tt.get('chopb_max_v'), 3)} V "
                   f"at `{PROBES[1]}` through the window, so the masters' and slaves' clock gates see clean levels.", ""]
@@ -543,6 +592,9 @@ def markdown(grid: dict, probes: dict, record_id: str, excerpts: dict, local: di
     lines += ["## Excerpts archived", "", "| file | from (us) | to (us) | points | dropped | kept at least | SHA-256 |",
               "|---|---|---|---|---|---|---|"]
     for name, e in excerpts.items():
+        if "problem" in e:
+            lines.append(f"| `{name}` | {e['problem']} | | | | | |")
+            continue
         lines.append(f"| `{name}` | {e['from_s'] * 1e6:.3f} | {e['to_s'] * 1e6:.3f} | {e['points']} | "
                      f"{e['points_dropped']} | {e['min_gap_s'] * 1e9:g} ns | `{e['sha256'][:16]}...` |")
     lines += ["", "An excerpt is a valid ngspice binary raw file (its header's `No. Points` is the kept count) holding "
@@ -560,7 +612,7 @@ def markdown(grid: dict, probes: dict, record_id: str, excerpts: dict, local: di
     return "\n".join(lines)
 
 
-def write_record(out: Path, record_id: str) -> None:
+def write_record(out: Path, record_id: str, *, holds_only: bool = False) -> None:
     if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]*", record_id):
         raise SystemExit(f"invalid record ID: {record_id}")
     target = HERE / "records" / record_id
@@ -568,10 +620,34 @@ def write_record(out: Path, record_id: str) -> None:
     if target.exists() or document.exists():
         raise SystemExit(f"record {record_id} already exists; records are append-only")
     grid_path = out / "grid.json"
-    if not grid_path.is_file():
+    if not holds_only and not grid_path.is_file():
         raise SystemExit(f"no {grid_path}; run `overlap.py grid` first")
-    grid = json.loads(grid_path.read_text())
-    probes = analyze(out)
+    grid = {} if holds_only else json.loads(grid_path.read_text())
+    results, digests, dirs = probe_dirs(out)
+    probes = analyze_probes(results, digests, dirs)
+    if holds_only and not any(p.get("latches") for p in probes.values()):
+        raise SystemExit("no completed probe waveforms to record")
+    if not holds_only and any("latches" in p and p["netlist_sha256"] != LEAKING_NETLIST_SHA256 for p in probes.values()):
+        raise SystemExit("The #90 diagnosis describes the original leaking netlist. "
+                         "Use 'holds OUT ID' for hold measurements on a revised circuit.")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=target.parent) as tmp:
+        stage = Path(tmp) / record_id
+        staged_doc = Path(tmp) / f"{record_id}.md"
+        stage.mkdir()
+        write_artifacts(out, record_id, stage, staged_doc, probes, dirs, grid, holds_only)
+        # Reserve the ID after all inputs have been read. Publish the document last.
+        target.mkdir()
+        try:
+            stage.replace(target)
+            os.link(staged_doc, document)
+        except OSError:
+            shutil.rmtree(target)
+            raise
+
+
+def write_artifacts(out: Path, record_id: str, target: Path, document: Path, probes: dict,
+                    dirs: dict[str, Path], grid: dict, holds_only: bool) -> None:
     jobs = []
     for job in sorted(p.parent for p in out.glob("job*/request.json")):
         report_path = job / "report.json"
@@ -579,10 +655,9 @@ def write_record(out: Path, record_id: str) -> None:
         report = json.loads(report_path.read_text()) if has_report else {}
         jobs.append(grid_record.job_summary(f"overlap-{job.name}", run.requested_units(job), report, has_report))
     excerpts, files = {}, {}
-    target.mkdir(parents=True)
     # the overlapping grid point's own waveform, one chop period at every sample
     links = sorted(out.parent.glob(f"grid/fast10us/job*/{OVERLAPPING[0]}/latest"))
-    if links and links[-1].is_symlink():
+    if not holds_only and links and links[-1].is_symlink():
         directory = links[-1].resolve(strict=True)
         raw = directory / f"{OVERLAPPING[0]}.raw"
         names, values, nvar = run.read_raw(raw, title=f"* clock_gen {OVERLAPPING[0]}",
@@ -596,8 +671,14 @@ def write_record(out: Path, record_id: str) -> None:
         (target / name).write_bytes(gzip.compress(data, mtime=0))
         excerpts[name] = info
     for uid in PROBES:
-        directory = probe_dirs(out)[2].get(uid)
+        directory = dirs.get(uid)
         if directory is None:
+            continue
+        for artifact in (f"{uid}.spice", "stdout.txt", "stderr.txt", "result.json", "verdict.json"):
+            if (directory / artifact).is_file():
+                name = artifact if artifact.endswith(".spice") else f"{uid}.{artifact}"
+                files[f"{name}.gz"] = directory / artifact
+        if "latches" not in probes[uid]:
             continue
         raw = directory / f"{uid}.raw"
         try:
@@ -612,18 +693,19 @@ def write_record(out: Path, record_id: str) -> None:
         name = f"{uid}.excerpt.raw.gz"
         (target / name).write_bytes(gzip.compress(data, mtime=0))
         excerpts[name] = info
-        files[f"{uid}.spice.gz"] = directory / f"{uid}.spice"
-        for stream in ("stdout.txt", "stderr.txt"):
-            if (directory / stream).is_file():
-                files[f"{uid}.{stream}.gz"] = directory / stream
     for job in sorted(p.parent for p in out.glob("job*/request.json")):
         for name in ("request.json", "sources.json", "report.json"):
             if (job / name).is_file():
                 files[f"{job.parent.name}-{job.name}.{name}.gz"] = job / name
-    (target / "grid.json.gz").write_bytes(gzip.compress(json.dumps(grid, indent=1).encode(), mtime=0))
+    if not holds_only:
+        (target / "grid.json.gz").write_bytes(gzip.compress(json.dumps(grid, indent=1).encode(), mtime=0))
     (target / "probes.json.gz").write_bytes(gzip.compress(json.dumps(probes, indent=1).encode(), mtime=0))
     for name, path in files.items():
         (target / name).write_bytes(gzip.compress(path.read_bytes(), mtime=0))
+    if holds_only:
+        (target / "excerpts.json.gz").write_bytes(gzip.compress(json.dumps(excerpts, indent=1).encode(), mtime=0))
+        document.write_text(hold_markdown(probes, record_id))
+        return
     local_tree = out.parent / "overlap-local"
     local = analyze(local_tree) if (local_tree / PROBES[0]).is_dir() else None
     document.write_text(markdown(grid, probes, record_id, excerpts, local, jobs))
@@ -638,8 +720,8 @@ def main(argv: list[str]) -> int:
     if argv[:1] == ["analyze"] and len(argv) == 2:
         print(json.dumps(analyze(Path(argv[1]).resolve()), indent=1))
         return 0
-    if argv[:1] == ["record"] and len(argv) == 3:
-        write_record(Path(argv[1]).resolve(), argv[2])
+    if argv[:1] in (["record"], ["holds"]) and len(argv) == 3:
+        write_record(Path(argv[1]).resolve(), argv[2], holds_only=argv[0] == "holds")
         return 0
     print(__doc__, file=sys.stderr)
     return 2

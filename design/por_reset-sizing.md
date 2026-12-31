@@ -1,4 +1,4 @@
-# `por_reset` — reset path (issues #25, #82 and #83)
+# `por_reset` — reset path (issues #25, #82, #83 and #162)
 
 Divider, comparator with hysteresis, deglitch filter and push-pull `RST_N`
 driver on `sg13_lv` devices, for the 1.2 V core rail. The schematic combines
@@ -8,12 +8,18 @@ increment. The [single-corner probe](../sim/reset-path/dip_probe.py) holds
 the 1 µs dip at eighteen fast resistor-and-capacitor points where the earlier
 export asserted, asserts the 0.60 V fault 0.20 to 0.45 µs sooner at the seven
 points of the cold-start record, and meets the step deadline at TT. The
-campaign records below cover all 99 `full` units; the released-to-0.4 V
-step still misses its deadline at most of them, and *Complete grid and the
-0.4 V step floor* traces why. The fourth increment corrects the bench's
+earlier campaign covered all 99 `full` units. Its released-to-0.4 V step
+missed the deadline at most points, as traced in *Complete grid and the
+0.4 V step floor*. The fourth increment corrects the bench's
 fault bottom, which had left six units unscored, and probes a second stage
 gated by the pair output for the step (*Fault bottom at seven digits…*).
 No spec row is claimed.
+
+**The current circuit** adds a resistor and bypass switch to the comparator
+buffer pull-up and resizes the bias resistor, buffer pull-down and pin
+pull-down. The [fault-return sizing and measurements](#fault-return-delay-and-released-current-162)
+compare it with the step-passing #83 export. Earlier sections use the device
+values and export names from their respective campaigns.
 
 Schematic: `por_reset.sch`; netlist: `por_reset.spice` (regenerate or check
 from `design/`):
@@ -43,11 +49,11 @@ quoted below is a hand estimate at `tt`, 27 °C, 1.2 V unless a record is cited.
   (2 µm / 2 µm) with `RBIAS` (670 kΩ) to `vdd`. `oa` high means `vsense > vref`
   (released). A second stage, `CSP`/`CSN`, turns `oa` into `cmp_b` (low =
   released): `CSP` (10 µm / 1 µm) is a copy of `P1` with its gate on `oa`, over
-  `CSN` (2 µm / 2 µm), a copy of `NB` on the same bias gate. The stage decides
-  where `CSP` carries what `CSN` sinks, which by construction is at `oa = na`,
-  the level the OTA output takes when the pair's currents are equal (issue
-  #82, below). One CMOS inverter `IANB`/`IAPB` (1 µm NMOS, 3 µm PMOS, 0.5 µm
-  gates) then gives `cmp` (high = released). Until issue #82 the first stage
+  `CSN` (0.5 µm / 2 µm), **gated by `oa` since #83**. Until then `CSN` was a
+  copy of `NB` on the bias gate, and the stage decided at `oa = na` (issue
+  #82, below); it no longer does. One CMOS inverter `IANB`/`IAPB` (20 µm
+  NMOS, 3 µm PMOS, 0.5 µm gates; the NMOS was 1 µm before #83's last
+  increment) then gives `cmp` (high = released). Until issue #82 the first stage
   was an inverter with a 1 µm NMOS and a 9 µm PMOS; the narrower differential
   pair lowers its common source voltage for a given tail current.
 - **Deglitch (first cut).** `RF` (330 kΩ) from `cmp` to `flt`, `CF` (MIM
@@ -59,7 +65,13 @@ quoted below is a hand estimate at `tt`, 27 °C, 1.2 V unless a record is cited.
   `IBN`/`IBP` 20 µm / 12 µm at 0.5 µm. See *Cold-start revision*. **Revised
   again in #83**: `CF` 3.04 pF to `vss` and `C2` 2.0 pF to `vdd` through
   `PS` (4 µm / 0.5 µm PMOS, gate on `rst_i`: on when released). See *Switched
-  coupling capacitor*.
+  coupling capacitor*. **As adopted**: `RF` 550 µm of 1 µm `rppd`, `CF`
+  38 µm square to `vss`, `C2` two 70.71 µm square MIM devices through `PS`,
+  `IBN` ×8, `IBP` ×12, `ON` ×2.
+- **Rail-referenced clamp (#83).** `PK` (16 µm / 0.5 µm PMOS, gate `vdd`,
+  source `flt`) turns on when `vdd` falls below the filter node and raises
+  `kx`, the gate of `NK` (1 µm / 2 µm), which discharges `flt`. `NKV`
+  (0.3 µm / 4 µm, gate `vdd`) holds `kx` low otherwise.
 - **Low-voltage assertion path.** A low comparator output discharges `flt`
   through `RF`. If the comparator stops driving, `RPD` discharges `flt`
   with a longer time constant. Reaching valid low during a step depends
@@ -1227,6 +1239,193 @@ from 42 to 48 µm. A passing netlist then needs the 99-unit grid, the `nocap`
 controls, its own falling trips, rows 2 and 3, both cold ramps, row 4d, supply
 current, and a re-simulation with the multiplied devices drawn as laid out.
 
+### `RF` 600-640 µm with `C2` 50-54 µm (#83, ninth increment)
+
+The export is unchanged (`975cc744…`). Nine `clamp_inv_p12n8` variants and the
+export ran at the same 16 points, 160 of 160 decks passed
+([record](../sim/reset-path/records/2026-12-30-step-c2-wide.md)). This is the
+sweep the eighth increment proposed. Columns are read as in the table above.
+
+| `RF`, `C2` side (µm) | Dip failures | 0.40 V step misses | Slowest 0.40 V step (µs) | Highest pin from the deadline, 0.40 V (V) |
+|---|---:|---:|---:|---:|
+| export (1044, 36) | 0 | 11 | 36.519 | 0.4003 |
+| 600, 50 | 1 | 0 | 2.863 | 0.0016 |
+| 600, 52 | 1 | 0 | 2.947 | 0.0483 |
+| 600, 54 | 0 | 0 | 2.990 | 0.1707 |
+| 620, 50 | 1 | 0 | 2.938 | 0.0292 |
+| 620, 52 | 0 | 1 | 3.022 | 0.2598 |
+| 620, 54 | 0 | 1 | 3.061 | 0.3447 |
+| 640, 50 | 0 | 1 | 3.012 | 0.2325 |
+| 640, 52 | 0 | 3 | 3.097 | 0.3811 |
+| 640, 54 | 0 | 3 | 3.133 | 0.3960 |
+
+- `k_rf600_c2_54` (`sim/reset-path/candidates/clamp_inv_p12n8_rf600_c2_54.spice`)
+  is the first probed netlist that keeps the dip and meets the 0.40 V step at
+  all 16 points.
+- Its margins are small. The slowest step is 2.990 µs against 3 µs
+  (`wcs`, −40 °C, 1.20 V), with the pin at up to 171 mV from the deadline
+  against 200 mV. The dip fails at `bcs`, −40 °C, 1.08 V with a side of 52 µm
+  and `RF` 600 µm, so the passing netlist is also close to that edge. No
+  mismatch or layout parasitic is included in either margin.
+- Relative to the export it adds 1620 µm² of `C2` plate (1296 to 2916 µm²) and
+  removes 444 µm² of `RF` body. With the roughly 170 µm² of added devices
+  estimated for `clamp_inv_p12n8_rf850`, the net is about 1350 µm².
+
+**At the points of all 99 `full` units.** The export and `k_rf600_c2_54` then
+ran on the same decks at every campaign point, 198 of 198 decks passed
+([record](../sim/reset-path/records/2026-12-30-step-all-points.md), made with
+`step_probe.py --all`).
+
+| Netlist | Dip failures | 0.40 V step misses | Slowest 0.40 V step (µs) | Smallest dip margin (V) | Highest pin from the deadline, 0.40 V (V) |
+|---|---:|---:|---:|---:|---:|
+| export | 0 of 99 | 60 of 99 | 36.519 | +0.285 | 0.4008 |
+| `k_rf600_c2_54` | 3 of 99 | 0 of 99 | 2.990 | −0.600 | 0.1707 |
+
+- The export's 60 step misses are the same number the full campaign counts.
+- `k_rf600_c2_54` meets the 0.40 V step at all 99 points but **fails the 1 µs
+  dip** at `res_bcs_m40_108`, `res_bcs_m40_120` and `res_bcs_27_108`. None of
+  the three is among the 16 probed points, so that set does not bound the dip.
+  Add them to it before the next sweep.
+- So no probed netlist meets both targets over the grid, and the export is
+  unchanged.
+
+**Next (untested).** The dip fails where resistor and capacitor are both low and
+the step is slowest at `wcs`, where both are high. The dip improves and the step
+slows as the `C2` side grows, and at `RF` 600 µm the step has only 0.010 µs
+left, so `RF` below 600 µm with a side of 56 µm or more is the direction to
+probe. If that closes no window, the delay needs to depend less on R·C.
+
+### Larger `C2` with smaller `CF` and `RF` (#83, tenth increment)
+
+The export is unchanged (`975cc744…`). `clamp_inv_p12n8` variants were probed
+at the 16 `--wide` points plus the three `res_bcs` points that failed the dip
+above (`step_probe.py --binding`), in two sweeps: `RF` 450-600 µm with `C2`
+sides of 52-66 µm
+([record](../sim/reset-path/records/2026-12-30-step-low-rf.md), 342 of 342
+decks passed), then `C2` sides of 66-90 µm and `IBN` multipliers 9-12
+([record](../sim/reset-path/records/2026-12-30-step-c2-large.md), 361 of 361).
+
+- Lowering `RF` at a `C2` side of 52-66 µm closes no window: every step meets
+  3 µs at `RF` 450 µm, but the dip fails at 4 to 11 of 19 points.
+- A larger `C2` raises the filter node's dip minimum at little cost in step
+  delay. Several netlists with a side of 80-90 µm pass both at all 19.
+- A smaller `CF` beside the large `C2` shortens the step further.
+
+Four of them then ran at the points of all 99 `full` units, 495 of 495 decks
+passed
+([record](../sim/reset-path/records/2026-12-30-step-c2-large-all-points.md)).
+Each has no dip failure, no 0.40 V step miss and no 3 µs fault that stayed
+above 0.20 V.
+
+| `RF`, `C2` side, `CF` side (µm) | Slowest 0.40 V step (µs) | Lowest filter-node voltage in the dip (V) | Highest pin from the deadline, 0.40 V (V) |
+|---|---:|---:|---:|
+| export (1044, 36, 45), 60 step misses | 36.519 | 0.319 | 0.4008 |
+| 500, 90, 45 | 2.890 | 0.289 | 0.0017 |
+| 550, 90, 38 | 2.592 | 0.267 | 0.0016 |
+| 550, 90, 40 | 2.726 | 0.284 | 0.0016 |
+| 550, 100, 38 | 2.711 | 0.299 | 0.0016 |
+
+- The leading netlist is 550, 100, 38
+  (`sim/reset-path/candidates/clamp_inv_p12n8_rf550_c2_100_cf38.spice`). Its
+  slowest step has 0.289 µs of slack (`res_wcs`, 125 °C, 1.32 V). Its weakest
+  dip is at `res_bcs`, −40 °C, 1.08 V.
+- The filter-node column is the dip's analog margin. In the second sweep,
+  550, 80, 38 failed the dip at minima of 0.233 and 0.265 V, so the dip
+  flips near 0.27 V at those points. That level moves with corner and supply.
+  The leading netlist's 0.299 V is about 0.03 V above it, and the export's
+  0.319 V is higher still.
+- Against the export it adds 8704 µm² of `C2` plate (1296 to 10,000 µm²),
+  removes 581 µm² of `CF` plate and 494 µm² of `RF` body, and with the roughly
+  170 µm² of added devices estimated above is about 7800 µm² larger. That is
+  about a fifth of the proposed 0.04 mm² macro, on top of the current cut. A
+  100 µm MIM plate has not been checked against the PDK's size limits.
+
+**Not measured, so the export stays.** The probe times each candidate with the
+export's falling trips, reads the step from the 3 µs deadline on, and does not
+grade rows 2 and 3, either cold ramp, the trip − 50 mV fault, row 4d, supply
+current or the `nocap` controls. Row 4d needs particular care: `C2` also
+couples the recovering supply into the filter node. No mismatch or layout
+parasitic is included.
+
+**Next.** Make the leading netlist the export (schematic and SPICE), check the
+MIM limits, and run the full campaign on it.
+
+### The 125 °C regressions come from the gated `CSN` (#83, eleventh increment)
+
+The export is unchanged (`975cc744…`). The split-C2 candidate's campaign
+showed hysteresis under 50 mV and a chattering pin at `ff`/`fs`, 125 °C.
+`sweep_probe.py` runs the campaign's `trips` bench alone, which reproduces
+both (about ten seconds a deck). The chatter is marginal: it appeared with the
+campaign's saved vectors and breakpoint clocks, and not in a deck without them.
+
+- Returning `CSN` to the export's device (2 µm, gate `nb`) removes both
+  ([sweep](../sim/reset-path/records/2026-12-30-sweep-csn-gate-removed-rescored.md)),
+  but the 0.40 V step then misses at 6 of 19 points
+  ([step](../sim/reset-path/records/2026-12-30-step-csn-gate-removed.md)). The
+  `oa` gating is what makes the step.
+- Keeping the gate on `oa` and narrowing the device to 0.7 or 0.5 µm removes
+  both and keeps the step, dip and fault
+  ([sweep](../sim/reset-path/records/2026-12-30-sweep-csn-resize-rescored.md),
+  [step](../sim/reset-path/records/2026-12-30-step-csn-resize.md)). Lengthening
+  `XRB2` instead widens the hysteresis but leaves the chatter. With the campaign's
+  interval scoring, hysteresis at `fs`, 125 °C is inconclusive at three
+  points of the `rb_hy4` variant and one of `rb_inv4`'s (its other three
+  chatter), not outside the 50 mV limit.
+
+At the points of all 99 `full` units, with the 0.5 µm device:
+
+| Check | Export | Candidate |
+|---|---|---|
+| 0.40 V step misses | 60 | 0 (slowest 2.705 µs) |
+| 1 µs dip / 3 µs fault misses | 0 / 0 | 0 / 0 |
+| Not one release and one assertion | 0 | 0 |
+| Paired hysteresis, midpoint (mV) | 62.25 to 88.87 | 57.40 to 92.77 |
+| Largest released current (µA) | 13.20 | 22.14 |
+
+([step](../sim/reset-path/records/2026-12-30-step-csn05-all-points.md),
+[sweep](../sim/reset-path/records/2026-12-30-sweep-csn05-all-points-rescored.md).) The
+candidate is `sim/reset-path/candidates/clamp_inv_p12n8_rf550_c2_2x70p7_cf38_csn05`
+(`_export.sch` and `_export.spice`, netlisted with `klt netlist`; the plain
+`.spice` is the device-identical file the probes read). Pre-layout area is
+about 7,800 µm² above the export's.
+
+**Full campaign on the candidate**
+([record](../sim/reset-path/records/2026-12-30-csn05-campaign.md), all 99
+`full`, 33 `nocap` and 33 `nohys` units):
+
+| Proposed target, within / outside / unscored of 99 | Export | Candidate |
+|---|---|---|
+| Rising trips (three), row 3, paired hysteresis, released high | 99 / 0 / 0 | 99 / 0 / 0 |
+| 1 µs dip; both 3 µs faults; both cold ramps | 99 / 0 / 0 | 99 / 0 / 0 |
+| 0.40 V step | 39 / 60 / 0 | 99 / 0 / 0 |
+| 4d, 12 V/s recovery from 0.4 V | 87 / 0 / 12 | 99 / 0 / 0 |
+| 4d, 12 V/s startup | 0 / 0 / 99 | 0 / 0 / 99 |
+| 4d, each fast return (0.60 V, trip − 50 mV) | 0 / 99 / 0 | 0 / 99 / 0 |
+| 4d, 100 µs paused startup | 0 / 1 / 98 | 0 / 61 / 38 |
+| 4d, 10 µs paused startup | 0 / 99 / 0 | 0 / 99 / 0 |
+
+All 33 `nocap` controls start released and falsely assert on the dip. The
+candidate's falling decision spans 0.894 to 0.924 V (export 0.901 to 0.927 V)
+and its paired hysteresis midpoints 57.40 to 92.77 mV (export 62.25 to 88.87 mV). Its
+released current spans 4.84 to 22.14 µA (export 4.83 to 13.20 µA), above
+10 µA at 18 units (export 6). The fast returns release early with either
+netlist. The 100 µs paused startup is mostly unscored on the export: 60 of the
+candidate's 61 misses were unscored there, so they are newly resolved units,
+not shown to be a regression, and the other one already missed on the export.
+
+**Next.** Adopt the candidate as `design/por_reset.sch` / `.spice`, update the
+bench tests that pin the old devices (`CSN` on `nb`, the capacitor sizes), and
+rerun the campaign on the adopted export. Show the comparator, filter and pin
+waveforms through the step and dip.
+
+**Cost and open points.** The released current rises by about 9 µA, mostly
+the multiplied `IBN`/`IBP` pair (the `b_inv2` variant of the gate-removed sweep
+reads 15 µA, and fails the dip at 2 points). The proposed 10 µA bound, which
+the export also exceeds, gets further away. `CSN` no longer copies `NB`, so
+the comparator's decision no longer rests on the mirror balance that issue #82
+relied on; the trips over temperature must be read from the full campaign.
+
+
 ## Output at 0.4 V
 
 `ON` is 100 µm / 0.15 µm (W / L = 667) so that it can hold `RST_N` low at
@@ -1263,6 +1462,10 @@ path does.
 
 ## Supply current
 
+**The #83 circuit drew 4.84 to 22.14 µA released over its campaign,
+above the proposed 10 µA at 18 of 99 units** (earlier export: 4.83 to
+13.20 µA, 6 units). The breakdown below is the first cut's.
+
 About 6.35 µA released at 1.2 V at `tt` 27 °C, measured in the first
 record and unchanged by issue #82: divider 1.0 µA, tail 2.7 µA, bias branch
 1.4 µA, the `CSN`/`CSP` stage 1.4 µA, `RPD` 0.33 µA. Asserted, the divider
@@ -1272,6 +1475,10 @@ leaves no room; the first saving is the divider (a 0.4 µA divider costs 2.5×
 the resistor area).
 
 ## Area (not laid out)
+
+**The adopted circuit is 20,584 µm²** on the basis of resistor bodies, MOS and
+MIM plates without spacing (resistor bodies 8,868, MOS 272, MIM 11,444),
+7,799 µm² above the earlier export. The estimate below is the first cut's.
 
 Resistor bodies about 10,200 µm² (divider 4.5 mm of 1 µm `rppd`, `RPD` 6.4 mm
 and `RBIAS` 1.3 mm of 0.5 µm), the MIM 2,952 µm², MOS about 1,500 µm²: near 15,000 µm² before
@@ -1998,3 +2205,212 @@ the first cut), or 7,223.05 µm² with `RPD` (8.03 % below the first cut).
 | `full_wcs_125_108` | 1.21 | 1.83 | 1.06 | 0.31 | 2.69 | 1.63 | 1.48 | 1.58 | 0.552 | 0.290 | within | 2.94 | within | 2.12 | within | 0.50 | 2.50 | 4.40 | outside | open |
 | `full_wcs_125_120` | 1.21 | 1.83 | 1.03 | 0.31 | 2.69 | 1.65 | 1.23 | 1.47 | 0.621 | 0.287 | within | n/a | outside | 2.34 | within | 0.50 | 2.50 | 4.61 | outside | open |
 | `full_wcs_125_132` | 1.21 | 1.83 | 1.02 | 0.31 | 2.69 | 1.67 | 1.07 | 1.38 | 0.688 | 0.285 | within | n/a | outside | 2.53 | within | 0.50 | 2.50 | 4.81 | outside | open |
+
+## The leading candidate in the campaign (2026-12-30)
+
+[Record](../sim/reset-path/records/2026-12-30-split-c2-campaign.md),
+netlist `sim/reset-path/candidates/clamp_inv_p12n8_rf550_c2_2x70p7_cf38.spice`
+(SHA-256 `d0525c2d…`). **The export is unchanged** (`975cc744…`): the
+candidate meets the step in the units scored, and regresses other rows at
+125 °C.
+
+**MIM size.** The probe's leading netlist drew `C2` as one 100 µm plate
+(10,000 µm²). DRC rule MIM.g allows 5625 µm² per MIM device, so it could not
+be laid out as drawn; the same holds for every probe candidate with a `C2`
+side above 75 µm. The campaign candidate uses `m=2` of 70.71 µm.
+
+**Coverage.** 48 of 165 units ran: every supply and temperature of `tt`,
+`ss`, `ff`, `sf` and `fs`, and `res_bcs` at −40 °C. The other 51 `full`
+units (the rest of `res_bcs`, `res_wcs`, `hbt_*`, `bcs`, `wcs`) and all
+`nocap` and `nohys` controls have no result; the fleet refused or did not
+launch them in time. The cold `wcs` step from 1.08 V, the point that
+motivates the change, is therefore **not** in this record.
+
+Within / outside / unscored on the same 48 units:
+
+| Proposed target | Export | Candidate |
+|---|---|---|
+| Rows 2: the three rising trips, each | 48 / 0 / 0 | 48 / 0 / 0 |
+| Row 3, one release and one assertion | 48 / 0 / 0 | 45 / 3 / 0 |
+| Paired hysteresis | 48 / 0 / 0 | 44 / 1 / 3 |
+| 4a, 1 µs dip | 48 / 0 / 0 | 48 / 0 / 0 |
+| 4b, each 3 µs fault | 48 / 0 / 0 | 45 / 0 / 3 |
+| 4c, 0.40 V step | 18 / 30 / 0 | 45 / 0 / 3 |
+| 4c, each cold ramp; released high without pull-up | 48 / 0 / 0 | 48 / 0 / 0 |
+| 4d, 12 V/s startup | 0 / 0 / 48 | 0 / 3 / 45 |
+| 4d, return from 0.60 V | 0 / 48 / 0 | 0 / 48 / 0 |
+| 4d, return from trip − 50 mV | 0 / 48 / 0 | 0 / 45 / 3 |
+| 4d, 12 V/s recovery from 0.4 V | 42 / 0 / 6 | 42 / 6 / 0 |
+| 4d, 100 µs paused startup | 0 / 0 / 48 | 0 / 21 / 27 |
+| 4d, 10 µs paused startup | 0 / 48 / 0 | 0 / 48 / 0 |
+
+Over the units each quantity could be scored on: slowest 0.40 V step 2.385 µs
+from overdrive entry (export 30.6 µs), slowest 3 µs fault 2.355 µs, smallest
+dip margin +0.282 V, earliest fast return 0.84 µs short of the 1 µs floor.
+
+**Misses that block the export change.**
+
+- At `ff` 125 °C and 1.32 V and `fs` 125 °C at 1.20 and 1.32 V the loaded pin
+  makes four transitions on the quasi-static sweep instead of two. No falling
+  trip qualifies, so hysteresis, both faults and the step are unscored there.
+- `fs` 125 °C at 1.08 V has 45.8 mV of paired hysteresis, below 50 mV.
+- The 12 V/s recovery from 0.4 V releases about 4 to 5 µs **before** the
+  rising trip in all six `ff` and `fs` units at 125 °C.
+- Supply current reaches 21.6 µA (`ff`, 125 °C, 1.32 V; export 12.5 µA on the
+  same units), and eight units exceed 10 µA against the export's three.
+
+The cause was not diagnosed. None of these quantities is measured by the step
+probe, so its clean result at all 99 points did not show them.
+
+**Area (pre-layout, this note's basis).** Export 12,785 µm² (resistor bodies
+9,362, MOS 102, MIM 3,321); candidate 20,584 µm² (8,868, 272, 11,444):
++7,799 µm².
+
+**Next.** Diagnose the 125 °C chatter and early release in `ff` and `fs`,
+starting from which of the candidate's changes (gated `CSN`, the 20 µm
+`IANB`, the `PK`/`NK` clamp, the larger `C2`) causes each, and add the
+quasi-static sweep and supply current to the probe before another full
+campaign. The lowest step voltage the export meets with deadline and hold is
+unchanged from the probes above; for this candidate it is unverified at the
+unrun points.
+
+## Adopted clamp netlist (#83, twelfth increment)
+
+`design/por_reset.sch` / `.spice` are now the candidate of the two sections
+above. `klt netlist` of the adopted schematic gives SHA-256
+`b3add64369bbc5186b0242e63c549ae9b7a0babe3284775d14b05a468e6df00f`, the same
+bytes the
+[candidate campaign](../sim/reset-path/records/2026-12-30-csn05-campaign.md)
+ran on (99 `full`, 33 `nocap`, 33 `nohys` units), so that record is the
+export's campaign; it was not rerun. `python3 sim/reset-path/grid.py` replays
+it against the committed netlist and bench. The earlier export is pinned as
+`sim/reset-path/candidates/export_975cc744.spice`.
+
+| Smallest signed margin over the 99 units | Value | Unit |
+|---|---:|---|
+| 4a, pin above half-rail through the 1 µs dip | 0.282 V | `full_fs_125_132` |
+| 4b at 0.60 V, inside 3 µs | 0.356 µs | `full_res_wcs_125_132` |
+| 4b at trip − 50 mV, inside 3 µs | 0.254 µs | `full_res_wcs_125_132` |
+| 4c step, inside 3 µs | 0.295 µs | `full_res_wcs_125_132` |
+| 4c step, highest pin after the deadline, under 0.20 V | 198.4 mV | `full_wcs_m40_132` |
+| 4d fast return from 0.60 V, against the 1 µs floor | −0.841 µs | `full_bcs_m40_132` |
+| 4d fast return from trip − 50 mV, against the 1 µs floor | −0.848 µs | `full_res_wcs_125_132` |
+
+Because every unit meets the 0.40 V step, deadline and hold, no lower
+"lowest tested step" needs stating.
+
+**Every miss and unscored result** (no run missing), all against the proposed
+row 4d:
+
+- Both fast returns release early at all 99 units, as on the earlier export:
+  the pin leaves 0.20 V 0.29 to 0.48 µs after the recovery edge starts.
+- 10 µs paused startup: outside at all 99. 100 µs paused startup: outside at
+  61, unscored at 38.
+- 12 V/s startup: unscored at all 99.
+
+The unit lists are those of `grid.py`; causes are in the campaign record.
+
+**Waveforms.** [Comparator, filter and loaded pin](../sim/reset-path/records/2026-12-30-adopted-waveforms.md)
+through the cold `wcs` step from 1.08 V and the dip at 1.32 V, for both
+netlists, each against its own measured falling trip. The step asserts in
+2.293 µs from overdrive entry (earlier export 35.664 µs).
+
+**Open.** The released current over the proposed 10 µA, the early fast
+returns, mismatch and layout parasitics.
+
+## Fault-return delay and released current (#162)
+
+When a fault asserts reset, `rst_i` goes high and turns off the PMOS bypass
+`PBYP`. On recovery the pull-up current for `IAPB` must pass through
+`RCHG` before it can charge `flt` through `RF`. As the filter releases reset,
+`rst_i` falls and `PBYP` reconnects the pull-up to VDD. The bypass is already
+on at the start of an immunity dip. The comparator pull-down can discharge
+the filter through `RF` on a sustained fault.
+
+| Device | #83 export | #162 export | Role |
+|---|---:|---:|---|
+| `RCHG`, W/L (µm) | — | 0.5/3800 | Limits filter charging while asserted |
+| `PBYP`, W/L (µm) | — | 6/0.5 | Bypasses `RCHG` while released |
+| `RBIAS`, W/L (µm) | 0.5/1303.2 | 0.5/2050 | Reduces bias-branch and mirrored tail current |
+| `IANB`, W/L (µm) | 20/0.5 | 7/0.5 | Reduces off-state current at the comparator buffer |
+| `ON`, W/L (µm) | 100/0.15 × 2 | 12/2 × 1 | Reduces released pin-driver leakage while retaining the 0.4 V sink |
+
+Both exports use the same `m_idd` measurement in the quasi-static trip bench.
+The supply rises at 12 V/s and holds at the corner voltage for 2 ms. The
+reported current is the average current drawn from the supply between 0.5
+and 1.5 ms into that hold. The 10 µA screen here covers the reset path alone. Proposed row 6
+applies to the combined macro at `tt`, 25 °C and 1.20 V, with a separate
+proposed extension to 81 points.
+
+The baseline export at `f768649` hashes to
+`b3add64369bbc5186b0242e63c549ae9b7a0babe3284775d14b05a468e6df00f`.
+Regenerating its 165 decks reproduced every archived deck hash and completion
+marker. The #162 export hashes to
+`4491616d446fee1ee442415dd9dd973a821b40eaf0405d7673bb3aea081cb6e8`.
+The campaign used ngspice 47, IHP Open PDK 0.3.0 at `5cccb161`, an ideal
+0.75 V reference and a 10 pF pin load with a 100 kΩ pull-up. It used
+`run.py local` across hosted runners. The no-pull-up bench removes the
+resistor for its startup and recovery measurements.
+[Baseline campaign](../sim/reset-path/records/2026-12-30-csn05-campaign.md) ·
+[Simulation run](https://github.com/2AMLogic/sg13g2-temp-por/actions/runs/52787640072)
+
+| Released reset-path current | #83 export | #162 export |
+|---|---:|---:|
+| Range across 99 full units (µA) | 4.840–22.144 | 3.661–9.123 |
+| Worst unit in both exports | `full_bcs_125_132` | `full_bcs_125_132` |
+| Units above 10 µA | 18 | 0 |
+| `tt`, 27 °C, 1.20 V (µA) | 6.454 | 4.814 |
+
+Every paired unit drew less current. The reduction ranged from 1.179 µA at
+`full_wcs_m40_108` to 13.020 µA at `full_bcs_125_132`. The worst unit has
+0.877 µA of headroom against the reset-path screen.
+[All 99 paired current readings](../sim/reset-path/records/2026-12-30-reset-release-current.csv)
+
+For each fast return, the 100 ns 10–90% rise takes 125 ns from the fault
+bottom to the held rail. The release scorer allows the sample's rising-trip
+crossing anywhere on that edge. It also widens each pin-event interval by a
+measured time step on either side. The early limit uses the earliest possible
+departure from 0.20 V, and the late limit uses the latest possible arrival at
+half-rail. A second release or a relapse fails the timing check.
+
+The quasi-static rising brackets lay at least 104.980 mV above both fault
+bottoms and at least 91.718 mV below the held supply on every unit. The
+largest measured step in either fast-return window was 9.901 ns. The two
+fast returns passed at all 99 points, each with a single release. The table
+rounds the extreme interval endpoints outward to 0.001 µs.
+
+| Return | Leaving 0.20 V after crossing (µs) | Reaching half-rail after crossing (µs) |
+|---|---:|---:|
+| 0.60 V fault, 100 ns | 2.480–7.627 | 2.485–7.636 |
+| Falling trip − 50 mV fault, 100 ns | 1.948–8.036 | 1.961–8.049 |
+| 0.40 V step, 12 V/s | 7.532–18.748 | 7.537–18.755 |
+
+The trip-relative fault was the limiting fast return at both ends.
+`full_res_wcs_125_132` had 0.949 µs of headroom above the 1 µs floor.
+`full_ff_125_108` reached half-rail with 991.951 µs to spare. On the #83
+export even the latest possible departures from 0.20 V were 0.487 µs for
+the 0.60 V fault and 0.474 µs for the trip-relative fault.
+
+All 99 units retained the three rising-trip checks, one release and one
+assertion on the quasi-static sweep, and 54.86–99.72 mV of paired
+hysteresis. All 99 stayed high through the 1 µs dip and 10 µs recovery.
+On every unit the trip-relative fault reached its own falling trip minus
+50 mV. The measured bottoms were 0.010–1.004 µV below that level, consistent
+with the deck's guarded microvolt rounding. Including one time step of
+uncertainty, the smallest margins against the 3 µs assertion deadline were
+0.220 µs for the 0.60 V fault, 0.130 µs for the trip-relative fault and
+0.140 µs for the 0.40 V step. Each pin stayed low until recovery. Both cold
+low holds and released high without a pull-up passed at every point.
+At 1.20 V, all 33 capacitor-removed controls started the 1 µs dip released
+and falsely asserted. The archive also contains all 33 hysteresis-disabled
+controls. Deck hashes and completion markers matched all 165 final units.
+Four units used the campaign's existing solver retry settings.
+[Per-unit measurements and transcripts](../sim/reset-path/records/2026-12-30-reset-release.md) ·
+[Grid, limiting margins and exceptions](../sim/reset-path/records/2026-12-30-reset-release-grid.md)
+
+The separate row 4d startup checks still leave two gaps. The 12 V/s startup
+timing was unscored on all 99 units. The 100 µs paused startup passed on 93
+and released early on six, at `res_wcs` and `wcs`, −40 °C, across all three
+rails. All 99 passed the 10 µs paused startup timing. These are schematic
+corner results with an ideal reference. Mismatch and extracted parasitics
+remain open.

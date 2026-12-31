@@ -5,7 +5,7 @@ ngspice deck from a testbench's netlist *fragment* (see testbench.py) plus
 the PDK models and corner sections for one :class:`corners.PvtPoint`. Every
 line the harness itself owns (models, corner ``.lib`` sections, ``.temp``,
 the ``.control`` measurement block) is generated here; the fragment supplies
-only the circuit. :func:`run_point` / :func:`run_grid` invoke ngspice on the
+only the circuit. :func:`run_point` invokes ngspice on the
 composed deck and parse its ``print`` output back into named measurements.
 
 EXTENSION POINT -- ``extra_subckts``: a callable ``(pdk) -> list[str]`` a
@@ -40,12 +40,11 @@ import shutil
 import subprocess
 import tempfile
 import time
-from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 from collections.abc import Callable
 
-from .corners import FAMILIES, PvtPoint, check_unique_artifact_ids
+from .corners import FAMILIES, PvtPoint
 from .pdk import Pdk
 from .testbench import (
     _reserved_param_message,
@@ -124,9 +123,9 @@ def compose_deck(
     num_threads=N`` at the top of the control block. It is a scheduling
     knob, not a circuit one -- an OpenMP-built ngspice defaults to one
     thread per processor, which on a busy host makes several concurrent
-    points fight over the same cores. Grid throughput comes from the
-    caller's ``jobs`` (see :func:`run_grid`), not from ngspice's internal
-    threads; ``num_threads=1`` is usually the faster setting on a
+    points fight over the same cores. Throughput over a grid comes from
+    running points concurrently, not from ngspice's internal threads;
+    ``num_threads=1`` is usually the faster setting on a
     contended host.
 
     ``extra_subckts`` -- see the module docstring's EXTENSION POINT.
@@ -482,42 +481,3 @@ def run_point(
         seconds=elapsed,
         **refs,
     )
-
-
-def run_grid(
-    tb: Testbench,
-    pdk: Pdk,
-    points: list[PvtPoint],
-    workdir: Path,
-    jobs: int = 1,
-    timeout_s: int = DEFAULT_TIMEOUT_S,
-    log_dir: Path | None = None,
-    num_threads: int = 0,
-    extra_subckts: ExtraSubckts | None = None,
-) -> list[PointResult]:
-    """Run every PVT point; results come back in grid order regardless of jobs."""
-    # Refuse before any worker starts: points sharing an id would overwrite
-    # each other's deck/log in the shared workdir and evidence directory.
-    check_unique_artifact_ids(points)
-    # Resolve once, up front, so every worker agrees on the same directories.
-    workdir = absolute_path(workdir)
-    log_dir = None if log_dir is None else absolute_path(log_dir)
-    results: list[PointResult | None] = [None] * len(points)
-
-    def _one(index_point):
-        index, point = index_point
-        result = run_point(
-            tb, pdk, point, workdir, timeout_s=timeout_s, log_dir=log_dir,
-            num_threads=num_threads, extra_subckts=extra_subckts,
-        )
-        results[index] = result
-        return result
-
-    if jobs <= 1:
-        for item in enumerate(points):
-            _one(item)
-    else:
-        with ThreadPoolExecutor(max_workers=jobs) as pool:
-            list(pool.map(_one, enumerate(points)))
-
-    return [r for r in results if r is not None]

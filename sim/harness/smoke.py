@@ -203,8 +203,7 @@ def run_scenarios(
 
 
 def _allocate_workspace(parent: Path) -> Path | None:
-    """An exclusive scratch directory under ``parent`` (see cli's
-    ``_allocate_workspace``); ``None`` when it cannot be created."""
+    """An exclusive scratch directory under ``parent``; ``None`` when it cannot be created."""
     import tempfile
 
     try:

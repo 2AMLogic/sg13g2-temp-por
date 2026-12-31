@@ -31,6 +31,36 @@ grid = _load("grid_test", SIM / "clock-gen" / "grid.py")
 
 
 class GridTests(unittest.TestCase):
+    def test_recorded_ro2_abort_changes_with_the_matrix_solver(self):
+        record = SIM / "clock-gen" / "records" / "2026-12-30-9um-hot-rerun" / "ro2-probe.tar.gz"
+        uid = "fast10us_max_bcs_125_132"
+        with tarfile.open(record) as archive, tempfile.TemporaryDirectory() as tmp:
+            sparse = archive.extractfile("sparse/probe.spice").read()
+            klu = archive.extractfile("klu/probe.spice").read()
+            original = record.parents[1] / "2026-12-29-9um-counter-points" / "decks.tar.gz"
+            with tarfile.open(original) as decks:
+                grid_deck = decks.extractfile(f"{uid}.spice").read()
+            self.assertEqual(sparse.partition(b".control")[0], grid_deck.partition(b".control")[0])
+            option = next(line for line in sparse.splitlines() if line.startswith(b".options "))
+            self.assertEqual(sparse.replace(option, option + b" klu", 1), klu)
+            self.assertIn(b"Timestep too small", archive.extractfile("sparse/stderr.txt").read())
+            self.assertEqual(archive.extractfile("klu/stderr.txt").read(), b"")
+            traces = {}
+            for solver in ("sparse", "klu"):
+                raw = Path(tmp) / f"{solver}.raw"
+                raw.write_bytes(archive.extractfile(f"{solver}/probe.raw").read())
+                transcript = archive.extractfile(f"{solver}/stdout.txt").read().decode()
+                self.assertEqual(run.identity_problems(uid, transcript, raw), [])
+                names, values, nvar = run.read_raw(raw, title=f"* clock_gen {uid}")
+                traces[solver] = run.column(names, values, nvar, "v(xdut.ro2)")
+        abort = traces["sparse"][0][-1]
+        self.assertAlmostEqual(abort * 1e6, 17.5155, places=4)
+        time, ro2 = traces["klu"]
+        self.assertAlmostEqual(time[-1] * 1e6, 25.0)
+        rises, falls = run.crossings(time, ro2, 1.32 / 2)
+        first_fall = next(edge for edge in falls if edge > abort)
+        self.assertTrue(any(edge > first_fall for edge in rises))
+
     def test_each_waveform_has_99_distinct_points(self):
         for wave in run.WAVES:
             units = run.grid_units(wave)
@@ -38,6 +68,19 @@ class GridTests(unittest.TestCase):
             self.assertEqual(len({(u.corner, u.temp, u.vdd) for u in units}), 99)
         uids = [u.uid for u in run.KNOWN_UNITS]
         self.assertEqual(len(uids), len(set(uids)))
+
+    def test_hot_corner_timing_reruns_cover_every_steady_window(self):
+        for wave in ("fast10us", "brownout"):
+            grid_points = [u for u in run.grid_units(wave) if u.corner in ("ff", "bcs") and u.temp == 125]
+            units = [u for u in run.FULL_WINDOW_UNITS if u.wave == wave]
+            self.assertEqual([u._replace(variant="full") for u in units], grid_points)
+            for u in units:
+                with self.subTest(unit=u.uid):
+                    self.assertIn(u, run.KNOWN_UNITS)
+                    self.assertEqual(u.tmax, u.tick_s)
+                    self.assertIn(f"tran {u.tick_s:g} {u.stop:.9g} 0 {u.tick_s:g} uic", run.deck(u))
+                    span = run.run_inputs(u, run.netlist_text(u))["timing_span_s"]
+                    self.assertTrue(all(span >= hi - lo for lo, hi in u.windows.values()))
 
     def test_the_tt_bench_units_are_unchanged(self):
         u = run.Unit("fast10us", "max")
@@ -95,12 +138,118 @@ class GridRecordTests(unittest.TestCase):
             (path / f"{unit.uid}.spice").write_text(f"* {name}")
             (path / "stdout.txt").write_text(f"stdout from {name}")
 
+    def test_full_window_report_shows_each_brownout_window_and_cost(self):
+        unit = next(u for u in run.FULL_WINDOW_UNITS if u.wave == "brownout")
+        timing = {"window_resolved": True, "window_max_gap_s": 0.5e-9,
+                  "worst_overlap_s": 0.0, "worst_dead_s": 3.1e-9}
+        result = {"completed": True, "pass": True, "wall_s": 123.0, "raw_bytes": 1000000,
+                  "timing": {"predip": timing, "recovered": {**timing, "observed_overlap_s": 1.2e-9}}}
+        lines = grid_record.full_window_timing({unit.uid: result}, [], {})
+        self.assertIn(f"| `{unit.uid}` | yes | predip | yes | 0.500 | 0.000 | 3.100 | none observed | 123.0 | 1000000 |", lines)
+        self.assertIn(f"| `{unit.uid}` | yes | recovered | yes | 0.500 | 1.200 | 3.100 | overlap | 123.0 | 1000000 |", lines)
+
+    def test_grid_comparison_identifies_each_lost_or_unmeasured_pass(self):
+        a, b, c = run.grid_units("fast10us")[:3]
+        before = {u.uid: {"pass": True} for u in (a, b, c)}
+        after = {a.uid: {"pass": False, "completed": False, "solver_message": "Timestep too small"},
+                 b.uid: {"pass": True}}
+        lines = "\n".join(grid_record.compare_counting(before, after))
+        self.assertIn("This run graded 2 of 99 points (1 passed counting) and the baseline "
+                      "3 of 99 (3 passed). Graded on both: 2.", lines)
+        self.assertIn("Baseline passes not graded now: 1.", lines)
+        self.assertIn("counting went from 2 to 1 of 2", lines)
+        self.assertNotIn("of 99 to", lines)
+        self.assertIn(f"`{a.uid}`", lines)
+        self.assertIn("Timestep too small", lines)
+        self.assertNotIn(c.uid, lines)
+        self.assertNotIn(b.uid, lines)
+
+    def test_grid_comparison_makes_no_claim_for_an_absent_waveform(self):
+        fast = run.grid_units("fast10us")[:3]
+        brown = run.grid_units("brownout")
+        before = {u.uid: {"pass": True, "completed": True} for u in (*fast, *brown)}
+        after = {u.uid: {"pass": True, "completed": True} for u in brown}
+        lines = "\n".join(grid_record.compare_counting(before, after))
+        self.assertIn("**`fast10us`**: no point is graded on both sides, so no comparison is made. "
+                      "This run graded 0 of 99 points (0 passed counting) and the baseline "
+                      "3 of 99 (3 passed).", lines)
+        self.assertIn("**`brownout`** went from 99 of 99 to 99 of 99", lines)
+        self.assertNotIn("coverage gap", lines)
+        for u in fast:
+            self.assertNotIn(u.uid, lines)
+
+    def test_grid_comparison_ignores_points_the_baseline_did_not_grade(self):
+        a, b, c = run.grid_units("brownout")[:3]
+        passed = {"pass": True, "completed": True}
+        disjoint = "\n".join(grid_record.compare_counting({a.uid: passed}, {b.uid: passed, c.uid: passed}))
+        self.assertIn("**`brownout`**: no point is graded on both sides", disjoint)
+        self.assertNotIn("counting went from", disjoint)
+        overlapping = "\n".join(grid_record.compare_counting(
+            {a.uid: passed}, {a.uid: passed, b.uid: passed}))
+        self.assertIn("counting went from 1 to 1 of 1.", overlapping)
+        self.assertIn("New passes not graded on the baseline: 1.", overlapping)
+
+    def test_grid_comparison_reports_lost_convergence_of_a_failing_point(self):
+        a, b = run.grid_units("brownout")[:2]
+        miss = [{"what": "dead_time", "value_s": 8e-9}]
+        before = {a.uid: {"pass": False, "completed": True, "problems": ["overlap"]},
+                  b.uid: {"pass": True, "completed": True}}
+        after = {a.uid: {"pass": False, "completed": False, "solver_message": "Timestep too small"},
+                 b.uid: {"pass": True, "completed": True, "misses": miss}}
+        lines = "\n".join(grid_record.compare_counting(before, after))
+        self.assertIn(f"`{a.uid}`: convergence loss. Now: did not finish: Timestep too small", lines)
+        self.assertIn("Of 1 points finished in both, 0 had a dead-time miss before and 1 have one now.", lines)
+
+    def test_grid_comparison_separates_coverage_gaps_from_solver_aborts(self):
+        absent, aborted, cut = run.grid_units("fast10us")[:3]
+        before = {u.uid: {"pass": True, "completed": True} for u in (absent, aborted, cut)}
+        after = {aborted.uid: {"pass": False, "completed": False,
+                               "solver_message": "doAnalyses: TRAN:  Timestep too small"},
+                 cut.uid: {"pass": False, "completed": False,
+                           "solver_message": "no solver message in stderr"}}
+        lines = "\n".join(grid_record.compare_counting(before, after))
+        self.assertIn(f"`{aborted.uid}`: convergence loss.", lines)
+        self.assertIn(f"`{cut.uid}`: coverage gap.", lines)
+        self.assertNotIn(f"`{cut.uid}`: convergence loss", lines)
+        self.assertNotIn(absent.uid, lines)  # never graded: counted, not listed
+        self.assertIn("fail in the solver now: 1.", lines)
+        self.assertIn("no finished run or solver failure now: 1.", lines)
+
     def test_submission_allocates_after_the_highest_existing_job_number(self):
         for name in ("job0", "job9r1", "job10"):
             (self.out / self.fast.wave / name).mkdir(parents=True)
         with patch.object(grid.run, "submit", return_value=0) as submit:
             self.assertEqual(grid.submit(self.out, self.fast.wave, f"^{self.fast.uid}$"), 0)
         self.assertEqual(submit.call_args.args[0].name, "job11")
+
+    def test_each_whole_window_deck_is_its_own_job(self):
+        wave = run.FULL_WINDOW_UNITS[0].wave
+        units = [u for u in run.FULL_WINDOW_UNITS if u.wave == wave]
+        with patch.object(grid.run, "submit", return_value=0) as submit:
+            self.assertEqual(grid.submit(self.out, wave, full_window=True), 0)
+        self.assertEqual(sorted(u.uid for c in submit.call_args_list for u in c.kwargs["candidates"]),
+                         sorted(u.uid for u in units))
+        self.assertEqual({len(c.kwargs["candidates"]) for c in submit.call_args_list}, {1})
+
+    def test_submit_only_is_recognised_before_the_positionals(self):
+        with patch.object(grid, "submit", return_value=0) as submit:
+            self.assertEqual(grid.main(["submit", "--submit-only", str(self.out), self.fast.wave]), 0)
+        self.assertEqual(submit.call_args.args[1], self.fast.wave)
+        self.assertTrue(submit.call_args.kwargs["submit_only"])
+
+    def test_detached_grid_saves_receipt_separately_from_collectable_report(self):
+        for verb, unit in (("submit", self.fast), ("timing", run.FULL_WINDOW_UNITS[0])):
+            with self.subTest(verb=verb), patch.object(grid.run.subprocess, "call", return_value=0) as klt:
+                self.assertEqual(grid.main([verb, str(self.out), unit.wave, f"^{unit.uid}$", "--submit-only"]), 0)
+                cmd = klt.call_args.args[0]
+                job = Path(cmd[2]).parent
+                self.assertIn("--submit-only", cmd)
+                self.assertEqual(cmd[cmd.index("--report-out") + 1], str(job / "receipt.json"))
+                self.assertEqual(run.requested_units(job), [unit.uid])
+                (job / "receipt.json").write_text('{"status":"submitted","job_id":"klt-sim-example"}')
+        with patch.object(grid.run, "collect") as grade:
+            self.assertEqual(grid.collect(self.out), 0)
+            grade.assert_not_called()
 
     def test_writes_latest_retry_and_preserves_both_attempts(self):
         self.job(self.fast, "job9", "2026-12-29T01:00:00Z",
@@ -712,6 +861,60 @@ class SlowRampTests(unittest.TestCase):
 
 
 class OverlapTests(unittest.TestCase):
+    def test_historical_overlap_report_rejects_a_different_counter(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "grid.json").write_text("{}")
+            with patch.object(overlap, "HERE", root), patch.object(overlap, "analyze_probes", return_value={
+                    overlap.PROBES[0]: {"latches": {}, "netlist_sha256": "a" * 64}}):
+                with self.assertRaisesRegex(SystemExit, "original leaking netlist"):
+                    overlap.write_record(root, "different-counter")
+            self.assertFalse((root / "records").exists())
+
+    def test_hold_crossing_between_clock_edge_and_first_sample(self):
+        t = array("d", (i * 1e-6 for i in range(6)))
+        signals = dict.fromkeys(overlap.probe_signals(), [1.2] * len(t))
+        signals["v(chop)"] = [0, 1.2, 1.2, 0, 0, 1.2]
+        signals["v(xdut.r1m)"] = [1.2, 0.2, 1.2, 1.2, 1.2, 1.2]
+        signals["v(xdut.r2m)"] = [1.2, 0, 0, 0, 0, 0]
+        high = overlap.halves(t, signals, (0, t[-1]), 1.2)[0]["nodes"]
+        self.assertEqual((high["r1m"]["down_crossings"], high["r1m"]["up_crossings"]), (1, 1))
+        self.assertAlmostEqual(high["r1m"]["crossed_half_vdd_at_s"] * 1e6, 0.6)
+        self.assertIsNone(high["r2m"]["crossed_half_vdd_at_s"])  # exactly at the clock edge
+
+    def test_holds_command_records_a_new_netlist_and_an_absent_probe(self):
+        unit = run.OVERLAP_UNITS[0]
+        uid = unit.uid
+        t = array("d", (unit.stop * i / 500 for i in range(501)))
+        high = array("d", [1.2] * len(t))
+        chop = array("d", (1.2 if i % 10 < 5 else 0 for i in range(len(t))))
+        columns = [chop if sig == "v(chop)" else high for sig in overlap.probe_signals()]
+        raw = raw_bytes(f"* clock_gen {uid}", overlap.probe_signals(), t, columns)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            directory = root / uid / "attempt-1"
+            directory.mkdir(parents=True)
+            (directory.parent / "latest").symlink_to(directory.name)
+            run.write_json(directory / "result.json", {"uid": uid, "netlist_sha256": "a" * 64, "completed": True})
+            (directory / f"{uid}.raw").write_bytes(raw)
+            (directory / f"{uid}.spice").write_text(run.deck(unit))
+            with patch.object(overlap, "HERE", root):
+                self.assertEqual(overlap.main(["holds", tmp, "new-counter"]), 0)
+                with self.assertRaisesRegex(SystemExit, "append-only"):
+                    overlap.main(["holds", tmp, "new-counter"])
+            archive = root / "records" / "new-counter"
+            report = archive.with_suffix(".md").read_text()
+            self.assertIn("a" * 64, report)
+            self.assertIn("no waveform", report)
+            self.assertNotIn("30 fF", report)
+            self.assertNotIn("## Mechanism", report)
+            probes = json.loads(gzip.decompress((archive / "probes.json.gz").read_bytes()))
+            self.assertEqual(probes[uid]["raw_sha256"], hashlib.sha256(raw).hexdigest())
+            self.assertEqual(probes[uid]["latches"]["r1m"]["crossed_half_vdd"], 0)
+            name = f"{uid}.excerpt.raw.gz"
+            excerpts = json.loads(gzip.decompress((archive / "excerpts.json.gz").read_bytes()))
+            self.assertEqual(excerpts[name]["sha256"], hashlib.sha256(gzip.decompress((archive / name).read_bytes())).hexdigest())
+
     @staticmethod
     def waveform(title, *, overlap=True, period=6e-6, periods=12, start=100e-6, vdd=1.2):
         """A one-hot counter on a chop of `period`, on a 0.5 ns grid. The phase high in

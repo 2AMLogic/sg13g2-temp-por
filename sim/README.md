@@ -7,7 +7,7 @@ generic sim-harness-core, extended in place for this block -- see
 
 | Path | What |
 |---|---|
-| `harness/` | Deck composition, PVT grid, evidence records; `graders.py` (waveform graders), `smoke.py` (ideal-deck smoke run), `tests/` (hermetic unit tests) |
+| `harness/` | Deck composition, PVT grid; `graders.py` (waveform graders), `smoke.py` (ideal-deck smoke run), `tests/` (hermetic unit tests) |
 | `pdk.json` | IHP-Open-PDK wiring: variant, per-family corner libraries, OSDI modules |
 | `toolchain.json` | Pins: PDK `0.3.0`, ngspice >= 46, Python 3.10 |
 | `limits.json` | Grader limits -- **placeholders** until issue #1's spec is ratified |
@@ -28,8 +28,8 @@ python3 -m unittest discover -s sim/harness/tests  # from the repo root; hermeti
 Records (`<slug>/records/`), evidence bundles (`<slug>/corners/`) and
 netlist snapshots are append-only evidence; the only records against
 a design so far are `por-vref-startup/records/`, `por-vref-brownout/records/`,
-`temp-core/records/`, `reset-path/records/` and `clock-gen/records/`. Scratch workspaces (`<slug>/_build/`,
-`<slug>/_selftest/`) are git-ignored and never evidence.
+`temp-core/records/`, `reset-path/records/` and `clock-gen/records/`. Scratch workspaces (`<slug>/_build/`)
+are git-ignored and never evidence.
 
 Each reset-path batch job reserves 120 s for startup and allows 3300 s per
 deck. The 3600 s fleet ceiling fits one wave of up to eight decks in parallel
@@ -63,6 +63,11 @@ to the rows 4a–4c tally. Retries count once. A missing report or a failed
 unit contributes six **No run** entries unless a verified run supplies that
 unit. The archive lists the expected IDs in `expected.json.gz`.
 
+`python3 sim/reset-path/waveforms.py OUT RECORD_ID` runs `dip_probe.py`'s deck
+locally for the earlier export and the current one (the cold `wcs` step from
+1.08 V and the dip at 1.32 V) and records their comparator, filter and pin
+waveforms.
+
 When recording a partial reset-path campaign, pass a nonblank
 `--subset-reason` to `sim/reset-path/run.py record`. This includes a campaign
 with a fleet refusal and no completed units. Use the output directory of the
@@ -80,6 +85,15 @@ operating-point probe of the output PMOS current against finger width at a 0.4 V
 and a 1.2 V rail; with `RECORD_ID` it appends the table under `records/`. It
 needs `PDK_ROOT` set.
 
+`python3 sim/reset-path/sweep_probe.py submit OUT/ID --netlist NAME=FILE ...`
+covers what the step probe does not: each deck is the campaign's `full` deck
+with only its `trips` bench, so it grades one release and one assertion on the
+12 V/s sweep, paired hysteresis and supply current. `table OUT/ID` prints one
+row per netlist and `record OUT/ID` appends it under `records/`. The default
+points are the 125 °C ones where the split-C2 candidate regressed;
+`--binding` and `--all` select the step probe's sets. Pass the same
+`--netlist` and point options to all three commands.
+
 `python3 sim/reset-path/step_probe.py submit OUT/ID [--netlist NAME=FILE ...]`
 sends one small deck per point to the batch fleet (about ten seconds each on
 a `c7i.4xlarge`): the 1 µs dip, the 3 µs fault at 0.60 V and four
@@ -91,13 +105,20 @@ them under `records/` with the transcripts and the probed netlists, after
 checking each deck's digest and transcript against the report. Each step is
 timed with the point's measured falling trip.
 `--wide` probes the 1.08 V slow-corner and 1.32 V dip set (`WIDE_POINTS`) instead;
-pass it to all three commands. The
+pass it to all three commands. `--all` probes the points of all 99 `full`
+campaign units the same way. The
 full campaign scores rows 4a to 4c; the probe locates the lowest step that
 still supports valid low and shows why a point misses.
 
+`--binding` probes the sixteen `--wide` points and the three `res_bcs` points
+where a candidate that passed those sixteen failed the dip. `table OUT/ID
+--netlist NAME=FILE ...` prints one row per netlist over the chosen points, and
+`record --compact` records that table in place of a block per unit.
+
 `python3 sim/reset-path/grid.py [--dut SHA]` merges the latest verified
 result of every `full` unit from all records measured on one export and
-prints the counts against the proposed rows, the per-corner grids of 4a to 4d
+prints the counts against the proposed rows, the released reset-path current range
+and count above 10 µA, the per-corner grids of 4a to 4d
 with the deadline misses in bold, the smallest signed margins with their
 units, and every miss, unscored result and missing run. Scoring is
 `record.py`'s: a fault bottom that stays above the overdrive level is
@@ -162,11 +183,29 @@ next dip or the end of the run.
 `python3 sim/clock-gen/run.py submit OUT [REGEX]` reserves a fresh campaign
 directory, runs the decks through `klt sim` with `--wait-for-capacity 600`
 by default, and grades the results into `OUT/<uid>/latest`. Pass `--local`
-for the local backend. Local submissions save the launch-time version from
-`$PDK_ROOT/ihp-sg13g2/.fetched-version` with the deck identities. `collect OUT`
+for the local backend. Local runs save the launch-time version from
+`$PDK_ROOT/ihp-sg13g2/.fetched-version` and the SHA-256 of each OSDI model
+the deck loads. The same PDK release can have different compiled models. `collect OUT`
 grades that report again, `check OUT` regrades the latest attempt of each
 unit and exits with a failure status if any unit fails, `record OUT ID`
 appends `records/ID*`, and `local OUT WAVE STEP` runs one deck here.
+
+For a clock grid that will outlive the submitting session, use a persistent
+output directory and run `python3 sim/clock-gen/grid.py submit OUT WAVE --submit-only`.
+The same flag works with `timing` for the hot-corner whole-window decks.
+Each successful launch saves its job ID in `OUT/*/job*/receipt.json`.
+Keep the campaign directory with its original requests, decks and source hashes.
+After a job finishes, attach from that job's directory to retrieve its results.
+
+```sh
+job_id=$(jq -er 'select(.status == "submitted") | .job_id' receipt.json) &&
+  klt sim request.json --backend batch --attach "$job_id" -o artifacts --report-out report.json
+```
+
+After retrieving the reports, run `python3 sim/clock-gen/grid.py collect OUT`
+from the repository root, then `grid.py record OUT ID 2026-12-29-grid-99pt`
+using the same script path. Check each launch's exit code and stderr log. A
+capacity refusal or missing submit profile leaves that job without grades.
 
 `python3 sim/clock-gen/slowramp.py long OUT UID BUDGET_S` runs one of the
 100 ms ramp's solver-variant units (or its `fast10us` control) here with its
