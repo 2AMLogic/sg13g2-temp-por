@@ -297,7 +297,7 @@ def run_measurements(art: Path, entry: dict) -> dict:
 def results(out: Path, report: dict | None = None) -> dict[str, dict]:
     """Grade the units of `report`, read from `out` unless the caller already has it."""
     if report is None:
-        report = json.loads((out / "report.json").read_text())
+        report = json.loads((out / "report.json").read_bytes())
     path = out / "sources.json"
     sources = json.loads(path.read_text()) if path.is_file() else None
     found = {}

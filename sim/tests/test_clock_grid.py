@@ -431,7 +431,8 @@ class RealClockFleetTests(unittest.TestCase):
         self.report["environment"] = {"remote": {"job_id": "graded-job", "runner_klt_version": "graded"}}
         expected = self.results()
         report_path = self.out / "report.json"
-        report_bytes = report_path.read_bytes()
+        report_bytes = report_path.read_text().encode("utf-8-sig")
+        report_path.write_bytes(report_bytes)
         origin = realclock.provenance(self.out, expected, self.report)
         document = realclock.markdown(expected, "replay", self.report, origin)
         reads = []
