@@ -47,6 +47,13 @@
     "100 ms slow-ramp cases are not shown to pass (not finished or not run).",
     "Record: sim/temp-core/records/2026-12-29-slow-ramp-lockup.md.",
     "",
+    "2026-12-31, core 877737e5 with a limited mirror copy (issue #136):",
+    "125 C errors after the same tt trim are -0.31 K at 1.08 V and -0.98 K",
+    "at 1.20 V. All three cold slow ramps now finish active at -40 C / 1.08 V",
+    "(tt, ss, ff, 100 fF cshunt, backward Euler). The other 78 slow points",
+    "were not launched. Full-grid startup remains unverified.",
+    "Record: sim/temp-core/records/2026-12-31-limited-tail.md.",
+    "",
     "See signoff/README.md and the checklist at",
     "https://github.com/2AMLogic/klayout-tools/blob/main/docs/design-evidence-tiers.md"
   ],

@@ -499,7 +499,7 @@ ng=1
 m=1
 spiceprefix=X}
 C {devices/lab_pin.sym} 660 670 0 0 {name=l167 lab=Atail}
-C {devices/lab_pin.sym} 620 700 0 0 {name=l168 lab=nbias}
+C {devices/lab_pin.sym} 620 700 0 0 {name=l168 lab=nbias_c}
 C {devices/lab_pin.sym} 660 730 0 0 {name=l169 lab=vss}
 C {devices/lab_pin.sym} 660 700 0 0 {name=l170 lab=vss}
 C {sg13g2_pr/sg13_lv_nmos.sym} 0 980 0 0 {name=MNAI1
@@ -1054,7 +1054,7 @@ m=1
 spiceprefix=X}
 C {devices/lab_pin.sym} 1320 1950 0 0 {name=l363 lab=cz}
 C {devices/lab_pin.sym} 1320 2010 0 0 {name=l364 lab=ctat}
-T {Startup: MSP copies half the mirror current into a 36-device pull-down; MSUSW pulls vg low until it flows. nbias comes from por_vref (issue #85); the core amplifier's tail is biased from nbias too (issue #136): a tail that copied the mirror current held a second, high-current loop state} 0 2200 0 0 0.4 0.4 {}
+T {Startup: MSP copies half the mirror current into a 36-device pull-down; MSUSW pulls vg low until it flows. nbias comes from por_vref (issue #85)} 0 2200 0 0 0.4 0.4 {}
 C {sg13g2_pr/sg13_lv_pmos.sym} 320 2300 0 0 {name=MSP
 model=sg13_lv_pmos
 w=10u
@@ -1506,3 +1506,36 @@ C {devices/lab_pin.sym} 1460 2270 0 0 {name=l461 lab=su_sw}
 C {devices/lab_pin.sym} 1420 2300 0 0 {name=l462 lab=su_on}
 C {devices/lab_pin.sym} 1460 2330 0 0 {name=l463 lab=vss}
 C {devices/lab_pin.sym} 1460 2300 0 0 {name=l464 lab=vss}
+T {Core amplifier tail bias: MPC copies mirror current into MND. RLIM bounds the copy at low vg.} 1600 2000 0 0 0.4 0.4 {}
+C {sg13g2_pr/sg13_lv_pmos.sym} 1600 2100 0 0 {name=MPC
+model=sg13_lv_pmos
+w=10u
+l=4u
+ng=1
+m=1
+spiceprefix=X}
+C {devices/lab_pin.sym} 1620 2130 0 0 {name=l2000 lab=copy_d}
+C {devices/lab_pin.sym} 1580 2100 0 0 {name=l2001 lab=vg}
+C {devices/lab_pin.sym} 1620 2070 0 0 {name=l2002 lab=vdd}
+C {devices/lab_pin.sym} 1620 2100 0 0 {name=l2003 lab=vdd}
+C {sg13g2_pr/sg13_lv_nmos.sym} 1760 2100 0 0 {name=MND
+model=sg13_lv_nmos
+w=2u
+l=2u
+ng=1
+m=1
+spiceprefix=X}
+C {devices/lab_pin.sym} 1780 2070 0 0 {name=l2004 lab=nbias_c}
+C {devices/lab_pin.sym} 1740 2100 0 0 {name=l2005 lab=nbias_c}
+C {devices/lab_pin.sym} 1780 2130 0 0 {name=l2006 lab=vss}
+C {devices/lab_pin.sym} 1780 2100 0 0 {name=l2007 lab=vss}
+C {sg13g2_pr/rhigh.sym} 1920 2100 0 0 {name=RLIM
+model=rhigh
+w=0.5e-6
+l=300u
+body=vss
+b=0
+m=1
+spiceprefix=X}
+C {devices/lab_pin.sym} 1920 2070 0 0 {name=l2008 lab=copy_d}
+C {devices/lab_pin.sym} 1920 2130 0 0 {name=l2009 lab=nbias_c}
