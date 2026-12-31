@@ -94,9 +94,15 @@ SOLVERS = (("rshunt=1e12 cshunt=1e-15 itl4=100 method=gear", "coarse", False),
            ("rshunt=1e12 cshunt=1e-15 itl4=100 method=gear", "coarse", True),
            ("rshunt=1e12 cshunt=1e-14 itl4=100", "fine", False),
            ("rshunt=1e12 cshunt=1e-14 itl4=100 method=gear", "fine", False),
-           ("rshunt=1e11 cshunt=2e-15 itl4=100 method=gear", "coarse", False))
+           ("rshunt=1e11 cshunt=2e-15 itl4=100 method=gear", "coarse", False),
+           # Attempt 5 (issue #136): once the slow ramp ends in the intended
+           # state, the reference's `npn13G2` stops attempts 0-4 as the clocks
+           # start at -40 C / 1.08 V. 100 fF of cshunt carries it through with
+           # self-heating kept.
+           ("rshunt=1e12 cshunt=1e-13 itl4=100 method=gear", "mid", False))
 #: largest step by step class: (fast10us / ctrl / brownout, slow100ms)
-STEPS = {"coarse": ("500n", "50u"), "fine": ("50n", "5u")}
+STEPS = {"coarse": ("500n", "50u"), "fine": ("50n", "5u"),
+         "mid": ("500n", "20u")}
 
 NGSPICE_INIT = ["set num_threads=1"]
 

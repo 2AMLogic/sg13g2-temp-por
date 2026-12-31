@@ -1,7 +1,8 @@
-# `ptat_ctat_core`: design note (issues #26 and #85)
+# `ptat_ctat_core`: design note (issues #26, #85 and #136)
 
 An offset-cancelled PTAT/CTAT core on a `pnpMPA` pair. **Second cut, PTAT
-buffer resized** (issue #85): nothing
+buffer resized** (issue #85), with the core amplifier tail now biased from
+`nbias` (issue #136). Nothing
 here is optimised or laid out, and no spec row is claimed. Simulated numbers
 are in `sim/temp-core/records/`; the first cut (`a72ccdf`) is frozen in
 `sim/temp-core/first-cut/` for comparison. Schematic: `ptat_ctat_core.sch`; netlist:
@@ -42,8 +43,9 @@ klt netlist ptat_ctat_core.sch -o ptat_ctat_core.spice --block --pdk ihp-sg13g2 
 - **Startup.** MSP copies half the mirror current into a 36-device NMOS stack
   (18 in the first cut, with a full-current copy). Until current flows,
   `su_on` is high and MSUSW / MSUSW2 pull `vg` low. There is no resistor path
-  around the junctions, so zero current is the only state the detector has to
-  exclude. The 36-device stack sinks about 60 nA at -40 C and 1.08 V against
+  around the junctions. The detector acts only at zero current (see
+  **Second loop state** below). The 36-device stack sinks about 60 nA at
+  -40 C and 1.08 V against
   a 0.2 uA copy (a DC probe of the stack, not a record). Known limit, shared
   with the reference's startup: once `su_s` has risen to within a threshold of
   the rail the top device of the stack loses gate drive, so the startup cannot
@@ -52,10 +54,17 @@ klt netlist ptat_ctat_core.sch -o ptat_ctat_core.spice --block --pdk ihp-sg13g2 
 - **Bias.** `nbias` is an input port from `design/por_vref.spice` (its `nbias`
   output, about 0.6 uA through a 4u/2u diode). It feeds the cascode-bias sink
   MCS (a quarter), both buffer tails (a quarter each) and both buffer output
-  sinks (a half). The core amplifier keeps its own tail bias, a copy of the
-  mirror current (MPC, MND at half the current): with the reference's constant
-  bias its load sat about 20 mV away from the diode, and the loop's residual
-  did not improve, so the current-density match of the first cut was kept.
+  sinks (a half). The core amplifier tail (XAMT) also runs from `nbias`.
+- **Second loop state (issue #136, removed).** The tail used to copy the
+  mirror current (MPC, MND), to keep the first stage's load at the mirror's
+  current density. At low supply and cold that was positive feedback: with
+  `vg` low the mirrors and so the tail ran high, the diode load pulled its node
+  and the tail down until the NMOS pair was in triode, and the output followed
+  the tail instead of the inputs. It held V(a) - V(b) at -173 mV at -40 C,
+  1.08 V. The resize record reports that the `slow100ms` ramp ended there.
+  With MPC and MND removed and the tail on `nbias`, the current into `vg`
+  changes sign once at each of the three points swept (`tt`, `ss`, `ff` at
+  -40 C and 1.08 V). The load no longer tracks the mirror's current density.
 - **Interface.** `nbias` comes from the reference; `chop`, `p1`, `p2`, `p3` are
   clock ports, driven by ideal rail-referenced sources in this core's benches.
   The oscillator and phase generator that drive them on chip are
@@ -101,17 +110,18 @@ record).
 per chop period, so a full cancellation sequence is 15 us. The clock generator
 runs at 190.44 kHz at `tt`, 27 C, 1.20 V and 102 to 323 kHz over the grid
 points where it runs. Ideal clocks at half and twice the nominal chop
-frequency (100 and 400 kHz, `tt`, 1.20 V, -40/27/125 C, current netlist) move
-the PTAT error, under the nominal-clock trim, by -0.21 to +0.44 K and `CTAT` by
-at most 0.03 mV
+frequency (100 and 400 kHz, `tt`, 1.20 V, -40/27/125 C), on the resized buffer
+before the tail change (`e084f255`), move the PTAT error, under the
+nominal-clock trim, by -0.21 to +0.44 K and `CTAT` by at most 0.03 mV
 ([record](../sim/temp-core/records/2026-12-30-tt-chop-sweep-resized-digest.md)).
 
 ## Current and oscillator budget
 
 | Item | At 1.2 V |
 |---|---|
-| Reference plus this core (`tt`, current netlist, [resize record](../sim/temp-core/records/2026-12-29-buffer-resize.md)) | **Provisional** values of 10.98 uA at 25 C (diagnostic `selft=0` only), 11.00 uA at 27 C and 12.05 uA at +125 C. |
-| Provisional estimate of the core's share, using that subtotal and the separate reference run | roughly 4.5 to 5 uA at 27 C and 5 uA at +125 C |
+| Reference plus this core (`tt`, `72b18554`, [lock-up record](../sim/temp-core/records/2026-12-29-slow-ramp-lockup.md)) | 10.73 uA at 27 C and 11.49 uA at +125 C. The 25 C point is open. |
+| Reference plus the core before the tail change (`tt`, `e084f255`, [resize record](../sim/temp-core/records/2026-12-29-buffer-resize.md)) | **Provisional** values of 10.98 uA at 25 C (diagnostic `selft=0` only), 11.00 uA at 27 C and 12.05 uA at +125 C. |
+| Provisional estimate of the earlier core's share, using the resize subtotal and the separate reference run | roughly 4.5 to 5 uA at 27 C and 5 uA at +125 C |
 | First cut core alone, for comparison | 6.5 uA at 27 C; 8.4 to 8.5 uA at +125 C |
 | On-die oscillator and phase divider, loaded with the core's switch gates (`tt`, 27 C, [two-step record](../sim/clock-gen/records/2026-12-29-tt-two-steps.md)) | **1.108 uA against a 1.0 uA budget: a miss** (1.098 uA at half the step) |
 | The same over corners, 27 C ([grid record](../sim/clock-gen/records/2026-12-29-grid-99pt.md), `fast10us`) | 0.85 to 1.52 uA; over 1.0 uA at 9 of 11 corners |
@@ -121,20 +131,32 @@ values. Its circuit titles identify the unit but omit the deck digest, so
 the transcripts cannot be tied to the resized netlist and solver settings.
 
 Proposed row 6 budgets 10 uA for the whole macro. At `tt`, 27 C, 1.20 V,
-adding the provisional 11.00 uA subtotal, 6.35 uA for the released reset path
-(`por_reset-sizing.md`) and 1.108 uA for the clock generator gives a
-**provisional 18.46 uA estimate** from separate runs. Even the separate
+adding the 10.73 uA subtotal, 6.35 uA for the released reset path
+(`por_reset-sizing.md`) and 1.108 uA for the clock generator gives an
+**18.19 uA estimate** from separate runs. The provisional 11.00 uA subtotal
+before the tail change gave an estimate of 18.46 uA. Even the separate
 reference result (at least 5.8 uA), reset-path current and clock generator
 alone already sum to more than 10 uA. The first cut
 spent 3 uA on five bias consumers at the full PTAT current and 0.6 to 0.9 uA
 on the RC branch; the second cut runs the buffers at a quarter and a half of
 the reference bias, the cascode sink at a quarter, the startup copy at a half,
-and the amplifier on a half-current copy of the mirror current.
+and, since issue #136, the amplifier tail on the reference bias.
 
 ## Results (`tt` unless the record says otherwise)
 
-Resized buffer, `sim/temp-core/records/2026-12-29-buffer-resize.md` (the
-current netlist; the second-cut figures further down are history):
+With the tail on `nbias` (`72b18554`, [lock-up record](../sim/temp-core/records/2026-12-29-slow-ramp-lockup.md)):
+
+- At -40 C and 1.08 V the `slow100ms` ramp ends active at `tt` on solver
+  attempt 5 (`cshunt=1e-13`, self-heating kept). The `ss` and `ff` runs
+  did not finish. The other 78 of 81 slow-ramp units were not run.
+  `fast10us` and brown-out end active at all three corners at that point.
+- **The tail change costs accuracy.** At `tt`, +125 C the error after trim is
+  -3.46 K at 1.08 V and -3.73 K at 1.20 V, outside the proposed +/-3 K.
+
+Resized buffer before the tail change (`e084f255`, [resize record](../sim/temp-core/records/2026-12-29-buffer-resize.md)).
+The fleet transcripts for the comparison at +125 C and the slow-ramp
+lock-up lack runner stdout hashes and deck digests in their titles.
+These comparisons are provisional.
 
 - Error after the ideal gain trim at +125 C: -0.31 K at 1.08 V and -0.99 K at
   1.20 V (second cut as merged: -4.93 and -2.03 K). Over the 24 of 27
@@ -142,12 +164,8 @@ current netlist; the second-cut figures further down are history):
   have no result, so the proposed +/-3 K is not shown at them.
 - The provisional 10.98 uA subtotal at 25 C (diagnostic model) exceeds the
   10 uA of proposed row 6 before adding the reset path and oscillator.
-- **Open fault:** on the `slow100ms` ramp at -40 C and 1.08 V the core locks
-  into a high-current state (issue #136). The second cut as merged does the
-  same. `fast10us` and brown-out at that point end active.
-- The real-clock comparison of issue #90 used the second-cut netlist and
-  applies to it only.
-
+- The `slow100ms` ramp at -40 C and 1.08 V ended in the high-current state
+  (issue #136). The second cut as merged did the same.
 
 First cut, `sim/temp-core/records/2026-12-25-tt-local.md` (31 of 267 units):
 
@@ -217,9 +235,10 @@ a larger output current, not a smaller one.
   ([record](../sim/temp-core/records/2026-12-29-tt-real-clock-fleet.md):
   -0.212 mV PTAT and -0.004 mV CTAT against matched ideal clocks, within
   1 mV). What those do not cover:
-  - That comparison used the second-cut core netlist (`7f1d04b8`), not the
-    current one (`e084f255`). The switch-gate load the clock records were
-    measured with is the same for both (load SHA-256 `6b2adaa5`).
+  - That comparison used the second-cut core netlist (`7f1d04b8`) only.
+    The switch-gate load in the clock records is the same for that netlist,
+    the resized buffer (`e084f255`) and the new tail bias (`72b18554`),
+    with load SHA-256 `6b2adaa5`.
   - The clock generator's 100 ms supply ramp has not completed at any point
     ([last attempt](../sim/clock-gen/records/2026-12-29-tt-slow-ramp-long-budget.md)).
   - At `ff` and `bcs`, +125 C the generator's phases overlap and it does not

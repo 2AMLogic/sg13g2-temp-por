@@ -471,8 +471,8 @@ same six decks gives the same averages to the microvolt.
   covers eight whole cancellation sequences. The reducer verified 51 chop
   rises on the real clock and 49 on the matched clock through 1.01 ms, on
   the fleet's waveforms and again on the local repeat.
-- The frequencies lie inside the 100 to 400 kHz chop range. On the current
-  core netlist (`e084f255`) ideal clocks at 100 and 400 kHz move the PTAT error
+- The frequencies lie inside the 100 to 400 kHz chop range. On the resized
+  core before the tail change (`e084f255`), ideal clocks at 100 and 400 kHz move the PTAT error
   by -0.21 to +0.44 K against 200 kHz, `tt`, 1.20 V, -40/27/125 C
   ([record](../sim/temp-core/records/2026-12-30-tt-chop-sweep-resized-digest.md),
   issue #147). The grid record's note on the #89 sweep predates it.

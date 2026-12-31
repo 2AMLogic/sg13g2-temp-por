@@ -558,7 +558,7 @@ class BenchTests(unittest.TestCase):
         for chop_s in run.SWEEP_CHOPS:
             u = run.unit(run.SWEEP_GROUP, "full", "fast10us", "tt", 27, 1.2, chop_s)
             for attempt, (_, step, _) in enumerate(run.SOLVERS):
-                cap = f"{chop_s / (10 if step == 'coarse' else 100) * 1e9:.7g}n"
+                cap = f"{chop_s / (100 if step == 'fine' else 10) * 1e9:.7g}n"
                 self.assertIn(f"tran {cap} ", run.deck(u, attempt))
 
     def test_sweep_retry_and_record_keep_diagnostic_results_labelled(self):
@@ -910,6 +910,46 @@ class BenchTests(unittest.TestCase):
         self.assertFalse(evidence["stdout_hash_reported"])
         self.assertIsNotNone(remaining.verify(deck, data, [{**row, "stdout_sha256": "0" * 64}])[1])
         self.assertIsNotNone(remaining.verify("other deck", data, [row])[1])
+
+class LockupTests(unittest.TestCase):
+    """The issue #136 campaign: its units, its decks and its DC reading."""
+
+    @classmethod
+    def setUpClass(cls):
+        saved = {n: sys.modules.get(n) for n in ("run", "record")}
+        sys.modules["run"], sys.modules["record"] = run, record
+        try:
+            _load("remaining", "remaining.py")
+            cls.lockup = _load("temp_core_lockup", "lockup.py")
+        finally:
+            for name, module in saved.items():
+                if module is None:
+                    del sys.modules[name]
+                else:
+                    sys.modules[name] = module
+
+    def test_all_81_slow_units_are_in_the_campaign(self):
+        slow = [u for u in self.lockup.units() if u.wave == "slow100ms"]
+        self.assertEqual(len({u.uid for u in slow}), 81)
+
+    def test_dc_decks_differ_only_in_the_netlist(self):
+        pre = self.lockup.dc_deck("pre", "tt", -40, 1.08)
+        fix = self.lockup.dc_deck("fix", "tt", -40, 1.08)
+        self.assertIn("XAMT Atail nbias_c ", pre)
+        self.assertIn("XAMT Atail nbias ", fix)
+        for net, deck in (("pre", pre), ("fix", fix)):
+            title, _, body = deck.partition("\n")
+            self.assertEqual(title, run.title(self.lockup.dc_id(net, "tt", -40, 1.08), body))
+            self.assertIn("Vforce vg 0 0", deck)
+            self.assertNotIn("PWL", deck)
+
+    def test_crossings_reads_stability_from_the_direction(self):
+        text = "".join(f"{n}\t{n / 10}\t{i}\t0.8\t0.9\t0.3\t0.3\n"
+                       for n, i in enumerate((1.0, -1.0, 1.0, -1.0)))
+        found = self.lockup.crossings(self.lockup.parse_dc(text))
+        self.assertEqual([c["stable"] for c in found], [True, False, True])
+        self.assertAlmostEqual(found[0]["ab"], -0.1)
+
 
 if __name__ == "__main__":
     unittest.main()
