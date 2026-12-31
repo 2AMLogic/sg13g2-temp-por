@@ -345,6 +345,27 @@ class StartupTests(unittest.TestCase):
         s = run.startup(t, {**y, "p3": p3}, 0.0, 70e-6)
         self.assertAlmostEqual(s["t_valid_s"], FIRST_RISE + 9 * CHOP, delta=20e-9)
 
+    def glitched(self, stop, glitch):
+        t, y = synth(0.0, stop)
+        p3 = array("d", (1.2 - v if glitch <= x < glitch + 0.1e-6 else v for x, v in zip(t, y["p3"])))
+        return t, {**y, "p3": p3}
+
+    def test_stray_edge_after_the_last_full_period_invalidates_startup(self):
+        stop = FIRST_RISE + 12 * CHOP + 0.75 * CHOP
+        glitch = FIRST_RISE + 12 * CHOP + 2e-6      # in the final partial period
+        t, y = self.glitched(stop, glitch)
+        s = run.startup(t, y, 0.0, stop)
+        self.assertFalse(s["pass"])
+        self.assertIsNone(s["t_valid_s"])
+
+    def test_count_reports_stray_edges_outside_the_full_periods(self):
+        glitch = FIRST_RISE + 2e-6
+        t, y = self.glitched(70e-6, glitch)
+        # the window opens inside the first period, so no graded period holds the edges
+        c = run.count(t, y, (glitch - 1e-6, 70e-6), 50e-9)
+        stray = [p for p in c["problems"] if p.startswith("phase edge p3 ")]
+        self.assertEqual(len(stray), 2, c["problems"])
+
 
 class HandoverTests(unittest.TestCase):
     window = (0.0, 15e-6)
