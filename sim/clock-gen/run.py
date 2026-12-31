@@ -501,12 +501,11 @@ def state_at(signal, when: float) -> int | None:
     return 0 if f else initial
 
 
-def phase_edges(t, y, chop_rises) -> tuple[list[list[float]], list[tuple[str, float]]]:
+def phase_edges(phases, chop_rises) -> tuple[list[list[float]], list[tuple[str, float]]]:
     """Phase edges grouped under the chop rise each lies beside, and the stray ones."""
     grouped = [[] for _ in chop_rises]
     stray = []
-    for name in PHASES:
-        _, rises, falls = transitions(t, y[name])
+    for name, (_, rises, falls) in zip(PHASES, phases):
         for edge in rises + falls:
             left = bisect_left(chop_rises, edge - HANDOVER_S)
             right = bisect_right(chop_rises, edge + GUARD_S)
@@ -537,7 +536,13 @@ def idle_problem(name: str, start: float, end: float) -> str:
 
 
 def period_grades(t, y, clocks, lo: float, hi: float) -> list[dict]:
-    """Grade every full chop period that lies in [lo, hi].
+    """The grades alone from `graded_periods()`."""
+    return graded_periods(t, y, clocks, lo, hi)[0]
+
+
+def graded_periods(t, y, clocks, lo: float, hi: float) -> tuple[list[dict], list[tuple[str, float]]]:
+    """Grade every full chop period that lies in [lo, hi], and list every stray
+    phase edge of the whole waveform, inside those periods or not.
 
     The one set of per-period rules behind `count()`, `startup()` and the
     brown-out states: `problems` (oscillator rises, phase state, edge count),
@@ -548,7 +553,7 @@ def period_grades(t, y, clocks, lo: float, hi: float) -> list[dict]:
     _, osc_rises, _ = clocks["osc"]
     _, chop_rises, chop_falls = clocks["chop"]
     phases = [transitions(t, y[name]) for name in PHASES]
-    grouped, stray = phase_edges(t, y, chop_rises)
+    grouped, stray = phase_edges(phases, chop_rises)
     grades = []
     for i in range(len(chop_rises) - 1):
         a, b = chop_rises[i], chop_rises[i + 1]
@@ -583,7 +588,7 @@ def period_grades(t, y, clocks, lo: float, hi: float) -> list[dict]:
                        "stray": inside, "order_problem": order_problem,
                        "ok": not problems and not inside,
                        "problems": [f"chop period {a * 1e6:.4f}-{b * 1e6:.4f} us " + p for p in problems]})
-    return grades
+    return grades, stray
 
 
 def count(t, y, window: tuple[float, float], max_step_s: float, vdd: float = VDD) -> dict:
@@ -635,8 +640,7 @@ def count(t, y, window: tuple[float, float], max_step_s: float, vdd: float = VDD
     osc_in_window = osc_rises[bisect_left(osc_rises, lo):bisect_left(osc_rises, hi)]
     chop_rises = clocks["chop"][1]
     first, last = bisect_left(chop_rises, lo), bisect_left(chop_rises, hi)
-    grades = period_grades(t, y, clocks, lo, hi)
-    _, stray = phase_edges(t, y, chop_rises)
+    grades, stray = graded_periods(t, y, clocks, lo, hi)
     for name, edge in stray:
         if lo <= edge < hi:
             problems.append(f"phase edge {name} at {edge * 1e6:.4f} us "
@@ -672,7 +676,7 @@ def startup(t, y, t_from: float, t_until: float) -> dict:
     stray phase edge or idle clock interval. That run of periods must hold at
     least one full phase cycle, else there is no startup."""
     clocks = clock_transitions(t, y)
-    grades = period_grades(t, y, clocks, t_from, t_until)
+    grades, stray = graded_periods(t, y, clocks, t_from, t_until)
     verdict = {"from_s": t_from, "until_s": t_until, "periods": len(grades),
                "t_valid_s": None, "startup_s": None, "bad_periods": None,
                "vdd_at_valid_v": None, "sequence": [], "pass": False}
@@ -685,10 +689,8 @@ def startup(t, y, t_from: float, t_until: float) -> dict:
         if grades[first_good]["order_problem"]:
             break
     # edges after the last full period have no grade to carry them
-    if grades:
-        _, stray = phase_edges(t, y, clocks["chop"][1])
-        if any(grades[-1]["end"] <= edge < t_until for _, edge in stray):
-            first_good = len(grades)
+    if grades and any(grades[-1]["end"] <= edge < t_until for _, edge in stray):
+        first_good = len(grades)
     # a wrong step ends the run one period in, so a short run shows no phase order
     if len(grades) - first_good < len(PHASES):
         verdict["problems"] = [idle_problem(name, start, end) for name, start, end in idle if end == t_until]
