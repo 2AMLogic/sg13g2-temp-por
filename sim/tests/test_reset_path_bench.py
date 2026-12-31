@@ -1277,6 +1277,21 @@ class BenchTests(unittest.TestCase):
         self.assertEqual({line.split(" | ")[0].strip("| ") for line in table.splitlines()
                           if line.startswith("| full_")}, {"full_bcs_125_120"})
 
+    def test_replay_loads_each_archive_once_and_keeps_repeated_comparisons(self):
+        current = "2026-12-26-fine-return-tt"
+        older = "2026-12-26-corrected-tt"
+        other_dut = "2026-12-28-fault-floor"
+        coverage_only = "2026-12-26-fine-return-bcs-wcs"
+        earlier = (other_dut, current, older, current)
+        with mock.patch.object(differences, "load", wraps=differences.load) as load:
+            report = differences.section(current, earlier, prior_coverage=(coverage_only,))
+        self.assertEqual(load.call_args_list, [mock.call(rid) for rid in (current, other_dut, older, coverage_only)])
+        links = ", ".join(f"[{rid}]({rid}.md)" for rid in reversed(earlier))
+        self.assertIn(f"### Differences before the return from the {links} records", report)
+        # The final occurrence of current wins over older for their shared unit.
+        self.assertTrue(any(row.startswith("| full_tt_27_120 | yes | unchanged | unchanged | none | none |")
+                            for row in report))
+
     def test_sizing_note_counts_the_units_with_the_10_ns_return(self):
         fine = differences.with_fine_return(differences.load(rid) for rid in budget.FIRST_CUT_RECORDS)
         sizing = " ".join((SIM.parent / "design" / "por_reset-sizing.md").read_text().split())
