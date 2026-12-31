@@ -274,6 +274,28 @@ class GridRecordTests(unittest.TestCase):
             self.assertIn(digest, text)
         self.assertNotIn(run.SOLVER, text)
 
+    def test_job_summary_and_bundle_come_from_one_read_of_the_report(self):
+        self.job(self.fast, "job9", "2026-12-29T01:00:00Z", {"completed": True, "uid": self.fast.uid})
+        report = self.out / self.fast.wave / "job9" / "report.json"
+        original = report.read_bytes()
+        read_bytes, read_text = Path.read_bytes, Path.read_text
+
+        def replacing(read):
+            def wrapper(path, *args, **kwargs):
+                data = read(path, *args, **kwargs)
+                if path == report:
+                    path.write_text(json.dumps({"error": {"code": "replaced"}, "units": []}))
+                return data
+            return wrapper
+
+        with patch.object(Path, "read_bytes", replacing(read_bytes)), \
+                patch.object(Path, "read_text", replacing(read_text)):
+            grid_record.write_record(self.out, "replaced")
+        directory = self.out / "records/replaced"
+        self.assertEqual(gzip.decompress((directory / "fast10us-job9.report.json.gz").read_bytes()), original)
+        self.assertIn("| fast10us-job9 | job9 | 1 | - | - | fleet report returned |",
+                      directory.with_suffix(".md").read_text())
+
     def test_unordered_or_uncollected_retry_does_not_display_older_grade(self):
         old = {"tag": "fast10us-job9", "submitted_at": "2026-12-29T01:00:00Z", "returned": [self.fast.uid]}
         for stamp, expected in (
