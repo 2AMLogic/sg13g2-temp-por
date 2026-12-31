@@ -294,8 +294,10 @@ def run_measurements(art: Path, entry: dict) -> dict:
     return out
 
 
-def results(out: Path) -> dict[str, dict]:
-    report = json.loads((out / "report.json").read_text())
+def results(out: Path, report: dict | None = None) -> dict[str, dict]:
+    """Grade the units of `report`, read from `out` unless the caller already has it."""
+    if report is None:
+        report = json.loads((out / "report.json").read_bytes())
     path = out / "sources.json"
     sources = json.loads(path.read_text()) if path.is_file() else None
     found = {}
@@ -386,7 +388,7 @@ def input_lines(found: dict) -> list[str]:
     return lines
 
 
-def provenance(out: Path, found: dict) -> dict:
+def provenance(out: Path, found: dict, report: dict) -> dict:
     """What ties the waveforms under `out` to the fleet job that ran them."""
     receipt = out / "artifacts" / "batch-receipt.json"
     try:
@@ -401,7 +403,6 @@ def provenance(out: Path, found: dict) -> dict:
                 head = stream.read(4096).partition(b"\nBinary:\n")[0].decode(errors="replace")
             m = re.search(r"^Date:(.*)$", head, re.M)
             dates[uid] = m[1].strip() if m else None
-    report = json.loads((out / "report.json").read_text()) if (out / "report.json").is_file() else {}
     return {"job_id": r.get("job_id"), "launched_at": r.get("launched_at"),
             "completed_at": r.get("completed_at"), "deck_inputs": r.get("deck_inputs") or {},
             "runner_klt": ((report.get("environment") or {}).get("remote") or {}).get("runner_klt_version"),
@@ -553,16 +554,23 @@ def write_record(out: Path, record_id: str) -> None:
     document = HERE / "records" / f"{record_id}.md"
     if target.exists() or document.exists():
         raise SystemExit(f"record {record_id} already exists; records are append-only")
-    found = results(out)
-    report = json.loads((out / "report.json").read_text())
-    origin = provenance(out, found)
+    # One read: a collector may replace the report while this runs.
+    report_bytes = (out / "report.json").read_bytes()
+    report = json.loads(report_bytes)
+    found = results(out, report)
+    origin = provenance(out, found, report)
     text = markdown(found, record_id, report, origin)
     target.mkdir(parents=True)
     (target / "results.json.gz").write_bytes(gzip.compress(json.dumps(found, indent=1).encode(), mtime=0))
     (target / "provenance.json.gz").write_bytes(gzip.compress(json.dumps(origin, indent=1).encode(), mtime=0))
     for name, path in record_files(out).items():
-        if path.is_file():
-            (target / f"{name}.gz").write_bytes(gzip.compress(path.read_bytes(), mtime=0))
+        if name == "report.json":
+            contents = report_bytes
+        elif path.is_file():
+            contents = path.read_bytes()
+        else:
+            continue
+        (target / f"{name}.gz").write_bytes(gzip.compress(contents, mtime=0))
     document.write_text(text)
 
 

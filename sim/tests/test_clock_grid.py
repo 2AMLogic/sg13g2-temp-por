@@ -450,10 +450,33 @@ class RealClockFleetTests(unittest.TestCase):
         self.assertIn("method=trap", text)
 
     def test_archived_waveforms_reproduce_the_record_without_using_saved_averages(self):
+        self.report["environment"] = {"remote": {"job_id": "graded-job", "runner_klt_version": "graded"}}
         expected = self.results()
-        with patch.object(realclock, "HERE", self.out):
+        report_path = self.out / "report.json"
+        report_bytes = report_path.read_text().encode("utf-8-sig")
+        report_path.write_bytes(report_bytes)
+        origin = realclock.provenance(self.out, expected, self.report)
+        document = realclock.markdown(expected, "replay", self.report, origin)
+        reads = []
+
+        def replacing(method):
+            def read(path, *args, **kwargs):
+                contents = method(path, *args, **kwargs)
+                if path == report_path:
+                    reads.append(path)
+                    path.write_text('{"units": []}')
+                return contents
+            return read
+
+        with (patch.object(realclock, "HERE", self.out),
+              patch.object(Path, "read_bytes", replacing(Path.read_bytes)),
+              patch.object(Path, "read_text", replacing(Path.read_text))):
             realclock.write_record(self.out, "replay")
         archive = self.out / "records" / "replay"
+        self.assertEqual(len(reads), 1)
+        self.assertEqual(gzip.decompress((archive / "report.json.gz").read_bytes()), report_bytes)
+        self.assertEqual(json.loads(gzip.decompress((archive / "provenance.json.gz").read_bytes())), origin)
+        self.assertEqual((self.out / "records" / "replay.md").read_text(), document)
         self.assertEqual(json.loads(gzip.decompress((archive / "results.json.gz").read_bytes())), expected)
         (archive / "results.json.gz").unlink()
         scratch = self.out / "scratch"
@@ -475,7 +498,7 @@ class RealClockFleetTests(unittest.TestCase):
         for uid, r in found.items():
             self.assertNotIn("problem", r)
             self.assertEqual(r["raw_sha256"], run.sha256_of(self.out / "artifacts" / uid / f"{uid}.raw"))
-        lines = realclock.provenance_lines(realclock.provenance(self.out, found))
+        lines = realclock.provenance_lines(realclock.provenance(self.out, found, self.report))
         self.assertTrue(any("carries none" in ln and "unit.json" in ln for ln in lines), lines)
         raw = self.out / "artifacts/real/real.raw"
         data = bytearray(raw.read_bytes())
