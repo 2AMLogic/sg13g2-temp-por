@@ -23,6 +23,7 @@ import json
 import re
 import sys
 from collections.abc import Iterable
+from functools import cache
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -261,20 +262,23 @@ def coverage(now: dict[str, dict], units: dict[str, run.Unit],
             "and brackets its return the same way, the `nohys` deck runs no dip bench and measures none."]
 
 
-def campaign_section(record_id: str, now: dict[str, dict], netlist_sha: str | None,
+def campaign_section(record_id: str, now: dict[str, dict] | None, netlist_sha: str | None,
                      earlier: tuple[str, ...] | None = None,
                      *, prior_coverage: tuple[str, ...] | None = None) -> list[str]:
-    """Render coverage for this DUT and differences from the comparison runs."""
+    """Render coverage and differences using live measurements or, when now is None, the archive."""
     records = record.HERE / "records"
+    load_archive = cache(load)
+    if now is None:
+        now = load_archive(record_id)
     if earlier is None:
         earlier = tuple(rid for rid in EARLIER if (records / rid / "stdout.json.gz").is_file())
-    comparisons = [load(rid) for rid in earlier]
+    comparisons = (load_archive(rid) for rid in earlier)
     baseline = {uid: v for results in comparisons for uid, v in results.items() if v}
     if prior_coverage is None:
         candidates = tuple(path.parent.name for path in sorted(records.glob("*/stdout.json.gz")))
     else:
         candidates = (*earlier, *prior_coverage)
-    prior = [load(rid) for rid in dict.fromkeys(candidates)
+    prior = [load_archive(rid) for rid in dict.fromkeys(candidates)
              if rid != record_id and netlist_sha and record.dut_sha(records / f"{rid}.md") == netlist_sha]
     units = {u.uid: u for u in run.units()}
     ran = sorted(uid for uid, v in now.items() if v and uid in units and units[uid].variant == "full")
@@ -329,7 +333,7 @@ def section(record_id: str, earlier: tuple[str, ...] | None = None,
     md = records / f"{record_id}.md"
     if not md.is_file() or not md.read_text().startswith(f"# Record {record_id}: por_reset reset-path characterization"):
         raise SystemExit(f"record {record_id} is not an archived reset-path campaign")
-    return campaign_section(record_id, load(record_id), record.dut_sha(md), earlier, prior_coverage=prior_coverage)
+    return campaign_section(record_id, None, record.dut_sha(md), earlier, prior_coverage=prior_coverage)
 
 
 def main(argv: list[str]) -> int:
