@@ -382,12 +382,17 @@ def generated() -> dict[str, str]:
 
 def read_raw(path: Path, *, title: str | None = None,
              expected_sha256: str | None = None) -> tuple[list[str], array, int]:
-    """(vector names, values, variables per point) of an ngspice binary raw
-    file: `No. Points` rows of `No. Variables` little-endian float64, the
-    first of each row the time. Validate any supplied identity against the bytes read."""
+    """`parse_raw` of the file at `path`. Validate any supplied identity against the bytes read."""
     data = path.read_bytes()
     if expected_sha256 is not None and hashlib.sha256(data).hexdigest() != expected_sha256:
         raise ValueError("raw output does not match the fleet report's digest")
+    return parse_raw(data, path, title=title)
+
+
+def parse_raw(data: bytes, path: Path, *, title: str | None = None) -> tuple[list[str], array, int]:
+    """(vector names, values, variables per point) of an ngspice binary raw
+    file's bytes: `No. Points` rows of `No. Variables` little-endian float64,
+    the first of each row the time. `path` only names the file in errors."""
     marker = b"\nBinary:\n"
     head, _, blob = data.partition(marker)
     if not blob or len(blob) % 8:

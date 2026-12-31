@@ -842,15 +842,72 @@ class SlowRampTests(unittest.TestCase):
 
     def test_trim_raw_keeps_a_valid_file_from_lo_on(self):
         with tempfile.TemporaryDirectory() as tmp:
-            raw = Path(tmp) / "x.raw"
-            t = [i * 1e-6 for i in range(1000)]
-            raw.write_bytes(raw_bytes("* clock_gen x", ("v(a)",), t, [array("d", t)]))
-            data, dropped = slowramp.trim_raw(raw, 250.5e-6)
+            t = array("d", (i * 1e-6 for i in range(1000)))
+            data, dropped = slowramp.trim_raw(raw_bytes("* clock_gen x", ("v(a)",), t, [t]), t, 250.5e-6)
             out = Path(tmp) / "trim.raw"
             out.write_bytes(data)
             names, values, nvar = run.read_raw(out)
             self.assertEqual((dropped, len(values) // nvar), (251, 749))
             self.assertEqual((values[0], values[-nvar]), (251e-6, t[-1]))
+
+    def test_slow_ramp_probe_and_record_use_one_read_of_the_waveform(self):
+        signals = (*slowramp.run.SIGNALS, *slowramp.run.PROBE_SIGNALS)
+        title = f"* clock_gen {slowramp.PROBE}"
+
+        def waveform(n):
+            t = [i * 1e-6 for i in range(n)]
+            return raw_bytes(title, signals, t, [square(t, t[10::10])] * len(signals))
+
+        first, second = waveform(1000), waveform(700)
+        read_bytes = Path.read_bytes
+        with tempfile.TemporaryDirectory() as tmp:
+            out, here = Path(tmp) / "out", Path(tmp) / "here"
+            raw = out / f"{slowramp.PROBE}.raw"
+            raw.parent.mkdir()
+            (here / "records").mkdir(parents=True)
+            reads = []
+
+            def replaced_after_first_read(path):
+                data = read_bytes(path)
+                if path.name == raw.name:
+                    reads.append(path)
+                    path.write_bytes(second)
+                return data
+
+            captured = {}
+
+            def markdown(results, record_id, jobs, probe, steps, out):
+                captured.update(summary=probe, steps=steps)
+                return ""
+
+            with patch.object(slowramp, "latest", return_value=raw.parent), \
+                    patch.object(slowramp.Path, "read_bytes", replaced_after_first_read):
+                raw.write_bytes(first)
+                stdout = io.StringIO()
+                with redirect_stdout(stdout):
+                    self.assertEqual(slowramp.main(["probe", str(out)]), 0)
+                printed = json.loads(stdout.getvalue())
+                self.assertEqual(len(reads), 1)
+
+                reads.clear()
+                raw.write_bytes(first)
+                with patch.object(slowramp, "HERE", here), \
+                        patch.object(slowramp, "collect", return_value={"x": {}}), \
+                        patch.object(slowramp, "markdown", markdown), \
+                        patch.object(slowramp, "record_files", return_value=({}, {}, {})):
+                    slowramp.write_record(out, "trial")
+                self.assertEqual(len(reads), 1)
+
+            record = here / "records" / "trial"
+            saved = json.loads(gzip.decompress((record / "probe.json.gz").read_bytes()))
+            tail = gzip.decompress((record / f"{slowramp.PROBE}.tail.raw.gz").read_bytes())
+            for result in (printed, captured, saved):
+                self.assertEqual((result["summary"]["points"], result["steps"]["points"]), (1000, 1000))
+            self.assertEqual(hashlib.sha256(tail).hexdigest(), saved["tail_sha256"])
+            self.assertTrue(first.endswith(tail.partition(b"\nBinary:\n")[2]))
+            (Path(tmp) / "tail.raw").write_bytes(tail)
+            _, values, nvar = run.read_raw(Path(tmp) / "tail.raw", title=title)
+            self.assertEqual(len(values) // nvar, 1000 - saved["tail_dropped_points"])
 
 
     def test_archived_slow_ramp_record_never_completes_and_its_tail_matches_its_digest(self):
