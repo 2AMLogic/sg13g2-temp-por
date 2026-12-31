@@ -252,14 +252,14 @@ def plain(text: str) -> list[str]:
     return [ln for ln in text.splitlines() if not ln.startswith(("**", "*."))]
 
 
-def dut_netlist(variant: str, text: str) -> list[str]:
-    """The exported netlist with the variant's inserted error."""
+def dut_netlist(variant: str, text: str | None = None) -> list[str]:
+    """Select and edit the variant's core, using supplied text in place of the live netlist."""
     if breakdown.is_first_cut(variant):
         return breakdown.netlist(variant)
     if variant == "sc":
         return plain(SECOND_NETLIST.read_text())
     _, vos, bvos, width = VARIANTS[variant]
-    lines = plain(text)
+    lines = plain(NETLIST.read_text() if text is None else text)
 
     def edit(name: str, old: str, new: str) -> None:
         hits = [i for i, ln in enumerate(lines) if ln.split()[:1] == [name]]
@@ -290,7 +290,6 @@ def body(variant: str, wave: str, vdd: float, attempt: int = 0,
               "Clp ptat 0 10p", "Rlp ptat 0 10meg", "Clc ctat 0 10p", "Rlc ctat 0 10meg"]
     if breakdown.is_first_cut(variant):
         lines += ["Xdut vdd 0 ptat ctat chop p1 p2 p3 ptat_ctat_core"]
-        lines += dut_netlist(variant, NETLIST.read_text())
     else:
         lines += ["* bias from the reference (design/por_vref.spice)",
                   "Xref vdd 0 vref nbias por_vref"]
@@ -300,7 +299,7 @@ def body(variant: str, wave: str, vdd: float, attempt: int = 0,
                    for ln in ref]
         lines += ref
         lines += ["Xdut vdd 0 ptat ctat chop p1 p2 p3 nbias ptat_ctat_core"]
-        lines += dut_netlist(variant, NETLIST.read_text())
+    lines += dut_netlist(variant)
     return "\n".join(lines) + "\n"
 
 
