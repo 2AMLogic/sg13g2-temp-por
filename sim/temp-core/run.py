@@ -99,10 +99,14 @@ SOLVERS = (("rshunt=1e12 cshunt=1e-15 itl4=100 method=gear", "coarse", False),
            # state, the reference's `npn13G2` stops attempts 0-4 as the clocks
            # start at -40 C / 1.08 V. 100 fF of cshunt carries it through with
            # self-heating kept.
-           ("rshunt=1e12 cshunt=1e-13 itl4=100 method=gear", "mid", False))
+           ("rshunt=1e12 cshunt=1e-13 itl4=100 method=gear", "mid", False),
+           # With the limited tail, keep attempt 5's shunt capacitance and use
+           # backward Euler with a 1 us slow-ramp cap. The reference VBIC
+           # model then completes the clocked hold at tt, ss and ff.
+           ("rshunt=1e12 cshunt=1e-13 itl4=100 method=gear maxord=1", "ramp1us", False))
 #: largest step by step class: (fast10us / ctrl / brownout, slow100ms)
 STEPS = {"coarse": ("500n", "50u"), "fine": ("50n", "5u"),
-         "mid": ("500n", "20u")}
+         "mid": ("500n", "20u"), "ramp1us": ("500n", "1u")}
 
 NGSPICE_INIT = ["set num_threads=1"]
 

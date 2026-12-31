@@ -262,6 +262,8 @@ class BenchTests(unittest.TestCase):
         mim, res = record.passive_area(breakdown.NETLIST.read_text())
         self.assertEqual(mim, 18352)
         self.assertEqual(res, 1660)
+        _, limiter_area = record.passive_area("XRLIM copy_d nbias_c vss rhigh w=0.5e-6 l=300u")
+        self.assertAlmostEqual(limiter_area, 150)
         text = "doAnalyses: TRAN:  Timestep too small; time = 0.00023, timestep = 6.25e-19: trouble with xdut.xq1\n"
         self.assertEqual(record.aborted(text), "timestep too small at 0.00023 s, trouble with xdut.xq1")
         self.assertEqual(record.aborted(""), "not run")
@@ -932,11 +934,23 @@ class LockupTests(unittest.TestCase):
         slow = [u for u in self.lockup.units() if u.wave == "slow100ms"]
         self.assertEqual(len({u.uid for u in slow}), 81)
 
+    def test_slow_ramp_euler_retry_keeps_reference_self_heating(self):
+        unit = run.unit("all", "full", "slow100ms", "ss", -40, 1.08)
+        deck = run.deck(unit, 6)
+        self.assertIn("method=gear maxord=1", deck)
+        self.assertIn("cshunt=1e-13", deck)
+        self.assertIn("tran 1u 0.092 0 1u uic", deck)
+        self.assertNotIn("selft=0", deck)
+
     def test_dc_decks_differ_only_in_the_netlist(self):
         pre = self.lockup.dc_deck("pre", "tt", -40, 1.08)
         fix = self.lockup.dc_deck("fix", "tt", -40, 1.08)
         self.assertIn("XAMT Atail nbias_c ", pre)
-        self.assertIn("XAMT Atail nbias ", fix)
+        self.assertIn("XMPC nbias_c vg vdd vdd ", pre)
+        self.assertIn("XAMT Atail nbias_c ", fix)
+        self.assertIn("XMPC copy_d vg vdd vdd ", fix)
+        self.assertIn("XRLIM copy_d nbias_c vss rhigh ", fix)
+        self.assertNotIn("XMPC nbias_c vg ", fix)
         for net, deck in (("pre", pre), ("fix", fix)):
             title, _, body = deck.partition("\n")
             self.assertEqual(title, run.title(self.lockup.dc_id(net, "tt", -40, 1.08), body))

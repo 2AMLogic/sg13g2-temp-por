@@ -1,8 +1,8 @@
 # `ptat_ctat_core`: design note (issues #26, #85 and #136)
 
 An offset-cancelled PTAT/CTAT core on a `pnpMPA` pair. **Second cut, PTAT
-buffer resized** (issue #85), with the core amplifier tail now biased from
-`nbias` (issue #136). Nothing
+buffer resized** (issue #85), with a current-limited mirror copy
+biasing the core amplifier tail (issue #136). Nothing
 here is optimised or laid out, and no spec row is claimed. Simulated numbers
 are in `sim/temp-core/records/`; the first cut (`a72ccdf`) is frozen in
 `sim/temp-core/first-cut/` for comparison. Schematic: `ptat_ctat_core.sch`; netlist:
@@ -54,17 +54,22 @@ klt netlist ptat_ctat_core.sch -o ptat_ctat_core.spice --block --pdk ihp-sg13g2 
 - **Bias.** `nbias` is an input port from `design/por_vref.spice` (its `nbias`
   output, about 0.6 uA through a 4u/2u diode). It feeds the cascode-bias sink
   MCS (a quarter), both buffer tails (a quarter each) and both buffer output
-  sinks (a half). The core amplifier tail (XAMT) also runs from `nbias`.
-- **Second loop state (issue #136, removed).** The tail used to copy the
-  mirror current (MPC, MND), to keep the first stage's load at the mirror's
+  sinks (a half). MPC copies half the PTAT branch current through RLIM into
+  diode-connected MND. MND biases XAMT at twice the copy current while both
+  NMOS devices have headroom.
+- **Second loop state (issue #136).** The original tail copied the
+  mirror current directly (MPC, MND), to keep the first stage's load at the mirror's
   current density. At low supply and cold that was positive feedback: with
   `vg` low the mirrors and so the tail ran high, the diode load pulled its node
   and the tail down until the NMOS pair was in triode, and the output followed
   the tail instead of the inputs. It held V(a) - V(b) at -173 mV at -40 C,
   1.08 V. The resize record reports that the `slow100ms` ramp ended there.
-  With MPC and MND removed and the tail on `nbias`, the current into `vg`
-  changes sign once at each of the three points swept (`tt`, `ss`, `ff` at
-  -40 C and 1.08 V). The load no longer tracks the mirror's current density.
+  Moving the tail to `nbias` in netlist `72b18554` removed that crossing
+  at all three cold points swept but lost the tail's temperature tracking.
+  RLIM (300 × 0.5 µm high-resistance poly, about 0.89 MΩ nominal) restores
+  the copy path. As current rises, the voltage drop across RLIM raises MPC's
+  drain toward its source and takes MPC out of saturation. The voltage
+  available from VDD to the MND gate bounds the resistor current.
 - **Interface.** `nbias` comes from the reference; `chop`, `p1`, `p2`, `p3` are
   clock ports, driven by ideal rail-referenced sources in this core's benches.
   The oscillator and phase generator that drive them on chip are
@@ -119,7 +124,8 @@ nominal-clock trim, by -0.21 to +0.44 K and `CTAT` by at most 0.03 mV
 
 | Item | At 1.2 V |
 |---|---|
-| Reference plus this core (`tt`, `72b18554`, [lock-up record](../sim/temp-core/records/2026-12-29-slow-ramp-lockup.md)) | 10.73 uA at 27 C and 11.49 uA at +125 C. The 25 C point is open. |
+| Reference plus core with RLIM (`tt`, `877737e5`, [limited-tail record](../sim/temp-core/records/2026-12-31-limited-tail.md)) | 11.00 µA at 27 °C and 12.04 µA at +125 °C. |
+| Reference plus the core with the tail on `nbias` (`tt`, `72b18554`, [lock-up record](../sim/temp-core/records/2026-12-29-slow-ramp-lockup.md)) | 10.73 uA at 27 C and 11.49 uA at +125 C. The 25 C point is open. |
 | Reference plus the core before the tail change (`tt`, `e084f255`, [resize record](../sim/temp-core/records/2026-12-29-buffer-resize.md)) | **Provisional** values of 10.98 uA at 25 C (diagnostic `selft=0` only), 11.00 uA at 27 C and 12.05 uA at +125 C. |
 | Provisional estimate of the earlier core's share, using the resize subtotal and the separate reference run | roughly 4.5 to 5 uA at 27 C and 5 uA at +125 C |
 | First cut core alone, for comparison | 6.5 uA at 27 C; 8.4 to 8.5 uA at +125 C |
@@ -131,18 +137,27 @@ values. Its circuit titles identify the unit but omit the deck digest, so
 the transcripts cannot be tied to the resized netlist and solver settings.
 
 Proposed row 6 budgets 10 uA for the whole macro. At `tt`, 27 C, 1.20 V,
-adding the 10.73 uA subtotal, 6.35 uA for the released reset path
-(`por_reset-sizing.md`) and 1.108 uA for the clock generator gives an
-**18.19 uA estimate** from separate runs. The provisional 11.00 uA subtotal
+adding the RLIM design's 11.00 µA subtotal, 6.35 µA for the released reset
+path (`por_reset-sizing.md`) and 1.108 µA for the clock generator gives an
+**18.46 µA estimate** from separate runs. The reference-biased tail gave
+18.19 µA. The provisional 11.00 uA subtotal
 before the tail change gave an estimate of 18.46 uA. Even the separate
 reference result (at least 5.8 uA), reset-path current and clock generator
 alone already sum to more than 10 uA. The first cut
 spent 3 uA on five bias consumers at the full PTAT current and 0.6 to 0.9 uA
 on the RC branch; the second cut runs the buffers at a quarter and a half of
 the reference bias, the cascode sink at a quarter, the startup copy at a half,
-and, since issue #136, the amplifier tail on the reference bias.
+and the amplifier tail from the limited copy of the core mirror current.
 
 ## Results (`tt` unless the record says otherwise)
+
+With RLIM in the copy branch, the signed error at +125 °C is −0.31 K at
+1.08 V and −0.98 K at 1.20 V after a single gain trim at 27 °C / 1.20 V.
+The rerun of the reference-biased tail on the same bench gives −3.46 K and
+−3.73 K. At −40 °C / 1.08 V, the slow ramp, fast ramp and brown-out
+finish active at `tt`, `ss` and `ff`. The slow-ramp measurements used backward
+Euler, 100 fF of shunt capacitance per node and a 1 µs maximum step.
+The fleet could not launch the other 78 slow points. [Limited-tail record](../sim/temp-core/records/2026-12-31-limited-tail.md)
 
 With the tail on `nbias` (`72b18554`, [lock-up record](../sim/temp-core/records/2026-12-29-slow-ramp-lockup.md)):
 
@@ -220,6 +235,7 @@ the top of the cascode; lowering it starves the buffer input when cold.
 MIM capacitors: CC 58 um square (5 pF), CF 50 um (3.8 pF), two Miller caps
 58 um (5 pF each), about 12 600 um2 in total against the first cut's 18 350.
 That is still close to a third of the proposed 0.04 mm2 for the whole macro.
+The body of the new RLIM resistor adds 150 µm² before contacts and routing.
 The Miller capacitors did not shrink: with a 10 pF load the second pole of a
 class-A output stage is set by its current, and a smaller capacitor would need
 a larger output current, not a smaller one.
@@ -237,8 +253,9 @@ a larger output current, not a smaller one.
   1 mV). What those do not cover:
   - That comparison used the second-cut core netlist (`7f1d04b8`) only.
     The switch-gate load in the clock records is the same for that netlist,
-    the resized buffer (`e084f255`) and the new tail bias (`72b18554`),
-    with load SHA-256 `6b2adaa5`.
+    the resized buffer (`e084f255`), the reference-biased tail (`72b18554`)
+    and the limited mirror copy (`877737e5`). The load SHA-256 starts with
+    `6b2adaa5`.
   - The clock generator's 100 ms supply ramp has not completed at any point
     ([last attempt](../sim/clock-gen/records/2026-12-29-tt-slow-ramp-long-budget.md)).
   - At `ff` and `bcs`, +125 C the generator's phases overlap and it does not

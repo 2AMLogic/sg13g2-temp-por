@@ -224,7 +224,7 @@ def passive_area(text: str) -> tuple[float, float]:
         parts = ln.split()
         if len(parts) > 3 and parts[0].startswith("X"):
             params = dict(p.split("=") for p in parts[1:] if "=" in p)
-            if "cap_cmim" in parts[1:6] or "rppd" in parts[1:6]:
+            if {"cap_cmim", "rppd", "rhigh"}.intersection(parts[1:6]):
                 area = si(params["w"]) * si(params["l"]) * 1e12
                 if "cap_cmim" in parts[1:6]:
                     mim += area
