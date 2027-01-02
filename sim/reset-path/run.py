@@ -142,6 +142,12 @@ def unit(variant: str, corner: str, temp: int, vdd: float) -> Unit:
     return Unit(uid, variant, corner, temp, vdd)
 
 
+def parse_point(name: str) -> tuple[str, int, float]:
+    """The corner, temperature and supply of a `unit` ID without its variant."""
+    corner, temp, supply = name.rsplit("_", 2)
+    return corner, int(temp.replace("m", "-")), int(supply) / 100
+
+
 def units() -> list[Unit]:
     out = [unit("full", c, t, v) for c in corners() for t in TEMPS for v in SUPPLIES]
     out += [unit(variant, c, t, 1.2) for variant in CONTROL_VARIANTS

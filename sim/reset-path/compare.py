@@ -63,17 +63,12 @@ UNIT_TIMEOUT_S = 900
 
 def points(startup: bool = False) -> list[tuple[str, int, float]]:
     names = POINTS | STARTUP if startup else POINTS
-    return [parse_point(name) for name in names]
-
-
-def parse_point(name: str) -> tuple[str, int, float]:
-    corner, temp, supply = name.rsplit("_", 2)
-    return corner, int(temp.replace("m", "-")), int(supply) / 100
+    return [run.parse_point(name) for name in names]
 
 
 def split(name: str) -> tuple[str, str, int, float]:
     cand, rest = name.split("_", 1)
-    return (cand, *parse_point(rest))
+    return (cand, *run.parse_point(rest))
 
 
 def uid(cand: str, corner: str, temp: int, vdd: float) -> str:
@@ -238,7 +233,7 @@ def candidates(names: set[str]) -> list[str]:
 
 def selected_points(names: set[str]) -> list[tuple[str, int, float]]:
     selected = {name.partition("_")[2] for name in names}
-    return [parse_point(key) for key in POINTS | STARTUP if key in selected]
+    return [run.parse_point(key) for key in POINTS | STARTUP if key in selected]
 
 
 def table(results: dict, tag: str, label: str, cell) -> list[str]:
