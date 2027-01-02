@@ -439,7 +439,7 @@ def write_record(out: Path, record_id: str, baseline: str | None = None) -> None
     if target.exists() or document.exists():
         raise SystemExit(f"record {record_id} already exists; records are append-only")
     attempts, paths, jobs, extra = defaultdict(list), {}, [], {}
-    for job in sorted(p.parent for p in out.glob("*/job*/request.json")):
+    for job in run.job_dirs(out):
         tag = f"{job.parent.name}-{job.name}"
         # One read per file: the summary must describe the bytes that are archived.
         captured = {name: (job / name).read_bytes()
