@@ -28,6 +28,7 @@ recorder's own.
 
 from __future__ import annotations
 
+import io
 import re
 
 #: Instances that make up the startup circuit (removed in the negative control).
@@ -37,6 +38,12 @@ STARTUP = ("XQ3", "XMSP1", "XMSP2", "XMSPD1", "XMSPD2", "XMSPD3", "XMSPD4",
 #: What an ngspice line that says why an analysis stopped contains.
 ABORT_RE = re.compile(r"timestep too small|singular matrix|could not converge|no convergence",
                       re.IGNORECASE)
+
+
+def netlist_text(raw: bytes) -> str:
+    """The exported netlist's ``raw`` bytes as the decks carry them, decoded and
+    newline-normalized exactly as ``NETLIST.read_text()`` returns the file."""
+    return io.TextIOWrapper(io.BytesIO(raw), encoding=io.text_encoding(None)).read()
 
 
 def export_lines(text: str, cold_q3: bool = False) -> list[str]:
