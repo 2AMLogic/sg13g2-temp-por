@@ -198,6 +198,11 @@ class BenchTests(unittest.TestCase):
         self.assertEqual(run.corners()[:9],
                          [c.name for c in run.resolve_corners(["spec"])])
 
+    def test_parse_point_reads_back_every_unit_id(self):
+        for u in run.units():
+            self.assertEqual(run.parse_point(u.uid.removeprefix(f"{u.variant}_")),
+                             (u.corner, u.temp, u.vdd))
+
     def test_no_deck_forces_the_bias(self):
         for u in run.units():
             text = run.deck(u).lower()

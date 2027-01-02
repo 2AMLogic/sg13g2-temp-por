@@ -57,7 +57,7 @@ def deck(name: str, netlist: str, key: str) -> str:
     """The campaign's own `full` deck for this point with its control block
     cut to the `trips` bench, so that the saved vectors and breakpoint clocks,
     which move the solver's time steps, are the campaign's."""
-    corner, temp, vc = step_probe.parse_point(name)
+    corner, temp, vc = run.parse_point(name)
     full = run.deck(run.unit("full", corner, temp, vc), netlist=netlist)
     # The directive is a whole line, and the campaign's is the last: a netlist
     # comment may mention it, and cutting there would drop the saves and clocks.

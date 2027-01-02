@@ -94,11 +94,6 @@ FINE_S = 10e-9               # largest step inside every traced window
 UNIT_TIMEOUT_S = 3300
 
 
-def parse_point(name: str) -> tuple[str, int, float]:
-    corner, temp, supply = name.rsplit("_", 2)
-    return corner, int(temp.replace("m", "-")), int(supply) / 100
-
-
 def uid(name: str) -> str:
     return f"step_{name}"
 
@@ -203,7 +198,7 @@ def tag(delay: float) -> str:
 
 def deck(name: str, netlist: str, key: str | None = None) -> str:
     key = key or uid(name)
-    corner, temp, vc = parse_point(name)
+    corner, temp, vc = run.parse_point(name)
     w, windows, _ = wave(vc)
     vectors = ["v(vdd)", "v(rst_n)", "v(clock_en)", *[f"v(xdut.{n})" for n in NODES]]
     body = [run.pwl("pdip", w.points) if line.startswith("Vpdip ") else line
@@ -281,7 +276,7 @@ def summary_lines(streams: dict[str, str], points: dict[str, str]) -> list[str]:
         name = next(p for p in sorted(points, key=len, reverse=True) if stem == p or stem.startswith(p + "_"))
         label = stem[len(name):]
         label = f" (`{label.removeprefix('_')}`)" if label else ""
-        vc = parse_point(name)[2]
+        vc = run.parse_point(name)[2]
         _, _, marks = wave(vc)
         if lines:
             lines.append("")
@@ -325,7 +320,7 @@ def scores(text: str, name: str) -> dict:
     """One unit's dip margin and 0.40 V step result, read as the records read
     them: the dip fails on a negative margin, the step misses unless the pin
     is at valid low by 3 µs from overdrive entry and stays there."""
-    vc = parse_point(name)[2]
+    vc = run.parse_point(name)[2]
     _, _, marks = wave(vc)
     key = step40()
     entry = overdrive_entry(vc, STEPS[0], sample_trip(name), marks[key])
