@@ -36,7 +36,6 @@ Standard library only; PVT sections come from sim/harness/corners.py.
 
 from __future__ import annotations
 
-import io
 import json
 import os
 import shutil
@@ -50,7 +49,7 @@ ROOT = HERE.parents[1]
 sys.path.insert(0, str(ROOT / "sim"))
 from harness.corners import FAMILIES, resolve_corners  # noqa: E402
 from harness.pdk import committed_family_libs  # noqa: E402
-from harness.por_vref import export_lines, split_startup  # noqa: E402
+from harness.por_vref import export_lines, netlist_text, split_startup  # noqa: E402
 
 if TYPE_CHECKING:
     from record import Campaign
@@ -119,12 +118,6 @@ def body(variant: str, kind: str, cold_q3: bool = False, netlist: str | None = N
     return (head + source + "\nXdut vdd 0 vref nbias por_vref\n"
             + variant_netlist(variant, NETLIST.read_text() if netlist is None else netlist,
                               cold_q3))
-
-
-def netlist_text(raw: bytes) -> str:
-    """The exported netlist's ``raw`` bytes as the decks carry them, decoded and
-    newline-normalized exactly as ``NETLIST.read_text()`` returns the file."""
-    return io.TextIOWrapper(io.BytesIO(raw), encoding=io.text_encoding(None)).read()
 
 
 def hold_sample_time(kind: str) -> float:

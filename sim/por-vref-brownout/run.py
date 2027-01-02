@@ -34,7 +34,6 @@ Standard library only; waveforms and PVT sections come from sim/harness.
 from __future__ import annotations
 
 import argparse
-import io
 import json
 import math
 import os
@@ -50,7 +49,7 @@ SIM = ROOT / "sim"
 sys.path.insert(0, str(SIM))
 from harness import supply  # noqa: E402
 from harness.corners import FAMILIES, resolve_corners  # noqa: E402
-from harness.por_vref import export_lines, split_startup  # noqa: E402
+from harness.por_vref import export_lines, netlist_text, split_startup  # noqa: E402
 
 NETLIST = ROOT / "design" / "por_vref.spice"
 VC = 1.2                        # the one corner supply these benches run at
@@ -269,12 +268,6 @@ def units() -> list[Unit]:
                                     "mm-ctl", "mm_off", "mm", ramp, f"{corner}_mm", temp, SEED_BASE + k))
                 out.append(Unit(f"plain_{ramp}_{tail}", "mm-ctl", "plain", "mm", ramp, corner, temp, None))
     return out
-
-
-def netlist_text(raw: bytes) -> str:
-    """The exported netlist's ``raw`` bytes as the decks carry them, decoded and
-    newline-normalized exactly as ``NETLIST.read_text()`` returns the file."""
-    return io.TextIOWrapper(io.BytesIO(raw), encoding=io.text_encoding(None)).read()
 
 
 def _f(x: float) -> str:
