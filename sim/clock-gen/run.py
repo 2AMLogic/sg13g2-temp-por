@@ -1306,6 +1306,12 @@ def attempt_dirs(out: Path) -> dict[str, Path]:
     return found
 
 
+def job_dirs(out: Path) -> list[Path]:
+    """Every submitted `<wave>/job*/` under a campaign tree, sorted by path,
+    including jobs whose report has not arrived."""
+    return sorted(p.parent for p in out.glob("*/job*/request.json"))
+
+
 def submit(out: Path, pattern: str = "", backend: str = "batch",
            candidates: tuple[Unit, ...] = ALL_UNITS, *, submit_only: bool = False) -> int:
     """Write every matching deck and run the list through klt sim."""

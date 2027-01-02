@@ -251,6 +251,22 @@ class GridRecordTests(unittest.TestCase):
             self.assertEqual(grid.collect(self.out), 0)
             grade.assert_not_called()
 
+    def test_collectors_and_recorder_find_the_same_jobs(self):
+        out = self.out / "campaign"
+        for name in ("slow100ms/job2", "fast10us/job10", "fast10us/job1", "job3"):  # job3 is a flat probe tree
+            (out / name).mkdir(parents=True)
+            run.write_json(out / name / "request.json", {"decks": [{"id": self.fast.uid}]})
+        (out / "fast10us/job4").mkdir()
+        for name in ("fast10us/job1", "fast10us/job10", "fast10us/job4"):  # slow100ms/job2 is pending
+            run.write_json(out / name / "report.json", {"units": []})
+        expected = [out / name for name in ("fast10us/job1", "fast10us/job10", "slow100ms/job2")]
+        self.assertEqual(grid.job_dirs(out), expected)
+        self.assertEqual(slowramp.job_dirs(out), expected)
+        with patch.object(grid_record, "job_summary", wraps=grid_record.job_summary) as summary:
+            grid_record.write_record(out, "layout")
+        self.assertEqual([(c.args[0], c.args[3]) for c in summary.call_args_list],
+                         [("fast10us-job1", True), ("fast10us-job10", True), ("slow100ms-job2", False)])
+
     def test_writes_latest_retry_and_preserves_both_attempts(self):
         self.job(self.fast, "job9", "2026-12-29T01:00:00Z",
                  {"completed": True, "uid": self.fast.uid, "solver": "method=gear", "netlist_sha256": "a" * 64})

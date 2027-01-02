@@ -71,8 +71,7 @@ def submit(out: Path) -> int:
     return max(codes)
 
 
-def job_dirs(out: Path) -> list[Path]:
-    return sorted(p.parent for p in out.glob("*/job*/request.json"))
+job_dirs = run.job_dirs
 
 
 def collect(out: Path) -> dict[str, dict]:
